@@ -805,6 +805,43 @@ func TestStreamChatbotTurn_ThinkMarkersPersistedAsTags(t *testing.T) {
 	}
 }
 
+func TestStreamChatbotTurn_ReplacesAgenticDeltasWithResolvedCitations(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+
+	seedStreamTurnSession(t, "sess-agentic", "question", "msg-agentic")
+	session := &entity.API4Conversation{ID: "sess-agentic", DialogID: "dlg-s1", UserID: "tenant-1"}
+	answer := "<think>查找原文</think>截江夺阿斗 [ID:0]"
+	reference := map[string]any{"chunks": []any{map[string]any{"chunk_id": "passage"}}}
+	results := make(chan AsyncChatResult, 3)
+	results <- AsyncChatResult{Answer: "截江夺阿斗 [ID:8]"}
+	results <- AsyncChatResult{Answer: "截江夺阿斗 [ID:8]"}
+	results <- AsyncChatResult{
+		Answer: answer, Reference: reference, Final: true, AnswerIsAuthoritative: true,
+	}
+	close(results)
+
+	var frames []ChatbotSSEFrame
+	for frame := range NewBotService(nil).streamChatbotTurn(t.Context(), session, "question", "msg-agentic", results) {
+		frames = append(frames, frame)
+	}
+	if len(frames) != 4 || !frames[3].Done {
+		t.Fatalf("want two deltas, a final frame and done, got %+v", frames)
+	}
+	final := frames[2]
+	if !final.Final || final.Data != answer || !reflect.DeepEqual(final.Reference, reference) {
+		t.Fatalf("final frame must carry the replacement answer and its citations, got %+v", final)
+	}
+	row, err := dao.NewAPI4ConversationDAO().GetBySessionID(t.Context(), dao.DB, session.ID, session.DialogID, true, dao.ConversationHistoryOptions{IncludeReference: true})
+	if err != nil || row == nil {
+		t.Fatalf("re-read session: row=%v err=%v", row, err)
+	}
+	turns := parseChatbotTurns(row.Message)
+	if len(turns) != 2 || turns[1]["content"] != answer || !reflect.DeepEqual(turns[1]["reference"], reference) {
+		t.Fatalf("history must retain the final answer and its citations, got %+v", turns)
+	}
+}
+
 // TestStreamChatbotTurn_SingleShotFinalKeepsText covers finals that
 // arrive without any streamed delta (e.g. the structured-SQL path):
 // the final frame is the only carrier of the text and must keep it,

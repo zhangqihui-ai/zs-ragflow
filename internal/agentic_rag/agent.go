@@ -87,6 +87,9 @@ type Input struct {
 	// single ReAct turn. The chat pipeline sets it from the conversation id; see
 	// nav_tool_enablement.go.
 	ConversationKey string
+	// IsolateNavigation scopes tool availability to this run while retaining
+	// the assistant's ConversationKey for decision model configuration.
+	IsolateNavigation bool
 	// Tools are the eino tools the agent may call. When empty, the tool set of
 	// the resolved template (TemplateID, else the config's default) is used.
 	// The web_search tool is NOT passed here: it is injected from the run's
@@ -339,7 +342,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 	// per-run key keeps any availability decision scoped to this turn and
 	// isolated from concurrent runs.
 	convKey := in.ConversationKey
-	generatedKey := convKey == ""
+	generatedKey := convKey == "" || in.IsolateNavigation
 	if generatedKey {
 		convKey = fmt.Sprintf("run-%d", atomic.AddUint64(&runSeq, 1))
 	}

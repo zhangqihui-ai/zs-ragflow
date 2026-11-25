@@ -82,6 +82,11 @@ export const ChatSessionKeys = {
   list: (chatId?: string) => [...ChatSessionKeys.all, chatId] as const,
 };
 
+const ChatDetailKeys = {
+  all: [ChatApiAction.FetchChat] as const,
+  detail: (chatId?: string) => [...ChatDetailKeys.all, chatId] as const,
+};
+
 export const useGetChatSearchParams = () => {
   const [currentQueryParameters] = useSearchParams();
 
@@ -236,7 +241,7 @@ export const useUpdateChat = () => {
           exact: false,
           queryKey: [ChatApiAction.FetchChatList],
         });
-        queryClient.invalidateQueries({ queryKey: [ChatApiAction.FetchChat] });
+        queryClient.invalidateQueries({ queryKey: ChatDetailKeys.all });
         queryClient.invalidateQueries({ queryKey: AgenticRagKeys.all });
         message.success(t('message.modified'));
       }
@@ -273,7 +278,7 @@ export const usePatchChat = () => {
           exact: false,
           queryKey: [ChatApiAction.FetchChatList],
         });
-        queryClient.invalidateQueries({ queryKey: [ChatApiAction.FetchChat] });
+        await queryClient.invalidateQueries({ queryKey: ChatDetailKeys.all });
         queryClient.invalidateQueries({ queryKey: AgenticRagKeys.all });
         message.success(t('message.modified'));
       }
@@ -284,15 +289,16 @@ export const usePatchChat = () => {
   return { data, loading, patchChat: mutateAsync };
 };
 
-export const useFetchChat = () => {
-  const { id } = useParams();
+export const useFetchChat = (chatId?: string) => {
+  const { id: routeId } = useParams();
+  const id = chatId ?? routeId;
 
   const {
     data,
     isFetching: loading,
     refetch,
   } = useQuery<IDialog>({
-    queryKey: [ChatApiAction.FetchChat, id],
+    queryKey: ChatDetailKeys.detail(id),
     gcTime: 0,
     initialData: {} as IDialog,
     enabled: !!id,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, ApiError, clearSession, readSession } from './session';
+import { api, ApiError, clearSession, loginUrl, readSession } from './session';
 
 export type Period = '24h' | '7d' | '30d';
 
@@ -145,7 +145,7 @@ export function useDashboard(period: Period, enabled = true) {
       }
       if (reason instanceof ApiError && reason.status === 401) {
         clearSession(session);
-        window.location.replace('/login-next?expired=1');
+        window.location.replace(loginUrl(true));
         return;
       }
       const status = reason instanceof ApiError && reason.status === 403 ? 'forbidden' : 'error';

@@ -1,4 +1,7 @@
+# syntax=docker/dockerfile:1
 ARG TARGETARCH
+# Publish the base target separately and pass its image reference to reuse it.
+ARG RAGFLOW_RUNTIME_IMAGE=base
 
 # Multi-arch runner base images. The amd64 build reuses the published
 # infiniflow/github_action_runner:latest; the arm64 build uses
@@ -119,18 +122,18 @@ RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
     apt-get update && \
     apt-get install -y --no-install-recommends git && \
     mkdir -p /usr/share/infinity/resource && \
-    if [ "$NEED_MIRROR" == "1" ]; then \
-        if [ -n "$GITEE_TOKEN" ]; then \
-            git clone --depth 1 --single-branch "https://oauth2:${GITEE_TOKEN}@gitee.com/infiniflow/resource" /tmp/resource; \
-        else \
-            git clone --depth 1 --single-branch https://github.com/infiniflow/resource.git /tmp/resource; \
-        fi; \
-    else \
-        git clone --depth 1 --single-branch https://github.com/infiniflow/resource.git /tmp/resource; \
+    resource_url=https://github.com/infiniflow/resource.git && \
+    if [ "$NEED_MIRROR" = "1" ] && [ -n "$GITEE_TOKEN" ]; then \
+        resource_url="https://oauth2:${GITEE_TOKEN}@gitee.com/infiniflow/resource"; \
     fi && \
-    for d in rag opencc wordnet; do \
-        cp -r "/tmp/resource/$d" /usr/share/infinity/resource/; \
+    for attempt in 1 2 3; do \
+        rm -rf /tmp/resource && \
+        git -c http.version=HTTP/1.1 clone --depth 1 --single-branch "$resource_url" /tmp/resource && break; \
+        if [ "$attempt" = "3" ]; then exit 1; fi; \
+        echo "Resource download attempt $attempt failed, retrying in 5s" >&2; \
+        sleep 5; \
     done && \
+    cp -r /tmp/resource/{rag,opencc,wordnet} /usr/share/infinity/resource/ && \
     rm -rf /tmp/resource && \
     apt-get purge -y git && \
     apt-get autoremove -y && \
@@ -148,7 +151,9 @@ RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
     apt-mark hold nginx && \
     apt-get purge -y gnupg && \
     apt-get autoremove -y && \
-    rm -rf /var/lib/apt/lists/* && apt-get clean
+    rm -rf /var/lib/apt/lists/* && apt-get clean && \
+    mkdir -p /etc/nginx/conf.d /var/log/nginx && \
+    rm -f /etc/nginx/sites-enabled/default
 
 
 # ── web-builder stage ──
@@ -164,21 +169,33 @@ WORKDIR /ragflow
 COPY web/package.json web/package-lock.json web/.npmrc ./web/
 RUN --mount=type=cache,id=ragflow_npm,target=/root/.npm,sharing=locked \
     cd web && NODE_OPTIONS="--max-old-space-size=8192" npm install
-
-# Copy full web source and docs for the frontend build.
-COPY web web
-COPY docs docs
+COPY zs-rag-web/package.json zs-rag-web/package-lock.json ./zs-rag-web/
 RUN --mount=type=cache,id=ragflow_npm,target=/root/.npm,sharing=locked \
-    cd web && NODE_OPTIONS="--max-old-space-size=8192" VITE_BUILD_SOURCEMAP=false VITE_MINIFY=esbuild npm run build
+    cd zs-rag-web && npm ci --no-audit --no-fund
 
-# Stamp the build version into /ragflow/VERSION. Requires git, which must be
-# preinstalled in the github_action_runner base image (the former apt-get install
-# git step was removed), and the host .git tree bound in at build time.
+# The new frontend imports shared components and assets from web/.
+COPY web web
+COPY docs/references/http_api_reference.md docs/references/http_api_reference.md
+COPY zs-rag-web zs-rag-web
+RUN cd zs-rag-web && NODE_OPTIONS="--max-old-space-size=8192" npm run build
+RUN mkdir -p /release/ragflow/zs-rag-web && \
+    cp -a /ragflow/zs-rag-web/dist /release/ragflow/zs-rag-web/ && \
+    touch -d @0 /release /release/ragflow /release/ragflow/zs-rag-web
+
+# Stamp the release independently of the Go and frontend builds.
+FROM runner-${TARGETARCH} AS version
+USER root
+WORKDIR /ragflow
 RUN --mount=type=bind,source=.git,target=/ragflow/.git \
-    version_info=$(git describe --tags --match=v* --first-parent --always) && \
-    echo "$version_info" > /ragflow/VERSION
+    version_info=$(git -c safe.directory=/ragflow describe --tags --match='v*' --first-parent --always) && \
+    mkdir -p /release/ragflow && \
+    printf '%s\n' "$version_info" > /release/ragflow/VERSION && \
+    touch -d @0 /release /release/ragflow /release/ragflow/VERSION
 
 
+
+# Optional BuildKit context: --build-context ragflow-native-libs=/path/to/ragflow-native-libs
+FROM runner-${TARGETARCH} AS ragflow-native-libs
 
 # ── go-builder stage ──
 FROM runner-${TARGETARCH} AS go-builder
@@ -201,7 +218,7 @@ ENV GOMODCACHE=/root/.cache/gomod GOCACHE=/root/.cache/gobuild
 # first for developers behind the GFW. Both `go mod download` below and the
 # `go build` inside build.sh inherit this ENV.
 ARG GOPROXY
-ENV GOPROXY="${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}"
+ENV GOPROXY="${GOPROXY:-https://goproxy.cn|https://proxy.golang.org|direct}"
 
 # Cache Go modules BEFORE copying source (mirrors the Dockerfile_ci fix):
 # copy only the manifests, download the full module graph into a persistent
@@ -209,6 +226,22 @@ ENV GOPROXY="${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}"
 # mounted paths so `go mod download` and `build.sh --go` share the same cache and
 # dependencies are never re-fetched when only source changes.
 COPY go.mod go.sum ./
+RUN --mount=type=bind,from=ragflow-native-libs,target=/mnt/native-libs \
+    if [ -d /mnt/native-libs/office_oxide ]; then \
+        mkdir -p /opt/ragflow-native-libs; \
+        for dep in office_oxide pdfium-static pdf_oxide onnxruntime; do \
+            test -d "/mnt/native-libs/$dep" && \
+            cp -a "/mnt/native-libs/$dep" /opt/ragflow-native-libs/ || exit 1; \
+        done; \
+    fi
+
+# Match the development toolchain's LLD selection for the native Go binary.
+RUN linker=$(command -v ld.lld-20 || command -v ld.lld) && \
+    "$linker" --version | grep -Eq 'LLD (2[0-9]|[3-9][0-9])\.' && \
+    mkdir -p /opt/ragflow-toolchain && \
+    ln -s "$linker" /opt/ragflow-toolchain/ld.lld
+ENV PATH="/opt/ragflow-toolchain:${PATH}"
+
 # Retry the module download: Go module proxies occasionally drop the HTTP/2
 # connection (GOAWAY) mid-transfer, which is transient and recovers on retry.
 # Exit nonzero if all attempts fail, so the build fails fast instead of
@@ -224,9 +257,12 @@ RUN --mount=type=cache,id=ragflow_gomod,target=/root/.cache/gomod,sharing=locked
     done; \
     if [ "$ok" -ne 1 ]; then echo "go mod download failed after 5 attempts" >&2; exit 1; fi
 
+COPY build.sh ./
+COPY internal/binding/cpp internal/binding/cpp
+RUN git config --global safe.directory "*" && ./build.sh --cpp
+
 COPY internal internal
 COPY cmd cmd
-COPY build.sh ./
 COPY Dockerfile ./
 
 # ONNX Runtime static archives: build.sh's _seed_from_system copies the ORT
@@ -242,52 +278,42 @@ COPY Dockerfile ./
 # pinned ORT release against internal/common/environments.go.
 ARG ORT_VERSION=1.29.0
 
-RUN git config --global safe.directory "*" && \
-    cd /ragflow && ./build.sh --cpp
-
 RUN --mount=type=cache,id=ragflow_gomod,target=/root/.cache/gomod,sharing=locked \
     --mount=type=cache,id=ragflow_gobuild,target=/root/.cache/gobuild \
-    GOMODCACHE=/root/.cache/gomod GOCACHE=/root/.cache/gobuild \
-    git config --global safe.directory "*" && \
     ./build.sh --go
+RUN install -D -m 755 /ragflow/bin/ragflow_server /release/ragflow/bin/ragflow_server && \
+    touch -d @0 /release /release/ragflow /release/ragflow/bin /release/ragflow/bin/ragflow_server
 
 
 ##### production stage
-FROM base AS production
+FROM ${RAGFLOW_RUNTIME_IMAGE} AS production
 USER root
 
 WORKDIR /ragflow
-
-# Copy the compiled Go backend binaries (set exec bits at copy time to avoid a redundant chmod layer)
-COPY --from=go-builder --chmod=755 /ragflow/bin/ragflow_server /ragflow/bin/ragflow_server
 
 ENV PYTHONPATH=/ragflow/
 
 COPY docker/service_conf.yaml.template ./conf/service_conf.yaml.template
 COPY --chmod=755 docker/entrypoint*.sh ./
 
-# Copy nginx configuration for frontend serving
-RUN mkdir -p /etc/nginx/conf.d /var/log/nginx
-
 COPY docker/nginx/nginx.conf docker/nginx/proxy.conf /etc/nginx/
-COPY docker/nginx/ragflow.conf /etc/nginx/conf.d/
-
-RUN rm -f /etc/nginx/sites-enabled/default
-
+COPY docker/nginx/zs-rag-web.conf /etc/nginx/conf.d/ragflow.conf
 
 COPY conf conf
 COPY internal/agent/templates agent/templates
+# The template gallery is seeded from disk when the API starts.
+COPY internal/ingestion/pipeline/template ./internal/ingestion/pipeline/template
 
 # Wiki page-structure presets read at runtime by the Go backend
 # (CompilationTemplateService.LoadWikiPresets).
 COPY internal/ingestion/knowledge_compile/templates ./internal/ingestion/knowledge_compile/templates
 
 
-# Copy compiled web pages
-COPY --from=web-builder /ragflow/web/dist /ragflow/web/dist
-
-# Copy version info
-COPY --from=web-builder /ragflow/VERSION /ragflow/VERSION
+# Copy complete directory trees so COPY does not create parent directories with
+# new timestamps and change the digest of an otherwise unchanged layer.
+COPY --link --from=version /release/ /
+COPY --link --from=go-builder /release/ /
+COPY --link --from=web-builder /release/ /
 
 # Set environment variables
 ENV HF_ENDPOINT=https://hf-mirror.com

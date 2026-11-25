@@ -151,6 +151,10 @@ func (r *Router) Setup(engine *gin.Engine) {
 	// Health check
 	engine.GET("/health", r.systemHandler.Health)
 
+	openAIAuth := r.authHandler.OpenAIKeyAuth()
+	engine.GET("/api/v1/openai/models", openAIAuth, ToggleChat(), r.openaiChatHandler.ListChatModels)
+	engine.POST(openAIChatCompletionRoute, openAIAuth, ToggleChat(), r.openaiChatHandler.CompleteChatByName)
+
 	apiNoAuth := engine.Group("/api/v1")
 	{
 		apiNoAuth.GET("/system/ping", r.systemHandler.Ping)
@@ -606,11 +610,15 @@ func (r *Router) Setup(engine *gin.Engine) {
 
 			// Compilation template routes
 			v1.GET("/compilation-templates/builtins", r.compilationTemplateHandler.ListBuiltins)
+			v1.GET("/compilation-templates/builtin-defaults", r.compilationTemplateHandler.ListBuiltinDefaults)
+			v1.PUT("/compilation-templates/builtin-defaults/:template_id", r.compilationTemplateHandler.SaveBuiltinDefault)
+			v1.DELETE("/compilation-templates/builtin-defaults/:template_id", r.compilationTemplateHandler.ResetBuiltinDefault)
 			v1.GET("/compilation-templates/wiki-presets", r.compilationTemplateHandler.ListWikiPresets)
 
 			// Compilation template group routes
 			v1.GET("/compilation-template-groups", r.compilationTemplateGroupHandler.List)
 			v1.POST("/compilation-template-groups", r.compilationTemplateGroupHandler.Save)
+			v1.POST("/compilation-template-groups/from-pipeline", r.compilationTemplateGroupHandler.SavePipelineBuiltin)
 			v1.GET("/compilation-template-groups/:group_id", r.compilationTemplateGroupHandler.Get)
 			v1.PUT("/compilation-template-groups/:group_id", r.compilationTemplateGroupHandler.Update)
 			v1.DELETE("/compilation-template-groups/:group_id", r.compilationTemplateGroupHandler.Delete)

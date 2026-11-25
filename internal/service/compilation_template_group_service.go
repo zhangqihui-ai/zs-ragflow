@@ -83,6 +83,7 @@ type GroupListItem struct {
 	Name        string              `json:"name"`
 	Description string              `json:"description"`
 	Scope       string              `json:"scope"`
+	AutoCreated bool                `json:"auto_created,omitempty"`
 	CreateTime  string              `json:"create_time,omitempty"`
 	UpdateTime  string              `json:"update_time,omitempty"`
 	Templates   []*TemplateListItem `json:"templates"`
@@ -129,40 +130,39 @@ func (s *CompilationTemplateGroupService) CreateGroup(ctx context.Context, req *
 	if tenantID == "" {
 		tenantID = creatorID
 	}
-	if err := validateGroupPayload(req, true); err != nil {
-		return nil, err
-	}
-	// Fall back to a numbered name when the requested one is already taken.
-	groupName, err := common.UniqueName(strings.TrimSpace(req.Name), common.NameLimit128, func(candidate string) (bool, error) {
-		return s.groupDAO.NameExists(ctx, dao.DB, tenantID, candidate, "")
-	})
-	if err != nil {
-		return nil, err
-	}
-	scope, err := s.deriveScope(req.Templates)
-	if err != nil {
-		return nil, err
-	}
-
-	groupID := common.GenerateUUID()
+	group := &entity.CompilationTemplateGroup{UserID: creatorID, TenantID: tenantID}
 	if err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		group := &entity.CompilationTemplateGroup{
-			ID:          groupID,
-			UserID:      creatorID,
-			TenantID:    tenantID,
-			Name:        groupName,
-			Description: strptr(req.Description),
-			Scope:       scope,
-			Status:      strptr(string(entity.StatusValid)),
-		}
-		if cerr := s.groupDAO.Create(ctx, tx, group); cerr != nil {
-			return cerr
-		}
-		return s.insertChildren(ctx, tx, tenantID, groupID, groupName, req.Templates)
+		return s.insertGroup(ctx, tx, group, req)
 	}); err != nil {
 		return nil, err
 	}
-	return s.GetSaved(ctx, groupID)
+	return s.GetSaved(ctx, group.ID)
+}
+
+func (s *CompilationTemplateGroupService) insertGroup(ctx context.Context, tx *gorm.DB, group *entity.CompilationTemplateGroup, req *GroupRequest) error {
+	if err := validateGroupPayload(req, true); err != nil {
+		return err
+	}
+	// Fall back to a numbered name when the requested one is already taken.
+	name, err := common.UniqueName(strings.TrimSpace(req.Name), common.NameLimit128, func(candidate string) (bool, error) {
+		return s.groupDAO.NameExists(ctx, tx, group.TenantID, candidate, "")
+	})
+	if err != nil {
+		return err
+	}
+	scope, err := s.deriveScope(req.Templates)
+	if err != nil {
+		return err
+	}
+	group.ID = common.GenerateUUID()
+	group.Name = name
+	group.Description = strptr(req.Description)
+	group.Scope = scope
+	group.Status = strptr(string(entity.StatusValid))
+	if err := s.groupDAO.Create(ctx, tx, group); err != nil {
+		return err
+	}
+	return s.insertChildren(ctx, tx, group.TenantID, group.ID, name, req.Templates)
 }
 
 // UpdateGroup applies a partial update to a group and reconciles its child
@@ -317,6 +317,7 @@ func (s *CompilationTemplateGroupService) buildGroupItem(ctx context.Context, te
 		Name:        group.Name,
 		Description: derefString(group.Description),
 		Scope:       group.Scope,
+		AutoCreated: group.SourcePipelineID != nil,
 		CreateTime:  timeStr(group.CreateTime),
 		UpdateTime:  timeStr(group.UpdateTime),
 		Templates:   items,

@@ -164,31 +164,23 @@ func NormalizeChunkCitations(answer string, registry *EvidenceRegistry) string {
 	})
 }
 
-// commaCitationRE matches a handle group the model compressed into ONE marker
-// ("[ID:47, ID:115]") instead of writing one marker per passage.
-var commaCitationRE = regexp.MustCompile(`\[\s*ID\s*:\s*[0-9]+(?:\s*,\s*ID\s*:\s*[0-9]+)+\s*\]`)
+var citationHandleGroupRE = regexp.MustCompile(`(?i)\[\s*(?:ID|ref)\s*[:：]\s*[0-9]+(?:\s*[,，]\s*(?:(?:ID|ref)\s*[:：]\s*)?[0-9]+)*\s*\]`)
 
 var handleNumberRE = regexp.MustCompile(`[0-9]+`)
 
-// ExpandCommaCitations splits a merged handle marker into one canonical marker
-// per passage, so both this package's scanner and the client's citation pass
-// can resolve it.
-//
-// A grouped marker matches neither `\[ID:(\d+)\]` nor the client's marker
-// regex — both stop at the comma — so it survives every citation pass and
-// reaches the UI as literal text instead of a citation. A handle naming a
-// passage the registry never published (n >= maxIndex) is dropped rather than
-// left pointing out of range. maxIndex <= 0 means the caller has no registry
-// to bound against, and the text is left untouched.
-func ExpandCommaCitations(answer string, maxIndex int) string {
-	if answer == "" || maxIndex <= 0 || !strings.Contains(answer, ",") {
-		return answer
-	}
-	return commaCitationRE.ReplaceAllStringFunc(answer, func(m string) string {
+// NormalizeCitationHandles converts ref aliases and comma-separated groups
+// into canonical markers for passages in the current evidence registry.
+// Canonical single markers can also contain raw chunk IDs, so their resolution
+// is left to NormalizeChunkCitations and ResolveCitations.
+func NormalizeCitationHandles(answer string, evidenceCount int) string {
+	return citationHandleGroupRE.ReplaceAllStringFunc(answer, func(m string) string {
+		if citedRefRE.MatchString(m) {
+			return m
+		}
 		var b strings.Builder
 		for _, num := range handleNumberRE.FindAllString(m, -1) {
 			n, err := strconv.Atoi(num)
-			if err != nil || n < 0 || n >= maxIndex {
+			if err != nil || n >= evidenceCount {
 				continue
 			}
 			b.WriteString("[ID:")

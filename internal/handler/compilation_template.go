@@ -17,6 +17,9 @@
 package handler
 
 import (
+	"errors"
+	"strings"
+
 	"ragflow/internal/common"
 	"ragflow/internal/service"
 
@@ -65,4 +68,35 @@ func (h *CompilationTemplateHandler) ListWikiPresets(c *gin.Context) {
 		return
 	}
 	common.RespondSuccessList(c, presets, "success")
+}
+
+func (h *CompilationTemplateHandler) ListBuiltinDefaults(c *gin.Context) {
+	catalog, err := h.compilationTemplateService.ListBuiltinDefaults(c.Request.Context())
+	respondBuiltinCompilationDefault(c, catalog, err)
+}
+
+func (h *CompilationTemplateHandler) SaveBuiltinDefault(c *gin.Context) {
+	var request service.BuiltinCompilationDefaultRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		common.RespondError(c, common.CodeArgumentError, "Invalid compilation template configuration")
+		return
+	}
+	err := h.compilationTemplateService.SaveBuiltinDefault(c.Request.Context(), c.Param("template_id"), request)
+	respondBuiltinCompilationDefault(c, nil, err)
+}
+
+func (h *CompilationTemplateHandler) ResetBuiltinDefault(c *gin.Context) {
+	err := h.compilationTemplateService.ResetBuiltinDefault(c.Request.Context(), c.Param("template_id"))
+	respondBuiltinCompilationDefault(c, nil, err)
+}
+
+func respondBuiltinCompilationDefault(c *gin.Context, data any, err error) {
+	switch {
+	case err == nil:
+		common.RespondSuccess(c, data, "success")
+	case errors.Is(err, service.ErrInvalidBuiltinCompilationDefault):
+		common.RespondError(c, common.CodeArgumentError, strings.TrimPrefix(err.Error(), service.ErrInvalidBuiltinCompilationDefault.Error()+": "))
+	case !respondPermissionErrorIf(c, err, false):
+		common.RespondError(c, common.CodeExceptionError, "Unable to load or save compilation template defaults")
+	}
 }

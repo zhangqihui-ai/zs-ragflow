@@ -57,8 +57,9 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
     }
 
     function onBack() {
-      if (location.pathname === '/datasets' || location.pathname === '/') return;
-      if (!isWorkspaceRoute(location.pathname)) {
+      const path = location.pathname.replace(/\/+$/, '');
+      if (!path || path === '/datasets') return;
+      if (!isWorkspaceRoute(path)) {
         location.reload();
         return;
       }

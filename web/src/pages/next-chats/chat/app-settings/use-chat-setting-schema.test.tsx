@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { WebSearchProvider } from '@/constants/chat';
+import { ChatReasoningLevel, WebSearchProvider } from '@/constants/chat';
 import { removeUselessFieldsFromValues } from '@/utils/form';
 import { hasWebSearchProvider } from '../web-search-api-key';
 import { useChatSettingSchema } from './use-chat-setting-schema';
@@ -37,6 +37,43 @@ const DefaultSettings = {
     web_search_provider: WebSearchProvider.AnySearch,
   },
 };
+
+describe('saved retrieval mode', () => {
+  it.each([ChatReasoningLevel.Naive, ChatReasoningLevel.Agentic])(
+    'saves and reloads numeric mode %p',
+    (reasoning) => {
+      const { result } = renderHook(useChatSettingSchema);
+      const settings = result.current.parse({
+        ...DefaultSettings,
+        dataset_ids: ['dataset-id'],
+        prompt_config: { ...DefaultSettings.prompt_config, reasoning },
+      });
+      const payload = JSON.parse(
+        JSON.stringify(removeUselessFieldsFromValues(settings, 'llm_setting.')),
+      );
+      expect(result.current.parse(payload).prompt_config.reasoning).toBe(
+        reasoning,
+      );
+    },
+  );
+
+  it('requires a knowledge base for Agentic', () => {
+    const { result } = renderHook(useChatSettingSchema);
+    const validated = result.current.safeParse({
+      ...DefaultSettings,
+      prompt_config: {
+        ...DefaultSettings.prompt_config,
+        reasoning: ChatReasoningLevel.Agentic,
+      },
+    });
+    expect(validated.success).toBe(false);
+    if (!validated.success) {
+      expect(validated.error.issues).toContainEqual(
+        expect.objectContaining({ path: ['prompt_config', 'reasoning'] }),
+      );
+    }
+  });
+});
 
 describe('AnySearch settings schema', () => {
   it.each([undefined, '', '   ', 'anysearch-test'])(

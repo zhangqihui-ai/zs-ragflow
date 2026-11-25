@@ -1,5 +1,7 @@
 import { LayoutGrid, List, Plus, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import datasetIcon from '../../web/src/assets/svg/home-icon/datasets-bri.svg';
+import datasetIconDark from '../../web/src/assets/svg/home-icon/datasets.svg';
 import { DatasetDialog, type DatasetAction, type ParserCatalog } from './dataset-dialog';
 import { builtinParsers, listDatasets, listOwners, pipelines, type BuiltinParser, type DatasetOwner, type DatasetRow, type Pipeline } from './datasets-api';
 import { DatasetViews, type DatasetView } from './dataset-views';
@@ -154,6 +156,10 @@ export function DatasetsPage({ active, detailHref, onOpen, modelsHref }: {
     setPage(1);
   }
 
+  function openCreate() {
+    setAction({ kind: 'create' });
+  }
+
   function close() {
     const current = new URL(window.location.href);
     if (current.searchParams.has('isCreate')) {
@@ -177,8 +183,9 @@ export function DatasetsPage({ active, detailHref, onOpen, modelsHref }: {
   if (!token) return <main className="dashboard"><p role="status">正在前往登录页…</p></main>;
 
   const pageCount = Math.max(1, Math.ceil((displayed?.total ?? 0) / pageSize));
+  const isEmpty = displayed?.total === 0 && !displayed.error && !search.trim() && owners.length === 0;
   return (
-    <main className="dashboard datasets-page" aria-busy={!displayed}>
+    <main className="dashboard datasets-page" aria-busy={!displayed} data-empty={isEmpty}>
       <div className="dataset-controls">
         <label className="form-field dataset-search"><Search size={15} /><input aria-label="搜索知识库" placeholder="搜索知识库" value={keywords}
           onChange={(event) => setKeywords(event.target.value)} /></label>
@@ -200,18 +207,26 @@ export function DatasetsPage({ active, detailHref, onOpen, modelsHref }: {
           <button type="button" aria-pressed={view === 'cards'} onClick={() => setView('cards')}><LayoutGrid size={14} />卡片视图</button>
           <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={14} />列表视图</button>
         </div>
-        <button className="button auth-primary create-dataset" onClick={() => setAction({ kind: 'create' })}><Plus size={15} />新建知识库</button>
+        <button className="button auth-primary create-dataset" onClick={openCreate}><Plus size={15} />新建知识库</button>
       </div>
       {notice && <p className="dataset-notice" role="status">{notice}</p>}
       {!displayed ? null : displayed.error ? (
         <div className="panel empty-text" role="alert">{displayed.error} <button className="button" onClick={reload}>重试</button></div>
+      ) : isEmpty ? (
+        <button className="dataset-empty" type="button" aria-label="新建知识库"
+          aria-describedby="dataset-empty-title" onClick={openCreate}>
+          <img src={datasetIcon} alt="" width={24} height={24} />
+          <img className="dataset-empty-icon-dark" src={datasetIconDark} alt="" width={24} height={24} />
+          <span id="dataset-empty-title">尚未创建知识库</span>
+          <Plus className="dataset-empty-add" size={24} aria-hidden="true" />
+        </button>
       ) : displayed.rows.length === 0 ? (
-        <p className="panel empty-text">{search.trim() || owners.length ? '没有匹配的知识库' : '暂无知识库'}</p>
+        <p className="panel empty-text">没有匹配的知识库</p>
       ) : view === 'list' || catalog || !displayed.rows.some((dataset) => dataset.pipeline_id) ? (
         <DatasetViews view={view} rows={displayed.rows} catalog={catalog} offset={(page - 1) * pageSize}
           detailHref={detailHref} onOpen={onOpen} onAction={setAction} />
       ) : null}
-      {displayed && !displayed.error && <footer className="dataset-pagination">
+      {displayed && !displayed.error && displayed.total > 0 && <footer className="dataset-pagination">
         <span>共 {number.format(displayed.total)} 个知识库</span>
         <span>每页 {pageSize} 条</span>
         <button className="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</button>

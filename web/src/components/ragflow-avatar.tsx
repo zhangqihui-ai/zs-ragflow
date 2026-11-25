@@ -15,32 +15,10 @@
  */
 
 import { cn } from '@/lib/utils';
+import { getAvatarColors } from '@/utils/avatar-color';
 import * as AvatarPrimitive from '@radix-ui/react-avatar';
 import { forwardRef, memo, useMemo } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
-
-const PREDEFINED_COLORS = [
-  { from: '#4F6DEE', to: '#67BDF9' },
-  { from: '#38A04D', to: '#93DCA2' },
-  { from: '#C35F2B', to: '#EDB395' },
-  { from: '#633897', to: '#CBA1FF' },
-];
-
-const getStringHash = (str: string): number => {
-  if (typeof str !== 'string') return 0;
-
-  const normalized = str.trim().toLowerCase();
-  let hash = 104729;
-  const seed = 0x9747b28c;
-
-  for (let i = 0; i < normalized.length; i++) {
-    hash ^= seed ^ normalized.charCodeAt(i);
-    hash = (hash << 13) | (hash >>> 19);
-    hash = (hash * 5 + 0x52dce72d) | 0;
-  }
-
-  return Math.abs(hash);
-};
 
 const getInitials = (name?: string) => {
   if (typeof name !== 'string' || !name) return '';
@@ -49,12 +27,6 @@ const getInitials = (name?: string) => {
     return parts[0][0].toUpperCase();
   }
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-};
-
-const getColorForName = (name: string): { from: string; to: string } => {
-  const hash = getStringHash(name);
-  const index = hash % PREDEFINED_COLORS.length;
-  return PREDEFINED_COLORS[index];
 };
 
 export const RAGFlowAvatar = memo(
@@ -72,7 +44,7 @@ export const RAGFlowAvatar = memo(
         initials: getInitials(name),
         from: 'hsl(0, 0%, 30%)',
         to: 'hsl(0, 0%, 80%)',
-        ...(name ? getColorForName(name) : {}),
+        ...(name ? getAvatarColors(name) : {}),
       }),
       [name],
     );

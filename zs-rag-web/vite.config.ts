@@ -29,6 +29,8 @@ function workspaceLoading(): Plugin {
   const wikiDetail = resolve(original, 'src/pages/dataset/compilation/wiki-detail-editor-panel.tsx');
   const documentTable = resolve(original, 'src/pages/dataset/dataset/dataset-table.tsx');
   const documentChunks = resolve(original, 'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk/index.tsx');
+  const documentViewSwitch = resolve(original, 'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk/components/document-view-switch/index.tsx');
+  const documentArtifacts = resolve(root, 'src/settings/document-artifacts.tsx');
   const chunkRepresentation = resolve(original, 'src/pages/chunk/representation/index.tsx');
   return {
     name: 'workspace-loading',
@@ -51,6 +53,13 @@ function workspaceLoading(): Plugin {
           .replace('    loading,\n', '')
           .replace('<Spin spinning={loading} className="flex-1 h-0" size="large">', '<div className="relative flex-1 h-0">')
           .replace('</Spin>', '</div>');
+      }
+      if (id === documentViewSwitch) {
+        return `import { DocumentArtifactPanel } from ${JSON.stringify(documentArtifacts)};\n`
+          + source
+            .replace('  const handleNodeClick = useCallback(', '  const clearChunkFilter = useCallback(() => onChunkIdsChange?.([]), [onChunkIdsChange]);\n\n  const handleNodeClick = useCallback(')
+            .replace('        ) : (\n          <Representation', '        ) : (\n          <DocumentArtifactPanel onChangeKind={clearChunkFilter}>\n          <Representation')
+            .replace('            onEvidencePanelChange={onEvidencePanelChange}\n          />\n        )}', '            onEvidencePanelChange={onEvidencePanelChange}\n          />\n          </DocumentArtifactPanel>\n        )}');
       }
       if (id === chunkRepresentation) {
         return source
@@ -104,6 +113,8 @@ function chatAssistantAvatar(): Plugin {
   const multipleChat = resolve(original, 'src/pages/next-chats/chat/chat-box/next-multiple-chat-box.tsx');
   const sharedChat = resolve(original, 'src/pages/next-chats/share/index.tsx');
   const messageItem = resolve(original, 'src/components/message-item/index.tsx');
+  const accountAvatar = resolve(root, 'src/account-avatar.tsx');
+  const profileHook = resolve(original, 'src/pages/user-setting/profile/hooks/use-profile.ts');
   const workflowChat = resolve(original, 'src/pages/agent/chat/box.tsx');
   const workflowMessageItem = resolve(original, 'src/components/next-message-item/index.tsx');
   const avatarPath = '/zs-assistant-avatar.png';
@@ -119,7 +130,19 @@ function chatAssistantAvatar(): Plugin {
     enforce: 'pre',
     transform(source, id) {
       if (id === messageItem) {
-        return source.replace(') : avatarDialog ? (', `${brandedAvatar} avatarDialog ? (`);
+        return `import { AccountAvatar, type AccountProfile } from ${JSON.stringify(accountAvatar)};\n`
+          + source
+            .replace('  nickname?: string;', '  nickname?: string;\n  accountProfile?: AccountProfile;')
+            .replace('  nickname,', '  nickname,\n  accountProfile,')
+            .replace('item.role === MessageType.User ? (\n              <RAGFlowAvatar', 'item.role === MessageType.User ? accountProfile ? (\n              <AccountAvatar profile={accountProfile.id ? accountProfile : undefined} inMessage />\n            ) : (\n              <RAGFlowAvatar')
+            .replace(') : avatarDialog ? (', `${brandedAvatar} avatarDialog ? (`);
+      }
+      if (id === profileHook) {
+        return source.replace('    saveSetting({ avatar });', `    void saveSetting({ avatar }).then((code) => {
+      if (code === 0) {
+        window.parent.postMessage({ type: 'zs-account-profile-updated' }, location.origin);
+      }
+    }).catch(() => {});`);
       }
       if (id === workflowMessageItem) {
         return source.replace(') : avatarDialog || agentName ? (', `${brandedAvatar} avatarDialog || agentName ? (`);
@@ -135,7 +158,10 @@ function chatAssistantAvatar(): Plugin {
           .replace('avatarDialog={avatarDialogSrc}', assistantAvatar);
       }
       if (id === singleChat || id === multipleChat) {
-        const updated = source.replace('avatarDialog={currentDialog.icon}', assistantAvatar);
+        const updated = source
+          .replace('nickname={userInfo.nickname}', 'accountProfile={userInfo}')
+          .replace(/^\s*avatar=\{userInfo.avatar\}\n/m, '\n')
+          .replace('avatarDialog={currentDialog.icon}', assistantAvatar);
         return id === multipleChat ? updated : updated
           .replace('useFetchChat, useGetChatSearchParams', 'useGetChatSearchParams')
           .replace('  const { data: currentDialog } = useFetchChat();\n', '');
@@ -152,6 +178,10 @@ function compilationWorkspace(): Plugin {
   const agentCard = resolve(original, 'src/pages/agents/agent-card.tsx');
   const homeCard = resolve(original, 'src/components/home-card.tsx');
   const builtinPipelineCard = resolve(original, 'src/pages/agents/builtin-pipeline-card.tsx');
+  const builtinCompilationSection = resolve(root, 'src/settings/builtin-compilation-section.tsx');
+  const compilationFormField = resolve(original, 'src/components/compilation-template-form-field.tsx');
+  const pipelineCompilationForm = resolve(original, 'src/pages/agent/form/compilation-form/index.tsx');
+  const pipelineCompilationSelect = resolve(root, 'src/settings/pipeline-compilation-select.tsx');
   const chats = resolve(original, 'src/pages/next-chats/index.tsx');
   const chatRequests = resolve(original, 'src/hooks/use-chat-request.ts');
   const searches = resolve(original, 'src/pages/next-searches/index.tsx');
@@ -159,6 +189,9 @@ function compilationWorkspace(): Plugin {
   const filter = resolve(root, 'src/settings/compilation-filter.tsx');
   const pipelineFilter = resolve(root, 'src/settings/pipeline-owner-filter.tsx');
   const editor = resolve(original, 'src/pages/user-setting/compilation-templates/edit-next/index.tsx');
+  const groupEditor = resolve(original, 'src/components/compilation-template-group/index.tsx');
+  const groupEditorHook = resolve(original, 'src/components/compilation-template-group/hooks/use-edit-next-compilation-template-group.ts');
+  const templateConfiguration = resolve(original, 'src/components/compilation-template-group/components/template-configuration.tsx');
   const artifacts = resolve(original, 'src/pages/dataset/compilation/index.tsx');
   const artifactTypes = resolve(root, 'src/settings/artifact-types.tsx');
   const routes = resolve(root, 'src/library-routes.ts');
@@ -166,11 +199,93 @@ function compilationWorkspace(): Plugin {
     name: 'compilation-workspace',
     enforce: 'pre',
     transform(source, id) {
-      if (id === artifacts) {
-        return `import { ArtifactTypes, artifactTypeLabel } from ${JSON.stringify(artifactTypes)};\n`
+      if (id === groupEditor) {
+        return source
+          .replace('const SelectedTemplateIndex = 0;', `import type { ICompilationTemplateBuiltin } from '@/interfaces/database/compilation-template';
+import { transformTemplateToPayload } from './utils';
+
+type BuiltinDefaultEditorOptions = {
+  template: ICompilationTemplateBuiltin;
+  name: string;
+  editable: boolean;
+  pending: boolean;
+  save: (values: ReturnType<typeof transformTemplateToPayload>) => void;
+  restore: () => void;
+};
+
+const SelectedTemplateIndex = 0;`)
+          .replace('  cancelText: string;', '  cancelText: string;\n  builtinDefault?: BuiltinDefaultEditorOptions;')
+          .replace('  cancelText,', '  cancelText,\n  builtinDefault,')
+          .replace('  const { form, kindOptions, builtins, onSubmit, isLoading } =\n    useEditNextCompilationTemplateGroup({ id, onSuccess });', `  const template = builtinDefault?.template;
+  const name = builtinDefault?.name;
+  const builtinDetail = useMemo(() => template && name ? {
+    id: template.id,
+    name,
+    templates: [{ ...template, name }],
+  } : undefined, [template, name]);
+  const { form, kindOptions, builtins, onSubmit, isLoading } =
+    useEditNextCompilationTemplateGroup({ id, onSuccess, builtinDetail });`)
+          .replace('    () => form.handleSubmit(onSubmit),\n    [form, onSubmit],', `    () => form.handleSubmit(builtinDefault ? (values) => {
+      if (builtinDefault.editable && !builtinDefault.pending) {
+        builtinDefault.save(transformTemplateToPayload(values.templates[0]));
+      }
+    } : onSubmit),
+    [form, onSubmit, builtinDefault],`)
+          .replace('          kindOptions={kindOptions}', '          kindOptions={kindOptions}\n          lockedIdentity={Boolean(builtinDefault)}\n          readOnly={builtinDefault?.editable === false}')
+          .replace('          <Button type="button" variant="outline" onClick={onCancel}>', `          {builtinDefault?.editable && (
+            <Button type="button" variant="outline" disabled={builtinDefault.pending} onClick={builtinDefault.restore}>
+              恢复系统默认
+            </Button>
+          )}
+          <Button type="button" variant="outline" disabled={builtinDefault?.pending} onClick={onCancel}>`)
+          .replace('<Button data-creation-action={!id} type="submit" loading={isLoading}>\n            {t(\'common.save\')}\n          </Button>', `{builtinDefault ? builtinDefault.editable && (
+            <Button type="submit" className="builtin-compilation-save" loading={builtinDefault.pending}>
+              {t('common.save')}
+            </Button>
+          ) : (
+            <Button data-creation-action={!id} type="submit" loading={isLoading}>
+              {t('common.save')}
+            </Button>
+          )}`);
+      }
+      if (id === groupEditorHook) {
+        return source
+          .replace('  id?: string;', "  id?: string;\n  builtinDetail?: import('@/interfaces/database/compilation-template').ICompilationTemplateGroup;")
+          .replace('  onSuccess,\n}:', '  onSuccess,\n  builtinDetail,\n}:')
+          .replace('useCompilationTemplateGroupForm({ detail })', 'useCompilationTemplateGroupForm({ detail: builtinDetail ?? detail })');
+      }
+      if (id === templateConfiguration) {
+        return source
+          .replace('  children?: ReactNode;', '  children?: ReactNode;\n  lockedIdentity?: boolean;\n  readOnly?: boolean;')
+          .replace('  children,\n}:', '  children,\n  lockedIdentity,\n  readOnly,\n}:')
+          .replace('<div className="max-w-4xl mx-auto space-y-6">', '<fieldset disabled={readOnly} className="min-w-0 max-w-4xl mx-auto space-y-6">')
+          .replace('          {children}\n        </div>', '          {children}\n        </fieldset>')
+          .replace("<Input placeholder={t('common.namePlaceholder')} />", "<Input readOnly={lockedIdentity} placeholder={t('common.namePlaceholder')} />")
+          .replace('disabled={field.disabled}\n                options={availableKindOptions}', 'disabled={lockedIdentity || field.disabled}\n                options={availableKindOptions}');
+      }
+      if (id === pipelineCompilationForm) {
+        return source
+          .replace("import { useOwnerTenantId } from '../../context';", "import { useCanvasReadonly, useOwnerTenantId } from '../../context';")
+          .replace('  const ownerTenantId = useOwnerTenantId();', '  const ownerTenantId = useOwnerTenantId();\n  const readOnly = useCanvasReadonly();')
+          .replace('name="compilation_template_group_id"', 'name="compilation_template_group_id"\n          builtinSelectionKey={readOnly ? undefined : node?.id}');
+      }
+      if (id === compilationFormField) {
+        return `import { PipelineCompilationSelect } from ${JSON.stringify(pipelineCompilationSelect)};\n`
           + source
+            .replace('  horizontal?: boolean;', '  horizontal?: boolean;\n  builtinSelectionKey?: string;')
+            .replace('  horizontal,\n  name', '  horizontal,\n  builtinSelectionKey,\n  name')
+            .replace('  const { t } = useTranslation();', '  const { t } = useTranslation();\n  const TemplateSelect = builtinSelectionKey === undefined ? SelectWithSearch : PipelineCompilationSelect;')
+            .replace('<SelectWithSearch\n            value=', '<TemplateSelect\n            key={builtinSelectionKey}\n            {...(builtinSelectionKey === undefined ? {} : { ownerTenantId })}\n            value=');
+      }
+      if (id === artifacts) {
+        return `import { ArtifactTypes, artifactTypeLabel, useArtifactViews } from ${JSON.stringify(artifactTypes)};\n`
+          + source
+            .replace("import { useCallback, useMemo, useState } from 'react';", "import { useMemo } from 'react';")
+            .replace('const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.LlmWiki);', 'const { availableModes, viewMode, selectView } = useArtifactViews();')
+            .replace('  const handleViewModeChange = useCallback((value: string) => {\n    setViewMode(value as ViewMode);\n  }, []);\n\n', '')
             .replace('label: t(ViewModeLabelKeyMap[mode]),', 'label: artifactTypeLabel(mode) ?? t(ViewModeLabelKeyMap[mode]),')
-            .replace('          <SelectWithSearch', '          <ArtifactTypes value={viewMode} onChange={handleViewModeChange} />\n          <SelectWithSearch');
+            .replace('onChange={handleViewModeChange}', 'onChange={selectView}')
+            .replace('          <SelectWithSearch', '          <ArtifactTypes modes={availableModes} value={viewMode} onChange={selectView} />\n          <SelectWithSearch');
       }
       if (id === searches) {
         return `import { SearchOwnerFilter } from ${JSON.stringify(pipelineFilter)};\n`
@@ -226,6 +341,8 @@ function compilationWorkspace(): Plugin {
       if (id === compilationCard) {
         return `import { CompilationAvatar, compilationAppearance } from ${JSON.stringify(compilationAppearance)};\n`
           + source
+            .replace('  data: ICompilationTemplateGroup;', '  data: ICompilationTemplateGroup & { auto_created?: boolean };')
+            .replace('{kinds.map((kind) => (', '{data.auto_created && <Badge variant="secondary">自动创建</Badge>}\n            {kinds.map((kind) => (')
             .replace('  return (\n    <Card', `  const primaryAppearance = kinds.map(compilationAppearance).find(Boolean);
 
   return (
@@ -234,17 +351,40 @@ function compilationWorkspace(): Plugin {
             .replace('className="w-8 h-8 shrink-0"\n        />', 'className="w-8 h-8 shrink-0"\n        />}');
       }
       if (id === agents) {
-        return `import { CompilationFilter, isStandaloneCompiler } from ${JSON.stringify(filter)};\n`
-          + `import { PipelineOwnerFilter, isStandalonePipeline, pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n`
+        return `import { CompilationFilter, compilationKind, isStandaloneCompiler } from ${JSON.stringify(filter)};\n`
+          + `import { CompilationOwnerHeading, PipelineOwnerFilter, isStandalonePipeline, pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n`
+          + `import { BuiltinCompilationSection } from ${JSON.stringify(builtinCompilationSection)};\n`
           + source
             .replace('const builtinVisible = shouldShowBuiltinForCategory(activeCategory);', 'const builtinVisible = !pipelineOwner(searchUrl) && shouldShowBuiltinForCategory(activeCategory);')
-            .replace('leftPanel={\n              <AgentTabGroup', 'leftPanel={\n              isStandaloneCompiler(searchUrl) ? <CompilationFilter /> : isStandalonePipeline(searchUrl) ? <PipelineOwnerFilter /> : <AgentTabGroup');
+            .replace('leftPanel={\n              <AgentTabGroup', 'leftPanel={\n              isStandaloneCompiler(searchUrl) ? <CompilationFilter /> : isStandalonePipeline(searchUrl) ? <PipelineOwnerFilter /> : <AgentTabGroup')
+            .replace('loading: listLoading,', 'loading: listLoading,\n    compilationListError,')
+            .replace('useGoToPreviousPageOnEmpty(data?.length, listLoading,', 'useGoToPreviousPageOnEmpty(data?.length, listLoading || compilationListError,')
+            .replace('  const emptyState = resolveAgentsEmptyState({', "  const isCompiler = activeType === FlowType.Compiler;\n  const emptyState = isCompiler ? 'content' : resolveAgentsEmptyState({")
+            .replace('<CardContainer className="flex-1 overflow-auto px-5">', `<CardContainer className="flex-1 overflow-auto px-5">
+              {isCompiler && (
+                <div className="compilation-user-heading">
+                  <CompilationOwnerHeading />
+                  {!listLoading && (compilationListError
+                    ? <p role="alert">编译算子加载失败，请刷新页面重试。</p>
+                    : !data.length && <p>暂无可显示的编译算子</p>)}
+                </div>
+              )}`)
+            .replace('              {builtinVisible && (\n                <BuiltinPipelineSection', `              {isCompiler && (
+                <BuiltinCompilationSection kind={compilationKind(searchUrl)} searchString={debouncedSearchString} />
+              )}
+              {builtinVisible && (
+                <BuiltinPipelineSection`);
       }
       if (id === editor) {
         return source
+          .replace("import BackButton from '@/components/back-button';\n", '')
+          .replace("import { useFetchCompilationTemplateGroup } from '@/hooks/use-compilation-template-group-request';\n", '')
+          .replace("import { isCreateCompilationTemplateGroup } from '@/utils/compilation-template-util';\n", '')
           .replace("import { resolveAgentsUrl } from './utils';", `import { compilationOperatorsHref } from ${JSON.stringify(routes)};`)
           .replace('useNavigate, useParams, useSearchParams', 'useNavigate, useParams')
-          .replace("  const [searchParams] = useSearchParams();\n  const agentsUrl = resolveAgentsUrl(searchParams.get('source'));", '  const agentsUrl = compilationOperatorsHref;');
+          .replace("  const [searchParams] = useSearchParams();\n  const agentsUrl = resolveAgentsUrl(searchParams.get('source'));", '  const agentsUrl = compilationOperatorsHref;')
+          .replace('  const isCreate = isCreateCompilationTemplateGroup(id);\n  const { data: group } = useFetchCompilationTemplateGroup(id);\n\n', '')
+          .replace(/^      <header\b[\s\S]*?^      <\/header>\n\n/m, '');
       }
       if (id !== file) return;
       const start = source.indexOf('export const useFetchAgentListByPage =');
@@ -255,7 +395,18 @@ function compilationWorkspace(): Plugin {
       }
       const updated = hook
         .replace('  const { searchString', '  const [searchParams] = useSearchParams();\n  const kind = compilationKind(searchParams);\n  const { searchString')
+        .replace('const { pagination, setPagination } = useGetPaginationWithRouter();', `const { pagination: routePagination, setPagination } = useGetPaginationWithRouter();
+  const isCompiler = canvasCategory === 'compilation_template_group';
+  // Older browser preferences can contain values outside the Go list API's range.
+  const savedPageSize = routePagination.pageSize;
+  const validPageSize = Number.isInteger(savedPageSize) && savedPageSize >= 1 && savedPageSize <= 100;
+  const pagination = isCompiler ? {
+    ...routePagination,
+    current: Number.isSafeInteger(routePagination.current) && routePagination.current > 0 ? routePagination.current : 1,
+    pageSize: validPageSize ? savedPageSize : 50,
+  } : routePagination;`)
         .replace('  const owner = filterValue.owner;', '  const ownPipelineId = pipelineOwner(searchParams);\n  const owner = ownPipelineId ? [ownPipelineId] : filterValue.owner;')
+        .replace('data, isFetching: loading', 'data, isFetching: loading, isError')
         .replace('      canvasCategory,\n      filterValue,', '      canvasCategory,\n      kind,\n      ownPipelineId,\n      filterValue,')
         .replace('queryFn: async () => {', `queryFn: async ({ signal }) => {
       if (kind) {
@@ -267,10 +418,33 @@ function compilationWorkspace(): Plugin {
           if (data?.code !== 0 || !data.data) throw new Error(data?.message || '无法加载编译算子');
           return data.data;
         });
-      }`);
+      }`)
+        .replace('      return data?.data;', `      if (isCompiler && (data?.code !== 0 || !data.data)) {
+        throw new Error(data?.message || '无法加载编译算子');
+      }
+      return data?.data;`)
+        .replace('    loading,\n    searchString,', '    loading,\n    compilationListError: isCompiler && isError,\n    searchString,');
       return `import { compilationKind, filterCompilationPage } from ${JSON.stringify(filter)};\n`
         + `import { pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n`
         + source.slice(0, start) + updated + source.slice(end);
+    },
+  };
+}
+
+function sharedFormControls(): Plugin {
+  const multiSelect = resolve(original, 'src/components/ui/multi-select.tsx');
+  const treeSelect = resolve(original, 'src/components/ui/async-tree-select.tsx');
+
+  return {
+    name: 'shared-form-controls',
+    enforce: 'pre',
+    transform(source, id) {
+      if (id === multiSelect) {
+        return source.replace('onClick={handleTogglePopover}', 'data-form-select onClick={handleTogglePopover}');
+      }
+      if (id === treeSelect) {
+        return source.replace('<div className="flex justify-between border px-2 py-1.5', '<div data-form-select className="flex justify-between border px-2 py-1.5');
+      }
     },
   };
 }
@@ -290,10 +464,12 @@ export default defineConfig(({ mode }) => {
       datasetLanguageDefaults(),
       chatAssistantAvatar(),
       compilationWorkspace(),
+      sharedFormControls(),
       react(),
       viteStaticCopy({
         targets: [
           { src: resolve(original, 'public/iconfont.js'), dest: '.' },
+          { src: resolve(original, 'public/logo.svg'), dest: '.' },
           { src: resolve(original, 'node_modules/monaco-editor/min/vs'), dest: '.' },
           { src: resolve(original, 'public/pdfjs-dist/pdf.worker.min.js'), dest: 'pdfjs-dist' },
           { src: resolve(original, 'node_modules/pdfjs-dist/cmaps'), dest: 'pdfjs-dist' },

@@ -1,6 +1,9 @@
 :root {
-  --form-focus-border: var(--muted);
-  --form-focus-shadow: 0 0 0 2px color-mix(in srgb, var(--muted) 18%, transparent);
+  --form-accent: #1677ff;
+  --form-focus-border: color-mix(in srgb, var(--form-accent) 54%, var(--muted));
+  --form-focus-shadow: 0 0 0 1px color-mix(in srgb, var(--form-focus-border) 14%, transparent);
+  --form-error-border: light-dark(#b64b4b, #eb8f8f);
+  --form-disabled-surface: color-mix(in srgb, var(--border) 28%, var(--surface));
 }
 
 :where(
@@ -19,19 +22,55 @@
   font: inherit;
 }
 
-:where(
+/* Also applied inside the embedded pages, where the legacy controls set rings. */
+:root :is(
   input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
-  select,
-  textarea
-):focus,
-.form-field:focus-within {
-  border-color: var(--form-focus-border);
-  box-shadow: var(--form-focus-shadow);
-  outline: none;
+  select:not([aria-hidden="true"]),
+  button[role="combobox"],
+  [data-form-select],
+  textarea,
+  .form-field,
+  [class~="focus-within:ring-accent-primary"]:has(input),
+  [data-input-surface]
+):not(:where(
+  .form-field > input,
+  [class~="focus-within:ring-accent-primary"] input,
+  [data-input-surface] textarea
+)) {
+  --control-focus-border: var(--form-focus-border);
+  --control-focus-shadow: var(--form-focus-shadow);
+
+  &:is(select, button[role="combobox"], [data-form-select]) {
+    border-color: var(--border);
+    background-color: var(--surface);
+  }
+
+  &:is([aria-invalid="true"], :user-invalid, .form-field:has(> input:is([aria-invalid="true"], :user-invalid))) {
+    --control-focus-border: var(--form-error-border);
+    --control-focus-shadow: 0 0 0 1px color-mix(in srgb, var(--form-error-border) 14%, transparent);
+    border-color: var(--form-error-border);
+  }
+
+  &:is(:disabled, [aria-disabled="true"], .form-field:has(> input:disabled)) {
+    border-color: var(--border);
+    background-color: var(--form-disabled-surface);
+    opacity: .65;
+    cursor: not-allowed;
+  }
+
+  &:is(:focus-within:not([data-input-surface]), [data-input-surface]:has(textarea:focus), [aria-expanded="true"]):not(:disabled, [aria-disabled="true"]) {
+    border-color: var(--control-focus-border);
+    box-shadow: var(--control-focus-shadow);
+    outline: none;
+
+    @media (forced-colors: active) {
+      outline: 1px solid Highlight;
+      outline-offset: 1px;
+    }
+  }
 }
 
 :where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
-:where(input, select, textarea):disabled { opacity: .6; cursor: not-allowed; }
 
 .form-field {
   display: flex;
@@ -49,13 +88,11 @@
   background: transparent;
 }
 
-.form-field > input:focus { box-shadow: none; outline: none; }
-
-@media (forced-colors: active) {
-  :where(input, select, textarea):focus, .form-field:focus-within {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
-
-  .form-field > input:focus { outline: none; }
+:root :is(
+  .form-field > input,
+  [class~="focus-within:ring-accent-primary"] input,
+  [data-input-surface] textarea
+):focus {
+  box-shadow: none;
+  outline: none;
 }

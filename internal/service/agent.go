@@ -875,6 +875,9 @@ func (s *AgentService) marshalMergeGroupItem(ctx context.Context, g *entity.Comp
 		"templates":   templates,
 		"type":        AgentItemTypeGroup,
 	}
+	if g.SourcePipelineID != nil {
+		item["auto_created"] = true
+	}
 	b, err := json.Marshal(item)
 	if err != nil {
 		return nil, err

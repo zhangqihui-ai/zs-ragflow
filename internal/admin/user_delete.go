@@ -717,6 +717,7 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 			{"skill search configurations", &entity.SkillSearchConfig{}},
 			{"compilation templates", &entity.CompilationTemplate{}},
 			{"compilation template groups", &entity.CompilationTemplateGroup{}},
+			{"built-in compilation defaults", &entity.BuiltinCompilationDefault{}},
 			{"pipeline logs", &entity.PipelineOperationLog{}},
 			{"knowledge compile records", &entity.KnowledgeCompileDataset{}},
 			{"wiki document records", &entity.WikiDocumentDirty{}},

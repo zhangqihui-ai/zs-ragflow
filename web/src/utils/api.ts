@@ -16,6 +16,7 @@
 
 const webAPI = `/v1`;
 const restAPIv1 = `/api/v1`;
+export const OpenAIChatApiPath = `${restAPIv1}/openai`;
 
 export { restAPIv1, webAPI };
 
@@ -23,6 +24,7 @@ import merge from 'lodash/merge';
 import apiPrivate from '@/ee/utils/api-private';
 
 const apiEndpoints = {
+  listOpenAIChatModels: `${OpenAIChatApiPath}/models`,
   // user
   login: `${restAPIv1}/auth/login`,
   logout: `${restAPIv1}/auth/logout`,

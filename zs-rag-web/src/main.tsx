@@ -1,20 +1,26 @@
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthPage } from './auth-page';
-import { App } from './app';
 import { isPublicWorkspaceRoute } from './library-routes';
+import { LoginPath, loginUrl, readSession } from './session';
 import './styles.css';
 import './form-controls.css';
 
 const path = window.location.pathname.replace(/\/+$/, '');
-const authRoute = path === '/login' || path === '/login-next' || path === '/logout';
+const legacyLogin = path === '/login-next';
+const authRoute = path === LoginPath || legacyLogin || path === '/logout';
 
-if (isPublicWorkspaceRoute(path)) {
+function mount(page: ReactNode) {
+  createRoot(document.getElementById('root')!).render(<StrictMode>{page}</StrictMode>);
+}
+
+if (!path && !readSession()) {
+  window.location.replace(loginUrl());
+} else if (isPublicWorkspaceRoute(path)) {
   void import('./settings/content');
+} else if (authRoute) {
+  if (legacyLogin) history.replaceState(history.state, '', LoginPath + location.search + location.hash);
+  mount(<AuthPage logout={path === '/logout'} />);
 } else {
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      {authRoute ? <AuthPage logout={path === '/logout'} /> : <App />}
-    </StrictMode>,
-  );
+  void import('./app').then(({ App }) => mount(<App />));
 }

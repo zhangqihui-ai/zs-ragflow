@@ -8,9 +8,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"ragflow/internal/common"
+	"ragflow/internal/service"
 )
 
 const agentWebhookRoute = "/api/v1/agents/:canvas_id/webhook"
+const openAIChatCompletionRoute = "/api/v1/openai/chat/completions"
 
 // requestBodyLimitMiddleware applies configurable limits to API request bodies.
 // Multipart upload routes use a shared limit; handlers may enforce lower
@@ -32,6 +34,10 @@ func requestBodyLimitMiddleware() gin.HandlerFunc {
 		}
 
 		if c.Request.ContentLength > limit {
+			if fullPath == openAIChatCompletionRoute {
+				service.WriteOpenAIError(c, http.StatusRequestEntityTooLarge, "Request body too large.", "invalid_request")
+				return
+			}
 			common.Respond(c, http.StatusRequestEntityTooLarge, common.CodeBadRequest, nil, "request body too large")
 			c.Abort()
 			return

@@ -20,6 +20,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeEnum } from '@/constants/common';
 import { initLanguage } from '@/locales/config';
 import { fetchBillingStatus } from '@/ee/services/billingStatus';
+import { useGetKnowledgeSearchParams } from '@/hooks/route-hook';
 import { useFetchKnowledgeBaseConfiguration } from '@/hooks/use-knowledge-request';
 import { dataSourceDetail, defaultSettingsPath, isSettingsRoute, settingsPath } from './routes';
 import { datasetConfigPath, datasetFilesPath, isDatasetContentRoute, originalDatasetFilesPath, parsedChunksPath } from '../dataset-routes';
@@ -27,7 +28,7 @@ import { FrameReady } from './frame-ready';
 import { isStandaloneCompiler } from './compilation-filter';
 import { chatDetailPath, chatSharePath, chatsPath, chatWidgetPath, isPublicWorkspaceRoute, searchDetailPath, searchesPath, searchSharePath } from '../library-routes';
 import { filesPath, libraryPage, memoriesPath, memoryMessagesPath, memorySettingsPath, skillsPath } from '../library-routes';
-import { agentDetailPath, agentExplorePath, agentListPath, agentLogsPath, agentsPath, agentSharePath, agentTemplatesPath, builtinPipelinePath, compilationEditorPath, dataflowResultPath, standaloneAgentCategory } from '../library-routes';
+import { agentDetailPath, agentExplorePath, agentListPath, agentLogsPath, agentsPath, agentSharePath, agentTemplatesPath, builtinCompilationEditorPath, builtinPipelinePath, compilationEditorPath, dataflowResultPath, standaloneAgentCategory } from '../library-routes';
 import { loginUrl, readSession } from '../session';
 import '@legacy/tailwind.css';
 import '@/global.less';
@@ -59,6 +60,7 @@ function AgentsView() {
   );
 }
 const CompilationEditor = lazy(() => import('@/pages/user-setting/compilation-templates/edit-next'));
+const BuiltinCompilationEditor = lazy(() => import('./builtin-compilation-editor'));
 const BuiltinPipeline = lazy(() => import('@/pages/builtin-pipeline'));
 const DataflowResult = lazy(() => import('@/pages/dataflow-result'));
 const Files = lazy(() => import('@/pages/files'));
@@ -104,11 +106,12 @@ const ResultView = lazy(() => import('@/pages/chunk/result-view'));
 const DocumentViewer = lazy(() => import('@/pages/document-viewer'));
 
 function ParsedChunksView() {
+  const { knowledgeId, documentId } = useGetKnowledgeSearchParams();
   const { data: { id, name } } = useFetchKnowledgeBaseConfiguration();
   useEffect(() => {
     if (id) window.parent.postMessage({ type: 'zs-dataset-title', id, name }, location.origin);
   }, [id, name]);
-  return <div className="knowledge-parser"><ParsedChunks /></div>;
+  return <div className="knowledge-parser"><ParsedChunks key={knowledgeId + '/' + documentId} /></div>;
 }
 
 dayjs.extend(customParseFormat);
@@ -188,6 +191,7 @@ if (!publicWorkspace && !readSession()) {
                     <Route path={agentExplorePath} element={<div className="library-page"><AgentExplore /></div>} />
                     <Route path={agentTemplatesPath} element={<div className="library-page"><AgentTemplates /></div>} />
                     <Route path={agentLogsPath} element={<div className="library-page"><AgentLogs /></div>} />
+                    <Route path={builtinCompilationEditorPath + "/:templateId"} element={<div className="library-page"><BuiltinCompilationEditor /></div>} />
                     <Route path={compilationEditorPath + '/:id?'} element={<div className="library-page"><CompilationEditor /></div>} />
                     <Route path={builtinPipelinePath} element={<div className="library-page"><BuiltinPipeline /></div>} />
                     <Route path={dataflowResultPath} element={<div className="library-page"><DataflowResult /></div>} />

@@ -4,6 +4,7 @@ import {
   MessagesSquare, PanelLeft, RefreshCw, Search, Settings, Shapes, LogOut, Users, Workflow,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { AccountAvatar, accountName, type AccountProfile } from './account-avatar';
 import { DashboardContent } from './dashboard';
 import { legacyUrl } from './legacy-url';
 import { DatasetContentShell } from './dataset-content-shell';
@@ -12,9 +13,10 @@ import { datasetFiles, isDatasetContentRoute, isDatasetLayoutRoute, parsedChunks
 import { DatasetsPage } from './datasets-page';
 import { SettingsShell } from './settings/shell';
 import { defaultSettingsPath, isSettingsRoute, managementPage, managementPages, settingsPath } from './settings/routes';
+import { isWorkspaceRoute } from './settings/workspace-frame';
 import { ThemeControl } from './theme-control';
 import { periods, useDashboard, type Period } from './dashboard-data';
-import { api, readSession } from './session';
+import { api, LoginPath, readSession } from './session';
 
 const home = { label: '工作台', icon: LayoutDashboard, href: '/' };
 const datasets = { label: '知识库', icon: BookOpen, href: '/datasets' };
@@ -39,6 +41,11 @@ const groups = [
 
 type Destination = { label: string; icon: typeof BookOpen; href: string };
 
+function isInAppPath(path: string) {
+  const normalized = path.replace(/\/+$/, '');
+  return !normalized || normalized === '/datasets' || isWorkspaceRoute(normalized);
+}
+
 function NavLink({ item, children, active }: { item: Destination; children?: ReactNode; active?: boolean }) {
   const Icon = item.icon;
   return (
@@ -50,8 +57,6 @@ function NavLink({ item, children, active }: { item: Destination; children?: Rea
   );
 }
 
-type AccountProfile = { id?: string; nickname?: string; email?: string; avatar?: string; is_superuser?: boolean };
-
 function SidebarAccount({ hasSession, settingsActive }: { hasSession: boolean; settingsActive: boolean }) {
   const [profile, setProfile] = useState<AccountProfile>();
 
@@ -61,31 +66,42 @@ function SidebarAccount({ hasSession, settingsActive }: { hasSession: boolean; s
       setProfile(undefined);
       return;
     }
-    const controller = new AbortController();
-    api<AccountProfile>('/api/v1/users/me', { signal: controller.signal }, token).then((user) => {
-      if (!controller.signal.aborted) setProfile(user);
-    }).catch(() => {});
-    return () => controller.abort();
+    let controller: AbortController;
+    function refreshProfile() {
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      api<AccountProfile>('/api/v1/users/me', { signal: request.signal }, token).then((user) => {
+        if (!request.signal.aborted) setProfile(user);
+      }).catch(() => {});
+    }
+    function handleProfileUpdate(event: MessageEvent) {
+      if (event.origin === location.origin && event.data?.type === 'zs-account-profile-updated') refreshProfile();
+    }
+
+    refreshProfile();
+    window.addEventListener('message', handleProfileUpdate);
+    return () => {
+      controller.abort();
+      window.removeEventListener('message', handleProfileUpdate);
+    };
   }, [hasSession]);
 
-  const name = profile?.nickname?.trim() || profile?.email?.trim() || '当前用户';
+  const name = accountName(profile);
   const role = profile?.id ? profile.is_superuser ? '管理员' : '普通用户' : '—';
   return (
     <div className="sidebar-footer">
       <NavLink item={{ ...settings, label: '设置' }} active={settingsActive} />
       <div className="sidebar-account-row">
-        <a className="account" href={hasSession ? settingsPath + '/profile' : '/login-next'}>
-          <span className="account-avatar" aria-hidden="true">
-            {profile ? Array.from(name)[0]?.toUpperCase() : 'ZS'}
-            {profile?.avatar && <img key={profile.avatar} src={profile.avatar} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
-          </span>
+        <a className="account" href={hasSession ? settingsPath + '/profile' : LoginPath}>
+          <AccountAvatar profile={profile} />
           {hasSession ? <span className="account-info">
             <span title={name}>{name}</span>
             <span className="account-role">{role}</span>
           </span> : <span>登录工作区</span>}
         </a>
         {hasSession && <a className="icon-button" href="/logout" title="退出登录" aria-label="退出登录"><LogOut size={15} /></a>}
-        <a className="icon-button" href={legacyUrl('/')} title="打开原版" aria-label="打开原版"><ArrowUpRight size={15} /></a>
+        {import.meta.env.DEV && <a className="icon-button" href={legacyUrl('/')} title="打开原版" aria-label="打开原版"><ArrowUpRight size={15} /></a>}
       </div>
     </div>
   );
@@ -139,7 +155,8 @@ export function App() {
   const [route, setRoute] = useState(() => location.pathname + location.search);
   const pathname = route.split('?', 1)[0];
   const search = route.slice(pathname.length);
-  const [datasetFrameRevision, setDatasetFrameRevision] = useState(0);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [datasetListRevision, setDatasetListRevision] = useState(0);
   const [keepList, setKeepList] = useState(() => location.pathname.replace(/\/+$/, '') === '/datasets');
   const [datasetTitle, setDatasetTitle] = useState<{ id: string; name: string }>();
   const [artifactView, setArtifactView] = useState<{ id: string; mode: string | null }>();
@@ -178,31 +195,38 @@ export function App() {
 
   function navigate(href: string) {
     const next = new URL(href, location.origin);
-    if (next.origin !== location.origin || !isDatasetContentRoute(next.pathname)) {
+    if (next.origin !== location.origin || next.hash || !isInAppPath(next.pathname)) {
       window.location.assign(href);
       return;
     }
 
     const destination = next.pathname + next.search;
     if (destination !== location.pathname + location.search) {
-      history.pushState({ datasetListPath: isDatasetsPage ? location.pathname + location.search : null }, '', destination);
-      setDatasetFrameRevision((revision) => revision + 1);
+      const nextPath = next.pathname.replace(/\/+$/, '');
+      const datasetListPath = isDatasetsPage && isDatasetContentRoute(nextPath) ? location.pathname + location.search : null;
+      history.pushState({ datasetListPath }, '', destination);
+      if (nextPath === '/datasets') {
+        setKeepList(true);
+        setDatasetListRevision((revision) => revision + 1);
+      } else if (isWorkspaceRoute(nextPath)) {
+        setWorkspaceRevision((revision) => revision + 1);
+      }
     }
     dialog.current?.close();
     setNavOpen(false);
     setRoute(destination);
   }
 
-  function followDatasetLink(event: MouseEvent<HTMLDivElement>) {
+  function followWorkspaceLink(event: MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin || anchor.target) return;
+    if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin || anchor.target || anchor.hash || anchor.hasAttribute('download')) return;
     if (isDatasetDetail && anchor.pathname === '/datasets' && !anchor.search) {
       event.preventDefault();
       returnToDatasetList();
       return;
     }
-    if (!isDatasetContentRoute(anchor.pathname)) return;
+    if (!isInAppPath(anchor.pathname)) return;
     event.preventDefault();
     navigate(anchor.href);
   }
@@ -265,7 +289,7 @@ export function App() {
   }, [navOpen]);
 
   return (
-    <div className="app-shell" data-nav-open={navOpen} onClick={followDatasetLink}>
+    <div className="app-shell" data-nav-open={navOpen} onClick={followWorkspaceLink}>
       <aside ref={menu} className="sidebar" id="workspace-menu">
         <a href="/" className="workspace">
           <img src="/zs-network-mark.svg" alt="" width={44} height={20} />
@@ -326,16 +350,16 @@ export function App() {
           ) : <div hidden={showDatasetBreadcrumb}><ThemeControl /></div>}
         </header>
         {keepList && <div hidden={!isDatasetsPage}>
-          <DatasetsPage active={isDatasetsPage} detailHref={datasetFiles} onOpen={navigate} modelsHref={settingsPath + '/model'} />
+          <DatasetsPage key={datasetListRevision} active={isDatasetsPage} detailHref={datasetFiles} onOpen={navigate} modelsHref={settingsPath + '/model'} />
         </div>}
-        {isSettingsPage ? <SettingsShell /> : isDatasetDetail || library ? (
-          <DatasetContentShell key={datasetFrameRevision} title={library?.label ?? '知识库详情'} onNavigate={setRoute} onDatasetTitle={setDatasetTitle} />
+        {isSettingsPage ? <SettingsShell key={workspaceRevision} onNavigate={setRoute} /> : isDatasetDetail || library ? (
+          <DatasetContentShell key={workspaceRevision} title={library?.label ?? '知识库详情'} onNavigate={setRoute} onDatasetTitle={setDatasetTitle} />
         ) : !isDatasetsPage && (
         <main id="dashboard" className="dashboard" aria-busy={data.status === 'loading'}>
           {data.status === 'demo' && (
             <div className="demo-notice">
               <Info size={15} /><span>当前展示演示数据。</span>
-              <a href="/login-next">登录查看工作区</a>
+              <a href={LoginPath}>登录查看工作区</a>
             </div>
           )}
           <div className="overview-bar">

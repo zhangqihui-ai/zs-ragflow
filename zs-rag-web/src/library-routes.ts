@@ -18,6 +18,7 @@ export const agentExplorePath = '/agent/:id/explore';
 export const agentLogsPath = '/agent-log-page/:id';
 export const agentSharePath = '/agent/share';
 export const compilationEditorPath = '/compilation-templates/edit-next';
+export const builtinCompilationEditorPath = compilationEditorPath + '/builtin';
 export const builtinPipelinePath = '/pipeline/:id';
 export const dataflowResultPath = '/dataflow-result';
 

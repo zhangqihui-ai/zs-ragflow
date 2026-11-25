@@ -1,0 +1,183 @@
+name: zs-ragflow-sjt
+
+x-offline-service: &offline-service
+  platform: ${SJT_PLATFORM:-linux/amd64}
+  pull_policy: never
+  restart: unless-stopped
+  networks:
+    - ragflow
+
+services:
+  ragflow-cpu:
+    <<: *offline-service
+    image: ${SJT_IMAGE_PREFIX:-192.168.252.252:5566/zs}/zs-ragflow:${SJT_APP_TAG:-v0.1.0}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      es01:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      kvrocks:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        curl --fail --silent --show-error --retry 30 --retry-delay 2 \
+          --retry-all-errors --connect-timeout 2 --max-time 4 \
+          'http://nats:8222/healthz?js-enabled-only=true' >/dev/null
+        exec /ragflow/entrypoint.sh "$$@"
+      - sjt-entrypoint
+    command:
+      - --enable-adminserver
+      - --init-superuser
+    ports:
+      - "${SJT_BIND_IP:-0.0.0.0}:${SJT_WEB_PORT:-9223}:80"
+    environment:
+      TZ: Asia/Shanghai
+      DB_TYPE: mysql
+      DOC_ENGINE: elasticsearch
+      MYSQL_HOST: mysql
+      MYSQL_PASSWORD: ${SJT_MYSQL_PASSWORD:?set SJT_MYSQL_PASSWORD}
+      ES_HOST: es01
+      ELASTIC_PASSWORD: ${SJT_ELASTIC_PASSWORD:?set SJT_ELASTIC_PASSWORD}
+      MINIO_HOST: minio
+      MINIO_USER: rag_flow
+      MINIO_PASSWORD: ${SJT_MINIO_PASSWORD:?set SJT_MINIO_PASSWORD}
+      KVROCKS_HOST: kvrocks
+      KVROCKS_PORT: "6379"
+      REDIS_PASSWORD: ${SJT_REDIS_PASSWORD:?set SJT_REDIS_PASSWORD}
+      NATS_HOST: nats
+      RAGFLOW_INGESTOR_CONCURRENT_WORKERS: "${SJT_INGESTOR_WORKERS:-1}"
+      MAX_DOCUMENT_UPLOAD_SIZE: "${SJT_MAX_DOCUMENT_UPLOAD_SIZE:-536870912}"
+      DEFAULT_SUPERUSER_PASSWORD: ${SJT_ADMIN_PASSWORD:?set SJT_ADMIN_PASSWORD}
+      REGISTER_ENABLED: "1"
+      ENABLE_REGISTER: "1"
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+      nproc:
+        soft: 65535
+        hard: 65535
+    volumes:
+      - ragflow_logs:/ragflow/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/api/v1/system/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 2m
+
+  es01:
+    <<: *offline-service
+    image: ${SJT_IMAGE_PREFIX:-192.168.252.252:5566/zs}/elasticsearch:8.11.3
+    volumes:
+      - esdata01:/usr/share/elasticsearch/data
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+    environment:
+      node.name: es01
+      ELASTIC_PASSWORD: ${SJT_ELASTIC_PASSWORD:?set SJT_ELASTIC_PASSWORD}
+      bootstrap.memory_lock: "false"
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      xpack.security.transport.ssl.enabled: "false"
+      cluster.routing.allocation.disk.watermark.low: 5gb
+      cluster.routing.allocation.disk.watermark.high: 3gb
+      cluster.routing.allocation.disk.watermark.flood_stage: 2gb
+    mem_limit: ${SJT_ES_MEM_LIMIT:-8073741824}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", 'curl -fsS -u "elastic:$$ELASTIC_PASSWORD" "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s"']
+      interval: 10s
+      timeout: 8s
+      retries: 60
+      start_period: 30s
+
+  mysql:
+    <<: *offline-service
+    image: ${SJT_IMAGE_PREFIX:-192.168.252.252:5566/zs}/mysql:8.0.40
+    environment:
+      MYSQL_DATABASE: rag_flow
+      MYSQL_ROOT_PASSWORD: ${SJT_MYSQL_PASSWORD:?set SJT_MYSQL_PASSWORD}
+    command:
+      - --max_connections=1000
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+      - --tls_version=TLSv1.2,TLSv1.3
+      - --binlog_expire_logs_seconds=604800
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+      - --innodb-buffer-pool-size=1G
+      - --innodb-io-capacity=2000
+      - --innodb-io-capacity-max=4000
+      - --innodb-redo-log-capacity=1G
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql -h 127.0.0.1 -uroot -D rag_flow -e "SELECT 1"']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+
+  minio:
+    <<: *offline-service
+    image: ${SJT_IMAGE_PREFIX:-192.168.252.252:5566/zs}/silo:RELEASE.2026-08-06T00-00-00Z
+    command: ["server", "--console-address", ":9001", "/data"]
+    environment:
+      MINIO_ROOT_USER: rag_flow
+      MINIO_ROOT_PASSWORD: ${SJT_MINIO_PASSWORD:?set SJT_MINIO_PASSWORD}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  kvrocks:
+    <<: *offline-service
+    image: ${SJT_IMAGE_PREFIX:-192.168.252.252:5566/zs}/kvrocks:2.16.0
+    entrypoint: ["/bin/sh", "/etc/kvrocks/entrypoint.sh"]
+    user: "0:0"
+    environment:
+      REDIS_PASSWORD: ${SJT_REDIS_PASSWORD:?set SJT_REDIS_PASSWORD}
+    volumes:
+      - kvrocks_data:/var/lib/kvrocks
+      - ./kvrocks-entrypoint.sh:/etc/kvrocks/entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'test "$(REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping)" = PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  nats:
+    <<: *offline-service
+    image: ${SJT_IMAGE_PREFIX:-192.168.252.252:5566/zs}/nats:2.14.2
+    command: ["-js", "-sd", "/data", "--http_port", "8222"]
+    volumes:
+      - nats_data:/data
+
+volumes:
+  ragflow_logs:
+  esdata01:
+  mysql_data:
+  minio_data:
+  kvrocks_data:
+  nats_data:
+
+networks:
+  ragflow:
+    driver: bridge

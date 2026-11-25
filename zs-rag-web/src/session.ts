@@ -3,6 +3,7 @@ import { isDatasetContentRoute } from './dataset-routes';
 import { isSettingsRoute } from './settings/routes';
 
 const sessionCookie = 'ragflow_auth';
+export const LoginPath = '/login';
 const publicKey = '-----BEGIN PUBLIC KEY-----MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArq9XTUSeYr2+N1h3Afl/z8Dse/2yD0ZGrKwx+EEEcdsBLca9Ynmx3nIB5obmLlSfmskLpBo0UACBmB5rEjBp2Q2f3AG3Hjd4B+gNCG6BDaawuDlgANIhGnaTLrIqWrrcm4EMzJOnAOI1fgzJRsOOUEfaS318Eq9OVO3apEyCCt0lOQK6PuksduOjVxtltDav+guVAA068NrPYmRNabVKRNLJpL8w4D44sfth5RvZ3q9t+6RTArpEtc5sh5ChzvqPOzKGMXW83C95TxmXqpbK6olN4RevSfVjEAgCydH6HN6OhtOQEcnrU97r9H0iZOWwbw3pVrZiUkuRD1R56Wzs2wIDAQAB-----END PUBLIC KEY-----';
 
 export class ApiError extends Error {
@@ -60,7 +61,7 @@ export function loginUrl(expired = false, current: Location = window.location) {
   if (expired) params.set('expired', '1');
   const path = current.pathname.replace(/\/+$/, '');
   if (path === '/datasets' || isSettingsRoute(path) || isDatasetContentRoute(path)) params.set('next', path + current.search);
-  return '/login-next' + (params.size ? '?' + params : '');
+  return LoginPath + (params.size ? '?' + params : '');
 }
 
 export function loginDestination() {

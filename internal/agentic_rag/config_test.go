@@ -207,14 +207,14 @@ func TestShippedConfigIsADirectAnswerTemplate(t *testing.T) {
 	content := tmpl.Content
 	for _, want := range []string{
 		"grep_chunks", "search_bm25_chunks", "search_semantic_chunks",
-		"list_chunks", "[ID:", "Evidence-First",
-		"Always search configured datasets",
+		"list_chunks", "[ID:n]", "证据优先",
+		"作答前始终检索已配置的数据集",
 		// The shipped prompt keeps web_search available but subordinate: a
 		// web-first instruction made the agent answer from snippets without
 		// reading the corpus document it had already located.
-		"web_search", "Only when the corpus has no document covering the question",
-		"Web search supplements the corpus", "A web snippet locates a source too",
-		"corpus- or web-backed fact",
+		"web_search", "仅当库内没有覆盖问题的文档时",
+		"网页搜索用于补充文档库", "网页摘要也只能定位来源",
+		"由文档库或网页支撑的事实",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("prompt must mention %q", want)

@@ -18,13 +18,15 @@ package entity
 
 // CompilationTemplateGroup represents a group for compilation templates
 type CompilationTemplateGroup struct {
-	ID          string  `gorm:"column:id;primaryKey;size:32" json:"id"`
-	UserID      string  `gorm:"column:user_id;size:32;not null;default:'';index" json:"user_id"`
-	TenantID    string  `gorm:"column:tenant_id;size:32;not null;index" json:"tenant_id"`
-	Name        string  `gorm:"column:name;size:128;not null;index" json:"name"`
-	Description *string `gorm:"column:description;type:text" json:"description,omitempty"`
-	Scope       string  `gorm:"column:scope;size:16;not null;index" json:"scope"`
-	Status      *string `gorm:"column:status;size:1;default:1;index" json:"status,omitempty"`
+	ID               string  `gorm:"column:id;primaryKey;size:32" json:"id"`
+	UserID           string  `gorm:"column:user_id;size:32;not null;default:'';index" json:"user_id"`
+	TenantID         string  `gorm:"column:tenant_id;size:32;not null;index" json:"tenant_id"`
+	Name             string  `gorm:"column:name;size:128;not null;index" json:"name"`
+	Description      *string `gorm:"column:description;type:text" json:"description,omitempty"`
+	Scope            string  `gorm:"column:scope;size:16;not null;index" json:"scope"`
+	SourcePipelineID *string `gorm:"column:source_pipeline_id;size:32;index" json:"-"`
+	SourceBuiltinID  *string `gorm:"column:source_builtin_id;size:64" json:"-"`
+	Status           *string `gorm:"column:status;size:1;default:1;index" json:"status,omitempty"`
 	BaseModel
 }
 

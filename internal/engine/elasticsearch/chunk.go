@@ -1398,11 +1398,9 @@ func (e *Engine) Search(ctx context.Context, req *types.SearchRequest) (*types.S
 	}
 
 	// Add sorting if order_by specified
-	if req.OrderBy != nil && len(req.OrderBy.Fields) > 0 {
-		sort := parseOrderByExpr(req.OrderBy)
-		if len(sort) > 0 {
-			queryBody["sort"] = sort
-		}
+	sortFields := parseOrderByExpr(req.OrderBy)
+	if len(sortFields) > 0 {
+		queryBody["sort"] = sortFields
 	}
 
 	// Determine use_search_after for deep pagination
@@ -1417,7 +1415,7 @@ func (e *Engine) Search(ctx context.Context, req *types.SearchRequest) (*types.S
 	//   - no dense/KNN match (knn queries do not honour `search_after` in the
 	//     same way and the Python path explicitly disallows them here)
 	hasDense := hasVectorMatch
-	hasExplicitSort := req.OrderBy != nil && len(req.OrderBy.Fields) > 0
+	hasExplicitSort := len(sortFields) > 0
 	useSearchAfter := limit > 0 && (offset+limit > common.MAX_RESULT_WINDOW) && hasExplicitSort && !hasDense
 
 	// Apply offset/limit pagination. When useSearchAfter is true, the
@@ -3573,11 +3571,6 @@ func parseOrderByExpr(orderBy *types.OrderByExpr) []map[string]interface{} {
 		direction := "asc"
 		if field.Type == types.SortDesc {
 			direction = "desc"
-		}
-
-		// Skip id field (cannot order by text field)
-		if field.Field == "id" {
-			continue
 		}
 
 		// Special handling for page_num_int and top_int

@@ -20,12 +20,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"ragflow/internal/common"
+	"ragflow/internal/dao"
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
 	permissionresponse "ragflow/internal/permission/response"
@@ -91,6 +95,7 @@ const (
 	OpenAIEventReasoning                              // delta.reasoning_content
 	OpenAIEventFinal                                  // trailing chunk
 	OpenAIEventError                                  // in-band error
+	OpenAIEventFailure                                // OpenAI error envelope
 )
 
 // OpenAIStreamEvent is yielded by the event-translator inside OpenAIChatCompletions.
@@ -112,6 +117,13 @@ type OpenAIStreamEvent struct {
 type OpenAIChatService struct {
 	chatSvc  *ChatService
 	pipeline *ChatPipelineService
+}
+
+type externalChatRequestKey struct{}
+
+func externalChatRequestID(ctx context.Context) string {
+	id, _ := ctx.Value(externalChatRequestKey{}).(string)
+	return id
 }
 
 func NewOpenAIChatService() *OpenAIChatService {
@@ -140,47 +152,123 @@ type OpenAIChatRequest struct {
 }
 
 func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string, bodyBytes []byte) {
+	byName := chatID == ""
+	var requestID string
+	if byName {
+		requestID = "chatcmpl-" + common.GenerateUUID()
+		c.Header("X-Request-ID", requestID)
+		startedAt := time.Now()
+		defer func() {
+			common.InfoCtx(c.Request.Context(), "External chat request finished",
+				zap.String("request_id", requestID),
+				zap.Int("http_status", c.Writer.Status()),
+				zap.Int64("elapsed_ms", time.Since(startedAt).Milliseconds()),
+			)
+		}()
+	}
+	writeArgError := func(message string) {
+		if byName {
+			WriteOpenAIError(c, http.StatusBadRequest, message, "invalid_request")
+			return
+		}
+		s.writeArgError(c, message)
+	}
+	writeDataError := func(message string) {
+		if byName {
+			WriteOpenAIError(c, http.StatusBadGateway, "The chat assistant could not complete the request.", "completion_failed")
+			return
+		}
+		s.writeDataError(c, message)
+	}
+	writePermissionError := func(err error) {
+		if byName {
+			if !permissionresponse.IsPermissionError(err) {
+				common.ErrorCtx(c.Request.Context(), "OpenAI chat authorization failed", err)
+				WriteOpenAIError(c, http.StatusInternalServerError, "Could not load chat assistant.", "internal_error")
+				return
+			}
+			WriteOpenAIError(c, http.StatusNotFound, "Chat assistant not found.", "model_not_found")
+			return
+		}
+		code, permissionErr := permissionresponse.NormalizeHidden(err)
+		common.RespondError(c, code, permissionErr.Error())
+	}
 	var req OpenAIChatRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		s.writeArgError(c, err.Error())
+		writeArgError(err.Error())
 		return
 	}
+	inputMessageCount := len(req.Messages)
 	question, err := ResolveCompletionQuestion(req.Question, req.Query, req.Messages)
 	if err != nil {
-		s.writeDataError(c, err.Error())
+		if byName {
+			writeArgError(err.Error())
+		} else {
+			writeDataError(err.Error())
+		}
 		return
 	}
-	if req.Question != "" || req.Query != "" {
+	if !byName && (req.Question != "" || req.Query != "") {
 		req.Messages = []map[string]interface{}{{"role": "user", "content": question}}
 	}
-	if len(req.Messages) > 0 {
+	if !byName && len(req.Messages) > 0 {
 		req.Messages = req.Messages[len(req.Messages)-1:]
 	}
-	common.Info("OpenAIChatCompletions started", zap.String("chat_id", chatID))
+	writeValidationError := writeDataError
+	if byName {
+		writeValidationError = writeArgError
+		if strings.TrimSpace(req.Model) == "" {
+			writeArgError("model is required")
+			return
+		}
+		if req.Question != "" || req.Query != "" {
+			writeArgError("Send the conversation in messages.")
+			return
+		}
+		if err := validateUserMessageContent(req.Messages); err != nil {
+			writeArgError(err.Error())
+			return
+		}
+		messages := make([]map[string]interface{}, 0, len(req.Messages))
+		for _, message := range req.Messages {
+			switch message["role"] {
+			case "user", "assistant":
+				messages = append(messages, map[string]interface{}{
+					"role": message["role"], "content": message["content"],
+				})
+			case "system", "developer":
+				// The assistant supplies its own instructions.
+			default:
+				writeArgError("Only user, assistant, system and developer messages are supported.")
+				return
+			}
+		}
+		req.Messages = messages
+	}
 
 	normalizedMessages, err := normalizeOpenAIMessages(req.Messages)
 	if err != nil {
-		s.writeDataError(c, err.Error())
+		writeValidationError(err.Error())
 		return
 	}
 	if len(normalizedMessages) == 0 {
-		s.writeDataError(c, "You have to provide messages.")
+		writeValidationError("You have to provide messages.")
 		return
 	}
 	if req.MaxTokens != nil && *req.MaxTokens <= 0 {
-		s.writeArgError(c, "`max_tokens` must be greater than 0.")
+		writeArgError("`max_tokens` must be greater than 0.")
 		return
 	}
 
 	lastRole, _ := normalizedMessages[len(normalizedMessages)-1]["role"].(string)
 	if lastRole != "user" {
-		s.writeDataError(c, "The last content of this conversation is not from user.")
+		writeValidationError("The last content of this conversation is not from user.")
 		return
 	}
 
 	if req.ExtraBody != nil {
 		if _, ok := req.ExtraBody.(map[string]interface{}); !ok {
-			s.writeDataError(c, "extra_body must be an object.")
+			writeValidationError("extra_body must be an object.")
 			return
 		}
 	}
@@ -190,14 +278,14 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 	var metadataFields []string
 	var metadataCondition map[string]interface{}
 	if eb, ok := req.ExtraBody.(map[string]interface{}); ok {
-		if v, hasRef := eb["reference"].(bool); hasRef {
+		if v, hasRef := eb["reference"].(bool); !byName && hasRef {
 			needReference = v
 		}
 		rawRM, hasRM := eb["reference_metadata"]
 		if hasRM && rawRM != nil {
 			rm, ok := rawRM.(map[string]interface{})
 			if !ok {
-				s.writeDataError(c, "reference_metadata must be an object.")
+				writeValidationError("reference_metadata must be an object.")
 				return
 			}
 			if inc, hasInc := rm["include"].(bool); hasInc {
@@ -206,7 +294,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			if rawFields, hasFields := rm["fields"]; hasFields && rawFields != nil {
 				rawArr, rawOK := rawFields.([]interface{})
 				if !rawOK {
-					s.writeDataError(c, "reference_metadata.fields must be an array.")
+					writeValidationError("reference_metadata.fields must be an array.")
 					return
 				}
 				if len(rawArr) == 0 {
@@ -215,7 +303,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 					for _, f := range rawArr {
 						str, ok := f.(string)
 						if !ok {
-							s.writeDataError(c, "reference_metadata.fields must be an array.")
+							writeValidationError("reference_metadata.fields must be an array.")
 							return
 						}
 						metadataFields = append(metadataFields, str)
@@ -226,7 +314,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 		if mc, hasMC := eb["metadata_condition"]; hasMC && mc != nil {
 			mcMap, isObj := mc.(map[string]interface{})
 			if !isObj {
-				s.writeDataError(c, "metadata_condition must be an object.")
+				writeValidationError("metadata_condition must be an object.")
 				return
 			}
 			if len(mcMap) > 0 {
@@ -237,32 +325,60 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
-	dialogResp, err := s.chatSvc.GetChat(ctx, chatID)
-	if err != nil {
-		if permissionresponse.IsPermissionError(err) {
-			code, permissionErr := permissionresponse.NormalizeHidden(err)
-			common.RespondError(c, code, permissionErr.Error())
+	operation := permission.OperationRead
+	if byName {
+		operation = permission.OperationRun
+		models, err := s.ListChatModels(ctx)
+		if err != nil {
+			common.ErrorCtx(ctx, "load OpenAI chat catalog", err)
+			WriteOpenAIError(c, http.StatusInternalServerError, "Could not load chat assistants.", "internal_error")
 			return
 		}
-		s.writeDataError(c, err.Error())
+		for _, model := range models {
+			if model.ID == req.Model {
+				chatID = model.ChatID
+				break
+			}
+		}
+		if chatID == "" {
+			writePermissionError(permission.ErrResourceNotFound)
+			return
+		}
+	}
+	common.Info("OpenAIChatCompletions started", zap.String("chat_id", chatID))
+	dialogResp, err := s.chatSvc.getChat(ctx, chatID, operation)
+	if err != nil {
+		if byName && dao.IsNotFoundErr(err) {
+			writePermissionError(permission.ErrResourceNotFound)
+			return
+		}
+		if byName || permissionresponse.IsPermissionError(err) {
+			writePermissionError(err)
+			return
+		}
+		writeDataError(err.Error())
 		return
 	}
 	dialog := dialogResp.Chat
 	if err := validateChatDatasetAccess(ctx, dialog.KBIDs); err != nil {
-		code, permissionErr := permissionresponse.NormalizeHidden(err)
-		common.RespondError(c, code, permissionErr.Error())
+		writePermissionError(err)
 		return
 	}
+	if byName {
+		needReference = quoteEnabled(nil, dialog.PromptConfig)
+	}
+	referenceAppendix, _ := dialog.PromptConfig["openai_reference_appendix"].(bool)
+	appendReferences := byName && needReference && referenceAppendix
 	resolvedModel := req.Model
-	if req.Model == "model" {
+	if !byName && req.Model == "model" {
 		resolvedModel = dialog.LLMID
 		if resolvedModel == "" {
 			resolvedModel = "model"
 		}
 	}
-	if req.Model != "model" {
+	if !byName && req.Model != "model" {
 		if _, mErr := s.pipeline.ModelFactory.ResolveInfo(permission.WithTenantID(ctx, dialog.TenantID), entity.ModelTypeChat, resolvedModel); mErr != nil {
-			s.writeArgError(c, fmt.Sprintf("`llm_id` %s doesn't exist", req.Model))
+			writeArgError(fmt.Sprintf("`llm_id` %s doesn't exist", req.Model))
 			return
 		}
 		dialog.LLMID = resolvedModel
@@ -287,8 +403,15 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 	}
 
 	completionID := fmt.Sprintf("chatcmpl-%s", openaiReq.ChatID)
+	if byName {
+		completionID = requestID
+	}
 
-	lfClient := LangfuseClientFromTenant(ctx, dialog.TenantID, openaiReq.ChatID, openaiReq.Model)
+	traceModel := openaiReq.Model
+	if byName {
+		traceModel = dialog.LLMID
+	}
+	lfClient := LangfuseClientFromTenant(ctx, dialog.TenantID, openaiReq.ChatID, traceModel)
 	if lfClient != nil {
 		ctx = context.WithValue(ctx, langfuseCtxKey, lfClient)
 		defer func() {
@@ -299,6 +422,19 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 	}
 
 	filteredMessages := s.filterMessages(openaiReq.Messages)
+	if byName {
+		// External clients can send the rendered appendix back as assistant history.
+		for i, message := range filteredMessages {
+			if message["role"] != "assistant" {
+				continue
+			}
+			content, _ := message["content"].(string)
+			if clean := stripOpenAIReferenceAppendix(content); clean != content {
+				filteredMessages[i] = maps.Clone(message)
+				filteredMessages[i]["content"] = clean
+			}
+		}
+	}
 
 	var docIDsStr string
 	if openaiReq.MetadataCondition != nil {
@@ -312,7 +448,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 		}
 		metas, mdErr := s.pipeline.MetadataSvc.GetFlattedMetaByKBs(ctx, kbIDs)
 		if mdErr != nil {
-			s.writeDataError(c, fmt.Errorf("metadata_condition: load metadata: %w", mdErr).Error())
+			writeDataError(fmt.Errorf("metadata_condition: load metadata: %w", mdErr).Error())
 			return
 		}
 		docIDsStr = MetadataConditionToDocIDs(metas, openaiReq.MetadataCondition)
@@ -334,14 +470,52 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 		}
 	}
 
-	chatKwargs := openAIChatKwargs(&req, needReference, docIDsStr)
+	chatKwargs := openAIChatKwargs(needReference, docIDsStr)
+	effectiveReasoning := resolveReasoningLevel(chatKwargs, dialog.PromptConfig)
+	if byName {
+		ctx = context.WithValue(ctx, externalChatRequestKey{}, requestID)
+		requestedReasoning, validReasoning := asInt64(req.Reasoning)
+		reasoningSource := "default"
+		if _, valid := asInt64(dialog.PromptConfig["reasoning"]); valid {
+			reasoningSource = "assistant"
+		}
+		common.InfoCtx(ctx, "External chat request",
+			zap.String("request_id", requestID),
+			zap.String("chat_id", chatID),
+			zap.String("model", req.Model),
+			zap.String("llm_id", dialog.LLMID),
+			zap.Int("input_message_count", inputMessageCount),
+			zap.Int("message_count", len(filteredMessages)),
+			zap.Bool("stream", stream),
+			zap.Bool("reference_enabled", needReference),
+			zap.Bool("reasoning_provided", req.Reasoning != nil),
+			zap.Bool("reasoning_valid", validReasoning),
+			zap.Int64("requested_reasoning", requestedReasoning),
+			zap.Bool("reasoning_ignored", req.Reasoning != nil),
+			zap.Int("effective_reasoning", effectiveReasoning),
+			zap.String("reasoning_source", reasoningSource),
+		)
+		promptTokens = 0
+		for _, message := range filteredMessages {
+			if content, ok := message["content"].(string); ok {
+				promptTokens += tokenizer.NumTokensFromString(content)
+			}
+		}
+	}
 	asyncResults, asyncErr := s.pipeline.AsyncChat(ctx, dialog, filteredMessages, openaiReq.Stream, chatKwargs)
 	if asyncErr != nil {
-		s.writeDataError(c, asyncErr.Error())
+		if byName && permissionresponse.IsPermissionError(asyncErr) {
+			writePermissionError(asyncErr)
+		} else {
+			writeDataError(asyncErr.Error())
+		}
 		return
 	}
 
 	if stream {
+		// Standard clients append delta.content and cannot replace it after
+		// citation renumbering or Agentic synthesis.
+		deferContent := byName && (needReference || effectiveReasoning == reasoningLevelAgentic)
 		events := make(chan OpenAIStreamEvent, 16)
 		go func() {
 			defer close(events)
@@ -361,7 +535,11 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			defer func() {
 				if r := recover(); r != nil {
 					common.Warn("OpenAI streaming goroutine panic", zap.Any("recover", r))
-					_ = sendEvent(OpenAIStreamEvent{Kind: OpenAIEventError, Error: fmt.Sprintf("internal error: %v", r)})
+					if byName {
+						_ = sendEvent(OpenAIStreamEvent{Kind: OpenAIEventFailure})
+					} else {
+						_ = sendEvent(OpenAIStreamEvent{Kind: OpenAIEventError, Error: fmt.Sprintf("internal error: %v", r)})
+					}
 				}
 			}()
 
@@ -371,6 +549,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 				deltaCount     int
 				finalReference []FormattedChunk
 				lastResult     AsyncChatResult
+				thinking       bool
 			)
 
 			for result := range asyncResults {
@@ -389,10 +568,18 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 
 				if result.Final {
 					finalContent := strings.TrimSpace(result.Answer)
-					if result.AnswerIsAuthoritative {
+					if byName && strings.HasPrefix(finalContent, "**ERROR**") {
+						_ = sendEvent(OpenAIStreamEvent{Kind: OpenAIEventFailure})
+						return
+					}
+					if result.AnswerIsAuthoritative || appendReferences {
 						finalContent = strings.TrimSpace(ExtractVisibleAnswer(result.Answer))
 					}
-					fullContent = finalContent
+					if byName {
+						if finalContent == "" {
+							finalContent = strings.TrimSpace(fullContent)
+						}
+					}
 					finalReference = []FormattedChunk{}
 					if ref, ok := result.Reference["chunks"]; ok {
 						if chunks, ok := ref.([]map[string]interface{}); ok {
@@ -400,6 +587,14 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 						}
 					}
 					s.enrichChunksWithDocumentMetadata(ctx, finalReference, dialog.TenantID, openaiReq.IncludeRefMetadata, openaiReq.MetadataFields)
+					if appendReferences {
+						finalContent = appendOpenAIReferenceExcerpts(finalContent, finalReference, effectiveReasoning == reasoningLevelAgentic)
+					}
+					if byName && (deferContent || fullContent == "") && finalContent != "" &&
+						!sendEvent(OpenAIStreamEvent{Kind: OpenAIEventContent, Delta: finalContent}) {
+						return
+					}
+					fullContent = finalContent
 					completionTok = tokenizer.NumTokensFromString(finalContent)
 					_ = sendEvent(OpenAIStreamEvent{
 						Kind:             OpenAIEventFinal,
@@ -412,7 +607,18 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 					return
 				}
 
-				if result.Reasoning != "" {
+				if byName {
+					if result.StartToThink {
+						thinking = true
+					}
+					if result.EndToThink {
+						thinking = false
+					}
+					if thinking {
+						continue
+					}
+				}
+				if !byName && result.Reasoning != "" {
 					completionTok += tokenizer.NumTokensFromString(result.Reasoning)
 					if !sendEvent(OpenAIStreamEvent{Kind: OpenAIEventReasoning, Delta: result.Reasoning}) {
 						return
@@ -423,6 +629,9 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 					delta := result.Answer
 					fullContent += delta
 					completionTok += tokenizer.NumTokensFromString(delta)
+					if deferContent {
+						continue
+					}
 					if !sendEvent(OpenAIStreamEvent{Kind: OpenAIEventContent, Delta: delta}) {
 						return
 					}
@@ -437,6 +646,10 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			}
 
 			if ctx.Err() != nil {
+				return
+			}
+			if byName {
+				_ = sendEvent(OpenAIStreamEvent{Kind: OpenAIEventFailure})
 				return
 			}
 
@@ -460,7 +673,9 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 		}()
 		if err := streamChatCompletionSSE(c, events, completionID, resolvedModel, openaiReq.NeedReference); err != nil {
 			cancel()
-			s.writeDataError(c, err.Error())
+			if !byName || !c.Writer.Written() {
+				writeDataError(err.Error())
+			}
 		}
 	} else {
 		var finalResult AsyncChatResult
@@ -473,12 +688,16 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			}
 		}
 		if !found {
-			s.writeDataError(c, "AsyncChat returned no final result")
+			writeDataError("AsyncChat returned no final result")
 			return
 		}
 
 		content := strings.TrimSpace(finalResult.Answer)
-		if finalResult.AnswerIsAuthoritative {
+		if byName && strings.HasPrefix(content, "**ERROR**") {
+			writeDataError(content)
+			return
+		}
+		if finalResult.AnswerIsAuthoritative || appendReferences {
 			content = strings.TrimSpace(ExtractVisibleAnswer(finalResult.Answer))
 		}
 		completionTokens := tokenizer.NumTokensFromString(content)
@@ -497,6 +716,11 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 				}
 			}
 			s.enrichChunksWithDocumentMetadata(ctx, resp.Reference, dialog.TenantID, openaiReq.IncludeRefMetadata, openaiReq.MetadataFields)
+		}
+		if appendReferences {
+			resp.Content = appendOpenAIReferenceExcerpts(resp.Content, resp.Reference, effectiveReasoning == reasoningLevelAgentic)
+			resp.CompletionTokens = tokenizer.NumTokensFromString(resp.Content)
+			resp.TotalTokens = promptTokens + resp.CompletionTokens
 		}
 
 		contextUsed := 0
@@ -553,6 +777,90 @@ func (s *OpenAIChatService) MergeGenerationConfig(dialog *entity.Chat, config ma
 	}
 }
 
+const (
+	openAIReferenceExcerptLimit = 12
+	openAIReferenceExcerptRunes = 240
+)
+
+var openAIReferenceMarkdown = strings.NewReplacer(
+	"\\", "\\\\", "&", "&amp;", "<", "&lt;", ">", "&gt;",
+	"`", "\\`", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]",
+	"~", "\\~", "!", "\\!",
+)
+
+// Match a source section by its heading and first numbered entry. Ordinary
+// prose mentioning sources is kept, as are headings shown inside code fences.
+var openAIReferenceAppendixPattern = regexp.MustCompile(
+	`(?im)^[ \t]{0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__)?` +
+		`(?:引用原文|参考来源|参考文献|source excerpts|references|sources)[：:]?(?:\*\*|__)?[：:]?[ \t]*\r?\n` +
+		`(?:[ \t]*\r?\n)*[ \t]{0,3}(?:[-*][ \t]+)?(?:\*\*|__)?\[(?:(?:ID|ref)[：:][ \t]*)?[0-9]+\]`,
+)
+
+func stripOpenAIReferenceAppendix(answer string) string {
+	headings := openAIReferenceAppendixPattern.FindAllStringIndex(answer, -1)
+	if len(headings) == 0 {
+		return answer
+	}
+	protected := citationProtectedText.FindAllStringIndex(answer, -1)
+	for _, heading := range headings {
+		for len(protected) > 0 && protected[0][1] <= heading[0] {
+			protected = protected[1:]
+		}
+		if len(protected) == 0 || heading[0] < protected[0][0] {
+			return strings.TrimRightFunc(answer[:heading[0]], unicode.IsSpace)
+		}
+	}
+	return answer
+}
+
+func appendOpenAIReferenceExcerpts(answer string, references []FormattedChunk, agentic bool) string {
+	answer = stripOpenAIReferenceAppendix(answer)
+	if answer == "" || len(references) == 0 {
+		return answer
+	}
+	var appendix strings.Builder
+	seen := make(map[int]bool)
+	count := 0
+	answer = rewriteCitationProse(answer, CitationMarkerPattern, func(marker string) string {
+		digits := normalizeArabicDigits(strings.TrimSpace(strings.TrimPrefix(marker[1:len(marker)-1], "ID:")))
+		index, err := strconv.Atoi(digits)
+		if err != nil || (len(digits) > 1 && digits[0] == '0') {
+			return marker
+		}
+		if agentic && !strings.HasPrefix(marker, "[ID:") {
+			index--
+		}
+		if index < 0 || index >= len(references) {
+			return marker
+		}
+		label := fmt.Sprintf("[%d]", index+1)
+		if seen[index] || count >= openAIReferenceExcerptLimit {
+			return label
+		}
+		seen[index] = true
+		source := references[index]
+		excerpt := []rune(strings.Join(strings.Fields(source.Content), " "))
+		if len(excerpt) == 0 {
+			return label
+		}
+		name := strings.Join(strings.Fields(source.DocumentName), " ")
+		if name == "" {
+			name = "来源片段"
+		}
+		snippet := string(excerpt[:min(len(excerpt), openAIReferenceExcerptRunes)])
+		if len(excerpt) > openAIReferenceExcerptRunes {
+			snippet += "…"
+		}
+		fmt.Fprintf(&appendix, "\n\n**%s %s**\n\n> %s", label, openAIReferenceMarkdown.Replace(name), openAIReferenceMarkdown.Replace(snippet))
+		count++
+		return label
+	})
+	if count == 0 {
+		return answer
+	}
+	return answer + "\n\n**引用原文**" + appendix.String()
+}
+
 // filterMessages drops system messages and leading assistant messages.
 func (s *OpenAIChatService) filterMessages(messages []map[string]interface{}) []map[string]interface{} {
 	var out []map[string]interface{}
@@ -589,13 +897,8 @@ func isContentDelta(answer *string) bool {
 	return true
 }
 
-// openAIChatKwargs builds the pipeline kwargs for one OpenAI-compat request.
-//
-// `reasoning` rides in the kwargs only. It never joins the generation config,
-// which MergeGenerationConfig folds into the dialog's saved llm_setting, so the
-// selection lasts one turn. Leaving the key out when the request omits it keeps
-// AsyncChat falling back to the dialog's prompt_config level.
-func openAIChatKwargs(req *OpenAIChatRequest, needReference bool, docIDsStr string) map[string]interface{} {
+// openAIChatKwargs leaves retrieval mode to the assistant's prompt_config.
+func openAIChatKwargs(needReference bool, docIDsStr string) map[string]interface{} {
 	kwargs := map[string]interface{}{
 		"toolcall_session": nil, // no tool calls on OpenAI-compat path
 		"tools":            nil,
@@ -603,9 +906,6 @@ func openAIChatKwargs(req *OpenAIChatRequest, needReference bool, docIDsStr stri
 	}
 	if docIDsStr != "" {
 		kwargs["doc_ids"] = docIDsStr
-	}
-	if req.Reasoning != nil {
-		kwargs["reasoning"] = req.Reasoning
 	}
 	return kwargs
 }
@@ -874,6 +1174,17 @@ func streamChatCompletionSSE(
 				return err
 			}
 
+		case OpenAIEventFailure:
+			const message = "The chat assistant could not complete the request."
+			if !c.Writer.Written() {
+				c.Header("Content-Type", "application/json; charset=utf-8")
+				WriteOpenAIError(c, http.StatusBadGateway, message, "completion_failed")
+				return nil
+			}
+			if err := writeSSE(openAIErrorPayload(http.StatusBadGateway, message, "completion_failed")); err != nil {
+				return err
+			}
+
 		case OpenAIEventFinal:
 			delta := gin.H{
 				"role":              "assistant",
@@ -926,6 +1237,23 @@ func (s *OpenAIChatService) writeArgError(c *gin.Context, msg string) {
 // writeDataError writes a 102 JSON error envelope (service failure).
 func (s *OpenAIChatService) writeDataError(c *gin.Context, msg string) {
 	common.RespondError(c, common.CodeDataError, msg)
+}
+
+// WriteOpenAIError writes an HTTP error in the OpenAI API format.
+func WriteOpenAIError(c *gin.Context, status int, message, code string) {
+	c.AbortWithStatusJSON(status, openAIErrorPayload(status, message, code))
+}
+
+func openAIErrorPayload(status int, message, code string) gin.H {
+	errorType := "invalid_request_error"
+	if status == http.StatusUnauthorized {
+		errorType = "authentication_error"
+	} else if status == http.StatusForbidden {
+		errorType = "permission_error"
+	} else if status >= http.StatusInternalServerError {
+		errorType = "server_error"
+	}
+	return gin.H{"error": gin.H{"message": message, "type": errorType, "param": nil, "code": code}}
 }
 
 func getCreatedOrDefault(created *int64) int64 {

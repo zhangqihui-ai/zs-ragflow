@@ -18,7 +18,9 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/service"
 
@@ -31,6 +33,31 @@ type OpenAIChatHandler struct {
 
 func NewOpenAIChatHandler(svc *service.OpenAIChatService) *OpenAIChatHandler {
 	return &OpenAIChatHandler{svc: svc}
+}
+
+func (h *OpenAIChatHandler) ListChatModels(c *gin.Context) {
+	models, err := h.svc.ListChatModels(c.Request.Context())
+	if err != nil {
+		common.ErrorCtx(c.Request.Context(), "Could not list OpenAI chat assistants", err)
+		service.WriteOpenAIError(c, http.StatusInternalServerError, "Could not load chat assistants.", "internal_error")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "data": models})
+}
+
+func (h *OpenAIChatHandler) CompleteChatByName(c *gin.Context) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		status := http.StatusBadRequest
+		var sizeError *http.MaxBytesError
+		if errors.As(err, &sizeError) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		service.WriteOpenAIError(c, status, "Could not read the completion request.", "invalid_request")
+		return
+	}
+	clearResponseWriteDeadline(c)
+	h.svc.OpenAIChatCompletions(c, "", body)
 }
 
 // OpenAIChatCompletions handles the OpenAI-compatible chat completions route.

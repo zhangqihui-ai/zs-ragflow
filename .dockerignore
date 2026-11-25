@@ -15,6 +15,9 @@ __pycache__/
 # ── Frontend dependencies and build outputs ─────────────────────────────────
 web/node_modules/
 web/dist/
+zs-rag-web/node_modules/
+zs-rag-web/dist/
+zs-rag-web/reference/
 
 # ── Runtime logs ────────────────────────────────────────────────────────────
 logs/

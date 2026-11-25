@@ -19,6 +19,11 @@ export enum MessageType {
   User = 'user',
 }
 
+export enum ChatReasoningLevel {
+  Naive = 0,
+  Agentic = 5,
+}
+
 export enum ChatVariableEnabledField {
   TemperatureEnabled = 'temperatureEnabled',
   TopPEnabled = 'topPEnabled',

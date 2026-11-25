@@ -74,24 +74,36 @@ export const useFetchTokenListBeforeOtherStep = () => {
     token,
     beta,
     handleOperate,
+    fetchSystemTokenList,
   };
 };
 
-export const useShowEmbedModal = () => {
+export const useShowEmbedModal = (allowWithoutShareKey = false) => {
   const {
     visible: embedVisible,
     hideModal: hideEmbedModal,
     showModal: showEmbedModal,
   } = useSetModalState();
 
-  const { handleOperate, token, beta } = useFetchTokenListBeforeOtherStep();
+  const { handleOperate, fetchSystemTokenList, token, beta } =
+    useFetchTokenListBeforeOtherStep();
 
   const handleShowEmbedModal = useCallback(async () => {
+    if (allowWithoutShareKey) {
+      await fetchSystemTokenList();
+      showEmbedModal();
+      return;
+    }
     const succeed = await handleOperate();
     if (succeed) {
       showEmbedModal();
     }
-  }, [handleOperate, showEmbedModal]);
+  }, [
+    allowWithoutShareKey,
+    fetchSystemTokenList,
+    handleOperate,
+    showEmbedModal,
+  ]);
 
   return {
     showEmbedModal: handleShowEmbedModal,

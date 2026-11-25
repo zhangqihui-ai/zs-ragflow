@@ -1018,7 +1018,7 @@ func (s *DatasetArtifactService) GetDatasetStructure(ctx context.Context, in Dat
 	resp.TotalEntities = int(entityTotal)
 	resp.TotalRelations = int(relationTotal)
 	for offset := 0; ; offset += 1000 {
-		rows, total, err := graphRowSearch(ctx, in.TenantID, in.DatasetID, metaFields, entityCountFilter, nil, offset, 1000, nil)
+		rows, total, err := graphRowSearch(ctx, in.TenantID, in.DatasetID, metaFields, entityCountFilter, (&types.OrderByExpr{}).Asc("id"), offset, 1000, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1331,7 +1331,7 @@ func (s *DatasetArtifactService) keywordSubgraph(ctx context.Context, tenantID, 
 		// common engine abstraction. Scan the scoped entity rows instead so
 		// prefix/contains matches are not limited by the BM25 candidate cap.
 		for offset := 0; ; offset += 1000 {
-			nameMap, total, err := graphRowSearch(ctx, tenantID, datasetID, topFields, baseEntityCond, nil, offset, 1000, nil)
+			nameMap, total, err := graphRowSearch(ctx, tenantID, datasetID, topFields, baseEntityCond, (&types.OrderByExpr{}).Asc("id"), offset, 1000, nil)
 			if err != nil {
 				return nil, nil, nil, err
 			}

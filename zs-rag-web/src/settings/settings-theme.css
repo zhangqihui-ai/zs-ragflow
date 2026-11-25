@@ -127,7 +127,7 @@ body:has(.library-page) { padding: 0; }
 .compilation-list > [data-testid="agents-list"] > header > div > h1 { flex-shrink: 1; }
 .compilation-list [role="toolbar"] { margin-inline-start: auto; }
 .compilation-filter { display: flex; flex-wrap: wrap; gap: 8px; }
-.compilation-filter button {
+.compilation-filter :is(button, .compilation-owner-label) {
   min-height: 36px;
   padding-inline: 16px;
   border: 1px solid var(--border);
@@ -138,7 +138,24 @@ body:has(.library-page) { padding: 0; }
   white-space: nowrap;
 }
 .compilation-filter button:hover, .compilation-filter button[aria-pressed="true"] { background: var(--bg-card); color: var(--ink); }
-.workspace-owner-filter button { max-width: min(18rem, 70vw); overflow: hidden; text-overflow: ellipsis; }
+.compilation-user-heading, .compilation-builtin-section { grid-column: 1 / -1; min-width: 0; }
+.compilation-user-heading { margin-bottom: -12px; }
+.compilation-owner-label { align-content: center; margin: 0; line-height: 32px; }
+.compilation-builtin-section { margin-top: 24px; padding-top: 8px; border-top: 1px solid var(--border); }
+.compilation-builtin-section h2 {
+  color: var(--muted); font-size: 14px; font-weight: 500;
+}
+.compilation-user-heading p { margin-top: 12px; }
+.compilation-builtin-section h2 { margin-bottom: 12px; }
+.compilation-user-heading p, .compilation-builtin-section > p { color: var(--muted); font-size: 13px; }
+.compilation-builtin-section > [role="alert"] { margin-bottom: 12px; }
+.compilation-copy-button {
+  display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: var(--radius); color: var(--muted);
+}
+.compilation-copy-button:hover:not(:disabled) { background: var(--bg-card); color: var(--ink); }
+.compilation-copy-button:disabled { opacity: .55; }
+.workspace-owner-filter :is(button, .compilation-owner-label) { max-width: min(18rem, 70vw); overflow: hidden; text-overflow: ellipsis; }
 .agent-workspace [data-testid="agent-detail"] { display: flex; flex-direction: column; }
 .agent-workspace [data-testid="agent-detail"] > header { flex: none; flex-wrap: wrap; gap: 12px; padding: 12px 16px 20px; }
 .agent-workspace [data-testid="agent-detail"] > header + div { flex: 1; min-height: 0; height: auto; padding: 0 12px 12px; }
@@ -324,3 +341,18 @@ body:has(.knowledge-parser) { padding: 0; }
 .knowledge-parser > main { height: 100%; }
 .knowledge-parser > main > header { display: none; }
 .knowledge-parser > main > div { margin: 0; }
+
+.compilation-builtin-section [data-testid="builtin-compilation-card"] { position: relative; }
+.compilation-default-link { position: absolute; inset: 0; border-radius: inherit; }
+.compilation-default-link:focus-visible { outline: 2px solid var(--form-accent); outline-offset: 2px; }
+.compilation-builtin-section [data-testid="builtin-compilation-card"]:has(.compilation-default-link:hover) {
+  box-shadow: 0 0 0 1px var(--form-focus-border);
+}
+.compilation-builtin-section .compilation-copy-button { position: relative; }
+.builtin-compilation-save {
+  background: color-mix(in srgb, var(--form-accent) 82%, #000);
+  color: #fff;
+}
+.builtin-compilation-save:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--form-accent) 68%, #000);
+}

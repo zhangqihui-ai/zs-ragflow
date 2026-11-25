@@ -18,6 +18,7 @@ services:
       ADMIN_DEFAULT_PASSWORD: admin
       ENABLE_REGISTER: "1"
       REGISTER_ENABLED: "1"
+      MAX_DOCUMENT_UPLOAD_SIZE: "536870912"
       GOPROXY: ${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}
     ports:
       - "${DEV_API_PORT:-9380}:9380"

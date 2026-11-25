@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -54,6 +55,25 @@ func TestRouterSetupRemovesActionRoutes(t *testing.T) {
 				t.Fatalf("status=%d body=%s; want 404", resp.Code, resp.Body.String())
 			}
 		})
+	}
+}
+
+func TestRouterSetupOpenAIChatCatalogRequiresBearerKey(t *testing.T) {
+	originalLogger := common.Logger
+	common.Logger = zap.NewNop()
+	t.Cleanup(func() { common.Logger = originalLogger })
+	engine := gin.New()
+	r := &Router{authHandler: handler.NewAuthHandler()}
+	r.Setup(engine)
+	for method, path := range map[string]string{
+		http.MethodGet:  "/api/v1/openai/models",
+		http.MethodPost: openAIChatCompletionRoute,
+	} {
+		resp := httptest.NewRecorder()
+		engine.ServeHTTP(resp, httptest.NewRequest(method, path, nil))
+		if resp.Code != http.StatusUnauthorized || !strings.Contains(resp.Body.String(), `"error":{`) {
+			t.Errorf("%s %s: status=%d body=%s", method, path, resp.Code, resp.Body.String())
+		}
 	}
 }
 

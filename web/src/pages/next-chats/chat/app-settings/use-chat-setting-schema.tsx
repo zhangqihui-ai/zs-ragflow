@@ -10,7 +10,7 @@ import {
   keywordsSimilarityWeightSchema,
 } from '@/components/similarity-slider';
 import { topnSchema } from '@/components/top-n-item';
-import { WebSearchProvider } from '@/constants/chat';
+import { ChatReasoningLevel, WebSearchProvider } from '@/constants/chat';
 import { useTranslate } from '@/hooks/common-hooks';
 import { useMemo } from 'react';
 import { z, ZodIssueCode } from 'zod';
@@ -66,7 +66,12 @@ export function buildChatSettingFormSchema(t: (key: string) => string) {
       ])
       .optional()
       .or(z.literal('')),
-    reasoning: z.boolean().optional(),
+    reasoning: z
+      .union([
+        z.literal(ChatReasoningLevel.Naive),
+        z.literal(ChatReasoningLevel.Agentic),
+      ])
+      .default(ChatReasoningLevel.Naive),
     cross_languages: z.array(z.string()).optional(),
     // The per-chat agentic template override lives here; without this
     // declaration zod strips the key at parse time and the full-replace PUT
@@ -109,6 +114,16 @@ export function buildChatSettingFormSchema(t: (key: string) => string) {
       ...MetadataFilterSchema,
     })
     .superRefine((value, ctx) => {
+      if (
+        value.prompt_config.reasoning === ChatReasoningLevel.Agentic &&
+        value.dataset_ids.length === 0
+      ) {
+        ctx.addIssue({
+          code: ZodIssueCode.custom,
+          path: ['prompt_config', 'reasoning'],
+          message: t('agenticRequiresKnowledgeBase'),
+        });
+      }
       for (const issue of chatPromptKbIssues(value, t)) {
         ctx.addIssue({
           code: ZodIssueCode.custom,

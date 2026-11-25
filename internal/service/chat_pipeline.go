@@ -289,15 +289,28 @@ func (s *ChatPipelineService) AsyncChat(
 	if !agenticSelected {
 		agenticSelected = resolveReasoningLevel(kwargs, map[string]interface{}(chat.PromptConfig)) == reasoningLevelAgentic
 	}
-	if agenticSelected && hasKBs {
+	mode := "naive"
+	switch {
+	case agenticSelected && hasKBs:
+		mode = "agentic"
+	case !hasKBs && !useWebSearch:
+		mode = "llm_only"
+	}
+	if requestID := externalChatRequestID(ctx); requestID != "" {
+		common.InfoCtx(ctx, "External chat dispatch",
+			zap.String("request_id", requestID),
+			zap.String("mode", mode),
+			zap.Bool("has_knowledge_bases", hasKBs),
+			zap.Bool("agentic_requested", agenticSelected),
+		)
+	}
+	switch mode {
+	case "agentic":
 		if useWebSearch {
 			ctx = agentic_rag.WithWebSearch(ctx, s.webSearchFunc(chat.PromptConfig))
 		}
 		return s.agenticRag(ctx, chat, messages, stream, kwargs, quoteEnabled(kwargs, chat.PromptConfig))
-	}
-
-	// No KBs & no web search → fast-path to LLM-only chat.
-	if !hasKBs && !useWebSearch {
+	case "llm_only":
 		return s.AsyncChatSolo(ctx, chat, messages, stream, kwargs)
 	}
 	if kwargs == nil {
@@ -3002,6 +3015,9 @@ func (s *ChatPipelineService) decorateAnswer(
 			think = parts[0] + "</think>"
 			ans = strings.TrimSpace(parts[1])
 		}
+	}
+	if quote && externalChatRequestID(ctx) != "" {
+		ans = stripOpenAIReferenceAppendix(ans)
 	}
 	if !quote {
 		think = stripCitations(think)

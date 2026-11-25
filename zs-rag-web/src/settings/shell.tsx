@@ -6,13 +6,16 @@ import { WorkspaceFrame } from './workspace-frame';
 
 const icons = { 'data-source': Database, 'chat-channel': MessagesSquare, mcp: Plug, profile: User, api: Unplug };
 
-export function SettingsShell() {
+export function SettingsShell({ onNavigate }: { onNavigate: (path: string) => void }) {
   const [initial] = useState(() => {
     const path = location.pathname.replace(/\/+$/, '');
     return (settingsPage(path) || managementPage(path) ? path : defaultSettingsPath) + location.search;
   });
   const [current, setCurrent] = useState(initial.split('?')[0]);
-  const handleNavigate = useCallback((path: string) => setCurrent(path.split('?')[0]), []);
+  const handleNavigate = useCallback((path: string) => {
+    setCurrent(path.split('?')[0]);
+    onNavigate(path);
+  }, [onNavigate]);
   const [token] = useState(readSession);
   const [version, setVersion] = useState('');
 

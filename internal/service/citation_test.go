@@ -18,12 +18,18 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"ragflow/internal/agentic_rag"
+	"ragflow/internal/common"
+	"ragflow/internal/entity/models"
 )
 
 func TestBuildAgenticReferenceRetainsWebChunkCitations(t *testing.T) {
@@ -59,6 +65,201 @@ func TestBuildAgenticReferenceRetainsWebChunkCitations(t *testing.T) {
 			agg, ok := aggs[0].(map[string]interface{})
 			if !ok || agg["url"] != web.URL || agg["doc_name"] != web.Title || agg["count"] != 1 {
 				t.Errorf("web source card lost its URL or snippet count: %v", agg)
+			}
+		})
+	}
+}
+
+func TestBuildAgenticReferenceResolvesGroupedHandles(t *testing.T) {
+	registry := agentic_rag.NewEvidenceRegistry()
+	for index := range 25 {
+		registry.StampWebResult(agentic_rag.WebResult{
+			URL:     fmt.Sprintf("https://example.com/source/%d", index),
+			Content: fmt.Sprintf("Passage %d", index),
+		})
+	}
+	draft := "长坂坡 [ref:12][ref:13]\n义释严颜 [ID:7,9,24]\n葭萌关 [ref:9, ref:31]"
+	answer := formatAgenticAnswer(draft, "正在查找原文 [ref:12, ref:13]。\n\n"+draft)
+	service := &ChatPipelineService{}
+	reference, marked := service.buildAgenticReference(t.Context(), "tenant", []string{"kb"}, answer, registry)
+	want := "<think>正在查找原文 [ID:0][ID:1]。\n\n</think>\n\n长坂坡 [ID:0][ID:1]\n义释严颜 [ID:2][ID:3][ID:4]\n葭萌关 [ID:3]"
+	if marked != want {
+		t.Fatalf("marked answer = %q, want %q", marked, want)
+	}
+	handles := []int{12, 13, 7, 9, 24}
+	chunks, ok := reference["chunks"].([]map[string]interface{})
+	if !ok || len(chunks) != len(handles) {
+		t.Fatalf("reference chunks = %v, want %d sources", reference["chunks"], len(handles))
+	}
+	for index, handle := range handles {
+		if want := registry.IDs()[handle]; chunks[index]["id"] != want {
+			t.Errorf("chunk %d = %v, want %s", index, chunks[index]["id"], want)
+		}
+	}
+}
+
+func TestDeduplicateAgenticCitationsAcrossDatasets(t *testing.T) {
+	chunks := []map[string]interface{}{
+		{"id": "a-longban", "doc_id": "doc-a", "docnm_kwd": "三国演义.txt", "kb_id": "kb-a", "content_with_weight": "长坂坡原文"},
+		{"id": "b-longban", "doc_id": "doc-b", "docnm_kwd": "三国演义.txt", "kb_id": "kb-b", "content_with_weight": "长坂坡原文"},
+		{"id": "b-hanshui", "doc_id": "doc-b", "docnm_kwd": "三国演义.txt", "kb_id": "kb-b", "content_with_weight": "汉水之战原文"},
+		{"id": "a-hanshui", "doc_id": "doc-a", "docnm_kwd": "三国演义.txt", "kb_id": "kb-a", "content_with_weight": "汉水之战原文"},
+		{"id": "c-hanshui", "doc_id": "doc-c", "docnm_kwd": "其他出处.txt", "content_with_weight": "汉水之战原文"},
+		{"id": "image-a", "doc_id": "doc-a", "docnm_kwd": "三国演义.txt", "content_with_weight": "汉水之战原文", "img_id": "image-1"},
+		{"id": "image-b", "doc_id": "doc-b", "docnm_kwd": "三国演义.txt", "content_with_weight": "汉水之战原文", "img_id": "image-2"},
+	}
+	answer := "长坂坡 [ID:0] [ID:1] [ID:2][ID:3]。\n汉水之战 [3][ID:4]。附图 [ID:5][ID:6]。"
+	got, unique := deduplicateAgenticCitations(answer, chunks)
+	want := "长坂坡 [ID:0] [ID:1]。\n汉水之战 [ID:1][ID:2]。附图 [ID:3][ID:4]。"
+	if got != want {
+		t.Fatalf("answer = %q, want %q", got, want)
+	}
+	wantIDs := []string{"a-longban", "b-hanshui", "c-hanshui", "image-a", "image-b"}
+	if len(unique) != len(wantIDs) {
+		t.Fatalf("references = %v, want %d chunks", unique, len(wantIDs))
+	}
+	for index, id := range wantIDs {
+		if unique[index]["id"] != id {
+			t.Errorf("chunk %d = %v, want %s", index, unique[index]["id"], id)
+		}
+	}
+}
+
+func TestAgenticRejectsBareCitationNumbers(t *testing.T) {
+	answer := "长坂坡[2][3][17][38]。截江夺阿斗 [4][29]。桂阳[33]。\n" +
+		"家住涿县楼桑村。 [ID:0][28]\n越界标记 [999]。\n" +
+		"保留引用式链接 [来源][28]。\n" +
+		"保留年份 [2024]。保留链接 [2](https://example.com)。保留代码 `arr[2]`。"
+	want := "长坂坡。截江夺阿斗。桂阳。\n" +
+		"家住涿县楼桑村。 [ID:0]\n越界标记。\n" +
+		"保留引用式链接 [来源][28]。\n" +
+		"保留年份 [2024]。保留链接 [2](https://example.com)。保留代码 `arr[2]`。"
+	if got := stripAgenticBareCitations(answer, 39); got != want {
+		t.Fatalf("answer = %q, want %q", got, want)
+	}
+}
+
+func TestExternalAgenticNumbersResolvedReferencesFromOne(t *testing.T) {
+	registry := agentic_rag.NewEvidenceRegistry()
+	for i := range 5 {
+		registry.StampWebResult(agentic_rag.WebResult{
+			URL:     fmt.Sprintf("https://example.com/%d", i),
+			Content: fmt.Sprintf("Passage %d", i),
+		})
+	}
+	final := "<think>不发布的草稿 [ID:2]</think>长坂坡 [ID:4][ID:2]。依据 [ID:4]。"
+	visible := stripAgenticBareCitations(ExtractVisibleAnswer(final), len(registry.IDs()))
+	reference, marked := (&ChatPipelineService{}).buildAgenticReference(t.Context(), "tenant", []string{"kb"}, visible, registry)
+	want := "长坂坡 [1][2]。依据 [1]。"
+	if got := formatExternalAgenticCitations(marked, reference); got != want {
+		t.Fatalf("answer = %q, want %q", got, want)
+	}
+	chunks, ok := reference["chunks"].([]map[string]interface{})
+	if !ok || len(chunks) != 2 || chunks[0]["content"] != "Passage 4" || chunks[1]["content"] != "Passage 2" {
+		t.Fatalf("reference order does not match visible numbering: %+v", chunks)
+	}
+}
+
+func TestAgenticNumericCitationGroupsUseCurrentEvidence(t *testing.T) {
+	registry := agentic_rag.NewEvidenceRegistry()
+	for ref := range 29 {
+		registry.StampWebResult(agentic_rag.WebResult{
+			URL: fmt.Sprintf("https://example.com/%d", ref), Content: fmt.Sprintf("Source passage %d", ref),
+		})
+	}
+	answer := "孙刘联盟 [18,27,28,27,999]。隆中对 [27，18]。无对应出处 [99,100]。\n" +
+		"保留年份 [2024,2025]。保留链接 [1,2](https://example.org)。保留代码 `a[1,2]`。\n```go\na[1,2]\n```\n"
+	marked := normalizeAgenticCitationGroups(answer, len(registry.IDs()), true)
+	service := &ChatPipelineService{}
+	ref, native := service.buildAgenticReference(t.Context(), "tenant", nil, marked, registry)
+	want := "孙刘联盟 [ID:0][ID:1][ID:2]。隆中对 [ID:1][ID:0]。无对应出处。\n" +
+		"保留年份 [2024,2025]。保留链接 [1,2](https://example.org)。保留代码 `a[1,2]`。\n```go\na[1,2]\n```\n"
+	if native != want {
+		t.Fatalf("native answer = %q, want %q", native, want)
+	}
+	if external := formatExternalAgenticCitations(native, ref); !strings.HasPrefix(external, "孙刘联盟 [1][2][3]。隆中对 [2][1]。") {
+		t.Errorf("external answer = %q", external)
+	}
+	chunks := ref["chunks"].([]map[string]interface{})
+	for i, expected := range []int{18, 27, 28} {
+		if chunks[i]["content"] != fmt.Sprintf("Source passage %d", expected) {
+			t.Errorf("reference %d = %+v", i, chunks[i])
+		}
+	}
+	if hidden := normalizeAgenticCitationGroups("孙刘联盟 [18,27,28]。", len(registry.IDs()), false); hidden != "孙刘联盟。" {
+		t.Errorf("quote disabled: %q", hidden)
+	}
+}
+
+func TestAgenticCitationRepairChecksQuotesAndPreservesAnswer(t *testing.T) {
+	answer := "1. **隆中对策**：诸葛亮建议夺取荆州、益州。随后六出祁山。\n\n```go\nfmt.Println(\"ignore this code.\")\n```\n保留剩下的段落。"
+	claims := citationRepairClaims(answer)
+	if len(claims) != 3 {
+		t.Fatalf("claims = %+v, want 3", claims)
+	}
+	sources := []citationRepairSource{{Ref: 0, Text: "诸葛亮献策，先取荆州，再取西川建立基业。"}}
+	response := "```json\n" + `{"matches":[
+		{"claim":1,"ref":0,"quote":"先取荆州，再取西川建立基业"},
+		{"claim":1,"ref":0,"quote":"先取荆州，再取西川建立基业"},
+		{"claim":2,"ref":0,"quote":"诸葛亮六次出征祁山"},
+		{"claim":2,"ref":50,"quote":"先取荆州，再取西川建立基业"},
+		{"claim":3,"quote":"先取荆州，再取西川建立基业"},
+		{"claim":80,"ref":0,"quote":"先取荆州，再取西川建立基业"}
+	]}` + "\n```"
+	got, err := applyAgenticCitationRepair(answer, claims, sources, response)
+	want := strings.Replace(answer, "夺取荆州、益州。", "夺取荆州、益州。 [ID:0]", 1)
+	if err != nil || got != want {
+		t.Errorf("repair answer = %q, err = %v, want %q", got, err, want)
+	}
+	for _, empty := range []string{`{"matches":[]}`, `not valid JSON`} {
+		if got, _ = applyAgenticCitationRepair(answer, claims, sources, empty); got != answer {
+			t.Errorf("repair with %q changed answer: %q", empty, got)
+		}
+	}
+}
+
+func TestAgenticCitationRepairPublishesSourcesAndHonorsDeadline(t *testing.T) {
+	t.Setenv(common.EnvAllowAnyHost, "true")
+	const passage = "先取荆州，再取西川建立基业"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(time.Second):
+			}
+			return
+		}
+		content := fmt.Sprintf(`{"matches":[{"claim":1,"ref":0,"quote":%q}]}`, passage)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{
+			"message": map[string]string{"role": "assistant", "content": content},
+		}}})
+	}))
+	defer server.Close()
+	registry := agentic_rag.NewEvidenceRegistry()
+	registry.StampWebResult(agentic_rag.WebResult{URL: "https://example.org/source", Content: passage})
+	answer := "<think>搜索原文</think>\n\n诸葛亮建议先取荆州，再取西川。"
+	service := &ChatPipelineService{}
+	for _, route := range []string{"ok", "slow"} {
+		t.Run(route, func(t *testing.T) {
+			ctx := t.Context()
+			if route == "slow" {
+				deadline, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+				defer cancel()
+				ctx = deadline
+			}
+			driver := models.NewVllmModel(map[string]string{"default": server.URL}, models.URLSuffix{Chat: route})
+			chain := []*models.ChatModel{models.NewChatModel(driver, sptr("test-chat"), &models.APIConfig{})}
+			reference, marked := service.repairAgenticReference(ctx, "tenant", nil, answer, registry, chain, &models.ChatConfig{})
+			if route == "slow" {
+				if marked != answer || len(reference) != 0 || ctx.Err() != context.DeadlineExceeded {
+					t.Errorf("timed out repair = %q, reference = %v, context = %v", marked, reference, ctx.Err())
+				}
+				return
+			}
+			chunks, _ := reference["chunks"].([]map[string]interface{})
+			if marked != answer+" [ID:0]" || len(chunks) != 1 || chunks[0]["content"] != passage {
+				t.Errorf("repaired answer = %q, chunks = %v", marked, chunks)
 			}
 		})
 	}

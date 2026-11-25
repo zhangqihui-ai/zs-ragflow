@@ -988,6 +988,11 @@ func (s *ChatService) updateChatREST(ctx context.Context, chatID string, req map
 		if patch {
 			req["prompt_config"] = mergeJSONMap(currentChat.PromptConfig, promptConfig)
 		} else {
+			if _, provided := promptConfig["openai_reference_appendix"]; !provided {
+				if saved, exists := currentChat.PromptConfig["openai_reference_appendix"]; exists {
+					promptConfig["openai_reference_appendix"] = saved
+				}
+			}
 			req["prompt_config"] = entity.JSONMap(promptConfig)
 		}
 	}
@@ -1056,9 +1061,11 @@ func validatePromptConfigParameters(promptConfig map[string]interface{}) error {
 			}
 		}
 	}
-	if value, exists := promptConfig["quote"]; exists {
-		if _, ok := value.(bool); !ok {
-			return errors.New("`prompt_config.quote` should be a boolean")
+	for _, field := range []string{"quote", "openai_reference_appendix"} {
+		if value, exists := promptConfig[field]; exists {
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("`prompt_config.%s` should be a boolean", field)
+			}
 		}
 	}
 	if value, exists := promptConfig["parameters"]; exists {
@@ -1419,7 +1426,11 @@ type GetChatResponse struct {
 
 // GetChat gets chat detail by ID with permission check
 func (s *ChatService) GetChat(ctx context.Context, chatID string) (*GetChatResponse, error) {
-	if err := s.permissionChecker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chatID}, permission.OperationRead); err != nil {
+	return s.getChat(ctx, chatID, permission.OperationRead)
+}
+
+func (s *ChatService) getChat(ctx context.Context, chatID string, operation permission.Operation) (*GetChatResponse, error) {
+	if err := s.permissionChecker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chatID}, operation); err != nil {
 		return nil, err
 	}
 

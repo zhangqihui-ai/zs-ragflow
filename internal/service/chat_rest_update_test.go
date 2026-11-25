@@ -281,6 +281,27 @@ func TestChatServicePatchChatMergesPromptConfigAndLLMSetting(t *testing.T) {
 	}
 }
 
+func TestChatServiceKeepsOpenAIReferenceAppendixOnSettingsSave(t *testing.T) {
+	db := setupChatRESTUpdateServiceTestDB(t)
+	createChatRESTUpdateServiceTestChat(t, db, "chat-1", "user-1")
+	svc := NewChatService()
+	ctx := serviceTestContext(t, "user-1", "user-1")
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"prompt_config": map[string]interface{}{"openai_reference_appendix": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateChat(ctx, "chat-1", map[string]interface{}{
+		"prompt_config": map[string]interface{}{"quote": false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := svc.chatDAO.GetByID(ctx, dao.DB, "chat-1")
+	if err != nil || chat.PromptConfig["openai_reference_appendix"] != true || chat.PromptConfig["quote"] != false {
+		t.Fatalf("updated chat = %+v, error = %v", chat, err)
+	}
+}
+
 func TestChatServiceUpdateChatRejectsTenantID(t *testing.T) {
 	db := setupChatRESTUpdateServiceTestDB(t)
 	createChatRESTUpdateServiceTestChat(t, db, "chat-1", "user-1")

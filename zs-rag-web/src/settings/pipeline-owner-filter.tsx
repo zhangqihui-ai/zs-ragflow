@@ -22,14 +22,27 @@ export function SearchOwnerFilter() {
   return <OwnerFilter param="search_owner" resource="搜索" />;
 }
 
-function OwnerFilter({ param, resource }: { param: string; resource: string }) {
-  const [search, setSearch] = useSearchParams();
+function useOwnerLabel(resource: string) {
   const { data: { id, nickname, email } } = useFetchUserInfo();
   const name = nickname || email;
-  if (!id || !name) return null;
+  return { id, label: id && name ? `${name} 创建的${resource}` : '' };
+}
 
+export function CompilationOwnerHeading() {
+  const { label } = useOwnerLabel('编译算子');
+  if (!label) return null;
+  return (
+    <div className="compilation-filter workspace-owner-filter">
+      <h2 className="compilation-owner-label" title={label}>{label}</h2>
+    </div>
+  );
+}
+
+function OwnerFilter({ param, resource }: { param: string; resource: string }) {
+  const [search, setSearch] = useSearchParams();
+  const { id, label } = useOwnerLabel(resource);
+  if (!id || !label) return null;
   const selected = search.get(param) === id;
-  const label = `${name} 创建的${resource}`;
   return (
     <div className="compilation-filter workspace-owner-filter">
       <button type="button" title={label} aria-pressed={selected} onClick={() => {

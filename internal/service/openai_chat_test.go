@@ -18,6 +18,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -26,9 +27,83 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ragflow/internal/agentic_rag"
 	"ragflow/internal/entity"
 	"ragflow/internal/tokenizer"
 )
+
+func TestAppendOpenAIReferenceExcerpts(t *testing.T) {
+	references := []FormattedChunk{
+		{DocumentName: "三国演义.txt", Content: "家住本县楼桑村。\n家贫，贩屦织席为业。"},
+		{DocumentName: "补充资料", Content: strings.Repeat("字", 241)},
+		{DocumentName: "未引用", Content: "This chunk was retrieved but not cited."},
+	}
+	for _, tc := range []struct {
+		answer  string
+		agentic bool
+	}{
+		{"刘备家住楼桑村。[1][2] 再次引用[1]。链接 [3](https://example.com)。", true},
+		{"刘备家住楼桑村。[ID:0][ID:1] 再次引用[ID:0]。链接 [3](https://example.com)。", false},
+	} {
+		got := appendOpenAIReferenceExcerpts(tc.answer, references, tc.agentic)
+		want := "刘备家住楼桑村。[1][2] 再次引用[1]。链接 [3](https://example.com)。\n\n**引用原文**" +
+			"\n\n**[1] 三国演义.txt**\n\n> 家住本县楼桑村。 家贫，贩屦织席为业。" +
+			"\n\n**[2] 补充资料**\n\n> " + strings.Repeat("字", 240) + "…"
+		if got != want {
+			t.Errorf("agentic=%t: got %q, want %q", tc.agentic, got, want)
+		}
+	}
+	for _, answer := range []string{"无引用。", "无有效引用 [99]。"} {
+		if got := appendOpenAIReferenceExcerpts(answer, references, true); got != answer {
+			t.Errorf("unexpected appendix: %q", got)
+		}
+	}
+}
+
+func TestOpenAIReferenceAppendixUsesOnlyAnswerCitations(t *testing.T) {
+	registry := agentic_rag.NewEvidenceRegistry()
+	for i, excerpt := range []string{
+		"关羽自称河东解良人", "关羽受封五虎大将", "温酒斩华雄原文", "降曹立效原文",
+		"未引用片段五", "未引用片段六", "旧引文七", "旧引文八", "旧引文九",
+	} {
+		registry.StampWebResult(agentic_rag.WebResult{
+			URL: fmt.Sprintf("https://example.org/%d", i), Title: "三国演义.txt", Content: excerpt,
+		})
+	}
+	body := "关羽是河东解良人。[ID:0]受封五虎大将。[ID:1]\n\n" +
+		"1. 温酒斩华雄。[ID:2]\n2. 降曹立效。[ID:3]\n3. 华容道释曹。"
+	oldAppendix := "\n\n**引用原文**\n\n**[ID:6] 三国演义.txt**\n\n> 旧引文七\n\n" +
+		"**[ID:7] 三国演义.txt**\n\n> 旧引文八\n\n**[ID:8] 三国演义.txt**\n\n> 旧引文九"
+	service := &ChatPipelineService{}
+	refs, answer := service.buildAgenticReference(t.Context(), "tenant", nil, stripOpenAIReferenceAppendix(body+oldAppendix), registry)
+	formatted := formatChunks(refs["chunks"].([]map[string]interface{}))
+	if len(formatted) != 4 {
+		t.Fatalf("reference count = %d, want 4", len(formatted))
+	}
+	rendered := appendOpenAIReferenceExcerpts(formatExternalAgenticCitations(answer, refs)+oldAppendix, formatted, true)
+	if strings.Count(rendered, "**引用原文**") != 1 || strings.Contains(rendered, "旧引文") ||
+		strings.Contains(rendered, "**[7]") || strings.Contains(rendered, "**[8]") || strings.Contains(rendered, "**[9]") {
+		t.Fatalf("unexpected appendix: %q", rendered)
+	}
+	for i, source := range formatted {
+		if !strings.Contains(rendered, fmt.Sprintf("**[%d] 三国演义.txt**\n\n> %s", i+1, source.Content)) {
+			t.Errorf("source %d does not match rendered answer: %s", i+1, rendered)
+		}
+	}
+	if rebuilt := appendOpenAIReferenceExcerpts(rendered, formatted, true); rebuilt != rendered {
+		t.Fatalf("appending twice changed the response: %q", rebuilt)
+	}
+}
+
+func TestStripOpenAIReferenceAppendixPreservesCodeAndOrdinaryProse(t *testing.T) {
+	body := "展示格式。\n\n```markdown\n**引用原文**\n**[1] 文件**\n```\n\n### 参考文献\n这是一段正文。"
+	if got := stripOpenAIReferenceAppendix(body); got != body {
+		t.Errorf("body was changed: %q", got)
+	}
+	if got := stripOpenAIReferenceAppendix(body + "\n\n### 引用原文：\r\n\r\n- **[1] 文件**\n\n> 摘录"); got != body {
+		t.Errorf("model appendix was not removed: %q", got)
+	}
+}
 
 // TestOpenAI_FilterMessagesDropsSystemAndLeadingAssistant pins down the
 // Python openai_api.py:301-307 behavior: drop all system messages, then
@@ -532,14 +607,11 @@ func TestService_ExtractGenerationConfig_OnlyKnownFields(t *testing.T) {
 	}
 }
 
-// TestOpenAI_ChatKwargs_ReasoningDrivesAgentic pins the wiring: the request
-// body's top-level `reasoning` must reach AsyncChat as kwargs["reasoning"] so
-// resolveReasoningLevel can select the smart-reasoning agent. The three input
-// shapes cover what clients actually send; none may fail the unmarshal.
-func TestOpenAI_ChatKwargs_ReasoningDrivesAgentic(t *testing.T) {
+func TestOpenAI_ChatKwargs_UsesSavedReasoning(t *testing.T) {
 	bodies := []string{
+		`{"model":"model","messages":[{"role":"user","content":"q"}]}`,
+		`{"model":"model","messages":[{"role":"user","content":"q"}],"reasoning":0}`,
 		`{"model":"model","messages":[{"role":"user","content":"q"}],"reasoning":5}`,
-		`{"model":"model","messages":[{"role":"user","content":"q"}],"reasoning":5.0}`,
 		`{"model":"model","messages":[{"role":"user","content":"q"}],"reasoning":"5"}`,
 	}
 	for _, body := range bodies {
@@ -547,35 +619,18 @@ func TestOpenAI_ChatKwargs_ReasoningDrivesAgentic(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &req); err != nil {
 			t.Fatalf("unmarshal %s: %v", body, err)
 		}
-		kwargs := openAIChatKwargs(&req, false, "")
-		if got := resolveReasoningLevel(kwargs, nil); got != reasoningLevelAgentic {
-			t.Errorf("body %s: resolveReasoningLevel = %d, want %d", body, got, reasoningLevelAgentic)
+		kwargs := openAIChatKwargs(true, "")
+		if _, has := kwargs["reasoning"]; has || kwargs["quote"] != true {
+			t.Fatalf("unexpected chat arguments: %v", kwargs)
+		}
+		for _, saved := range []int{0, reasoningLevelAgentic} {
+			if got := resolveReasoningLevel(kwargs, map[string]interface{}{"reasoning": saved}); got != saved {
+				t.Errorf("body %s: resolveReasoningLevel = %d, want saved value %d", body, got, saved)
+			}
 		}
 		if _, has := extractGenerationConfig(&req)["reasoning"]; has {
 			t.Errorf("body %s: reasoning must not enter the generation config", body)
 		}
-	}
-}
-
-// TestOpenAI_ChatKwargs_AbsentReasoningKeepsPromptConfigLevel pins the
-// fallback: a request without `reasoning` leaves the key out of the kwargs, so
-// a dialog pinned to the agentic level still gets it.
-func TestOpenAI_ChatKwargs_AbsentReasoningKeepsPromptConfigLevel(t *testing.T) {
-	var req OpenAIChatRequest
-	body := `{"model":"model","messages":[{"role":"user","content":"q"}],"reasoning":null}`
-	if err := json.Unmarshal([]byte(body), &req); err != nil {
-		t.Fatalf("unmarshal %s: %v", body, err)
-	}
-	kwargs := openAIChatKwargs(&req, true, "")
-	if _, has := kwargs["reasoning"]; has {
-		t.Fatalf("reasoning must be absent from kwargs, got %#v", kwargs)
-	}
-	if kwargs["quote"] != true {
-		t.Errorf("quote = %#v, want true", kwargs["quote"])
-	}
-	pinned := map[string]interface{}{"reasoning": float64(reasoningLevelAgentic)}
-	if got := resolveReasoningLevel(kwargs, pinned); got != reasoningLevelAgentic {
-		t.Errorf("resolveReasoningLevel = %d, want %d from prompt_config", got, reasoningLevelAgentic)
 	}
 }
 

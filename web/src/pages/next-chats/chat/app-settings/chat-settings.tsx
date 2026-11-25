@@ -1,7 +1,16 @@
+import { SelectWithSearch } from '@/components/originui/select-with-search';
 import { Button } from '@/components/ui/button';
-import { Form } from '@/components/ui/form';
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { DatasetMetadata } from '@/constants/chat';
+import { ChatReasoningLevel, DatasetMetadata } from '@/constants/chat';
 import { useSetModalState } from '@/hooks/common-hooks';
 import {
   AgenticRagKeys,
@@ -92,7 +101,7 @@ export function ChatSettings({ hasSingleChatBox }: ChatSettingsProps) {
         refine_multiturn: true,
         system: '',
         parameters: [],
-        reasoning: false,
+        reasoning: ChatReasoningLevel.Naive,
         cross_languages: [],
       },
       top_n: 8,
@@ -173,6 +182,10 @@ export function ChatSettings({ hasSingleChatBox }: ChatSettingsProps) {
       ...omit(data, ['top_k']),
       prompt_config: {
         ...data.prompt_config,
+        reasoning:
+          Number(data.prompt_config?.reasoning) === ChatReasoningLevel.Agentic
+            ? ChatReasoningLevel.Agentic
+            : ChatReasoningLevel.Naive,
         // reset() skips undefined values, so fall back to '' to clear the field
         web_search_provider: getWebSearchProvider(data.prompt_config) ?? '',
       },
@@ -243,6 +256,41 @@ export function ChatSettings({ hasSingleChatBox }: ChatSettingsProps) {
               >
                 <ScrollArea viewportClassName="[&>div]:!block">
                   <section className="p-5 space-y-6 overflow-auto flex-1 min-h-0">
+                    <FormField
+                      control={form.control}
+                      name="prompt_config.reasoning"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('chat.retrievalMode')}</FormLabel>
+                          <FormControl>
+                            <SelectWithSearch
+                              options={[
+                                {
+                                  value: String(ChatReasoningLevel.Naive),
+                                  label: t('chat.thinkingLevelNone'),
+                                },
+                                {
+                                  value: String(ChatReasoningLevel.Agentic),
+                                  label: t('chat.thinkingLevelAgentic'),
+                                },
+                              ]}
+                              value={String(field.value)}
+                              onChange={(value) =>
+                                field.onChange(
+                                  value === String(ChatReasoningLevel.Agentic)
+                                    ? ChatReasoningLevel.Agentic
+                                    : ChatReasoningLevel.Naive,
+                                )
+                              }
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t('chat.retrievalModeDescription')}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
                     <ChatBasicSetting
                       collapseOpen={modelSettingOpen}
                       onCollapseOpenChange={onModelSettingOpenChange}

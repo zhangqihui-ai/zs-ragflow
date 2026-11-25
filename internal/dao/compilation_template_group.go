@@ -78,6 +78,20 @@ func (dao *CompilationTemplateGroupDAO) GetSaved(ctx context.Context, db *gorm.D
 	return &g, nil
 }
 
+// FindPipelineBuiltin finds an existing automatic group for a pipeline and template.
+func (dao *CompilationTemplateGroupDAO) FindPipelineBuiltin(ctx context.Context, db *gorm.DB, tenantID, pipelineID, builtinID string) (*entity.CompilationTemplateGroup, error) {
+	var group entity.CompilationTemplateGroup
+	err := db.WithContext(ctx).Take(&group, "tenant_id = ? AND source_pipeline_id = ? AND source_builtin_id = ? AND status = ?",
+		tenantID, pipelineID, builtinID, string(entity.StatusValid)).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &group, nil
+}
+
 // NameExists reports whether a valid group with the given name exists for the
 // tenant, excluding excludeID. Mirrors Python name_exists().
 func (dao *CompilationTemplateGroupDAO) NameExists(ctx context.Context, db *gorm.DB, tenantID, name, excludeID string) (bool, error) {

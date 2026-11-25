@@ -1,3 +1,4 @@
+import { ChatReasoningLevel } from '@/constants/chat';
 import { useSetModalState } from '@/hooks/common-hooks';
 import { useCreateChat } from '@/hooks/use-chat-request';
 import { useFetchDefaultModelDictionary } from '@/hooks/use-llm-request';
@@ -31,7 +32,7 @@ export const useCreateChatDialog = () => {
         system: t('chat.systemInitialValue'),
         refine_multiturn: false,
         use_kg: false,
-        reasoning: false,
+        reasoning: ChatReasoningLevel.Naive,
         parameters: [
           { key: 'knowledge', optional: false },
           { key: 'date', optional: true },

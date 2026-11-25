@@ -178,15 +178,47 @@ func wikiPageOrderBy() *types.OrderByExpr {
 // keywords filters and pagination. keywords is a case-insensitive substring
 // match over title/slug/summary, mirroring Python list_wiki_pages.
 func (s *DatasetArtifactService) ListWikiPages(ctx context.Context, tenantID, datasetID, pageType, topic, keywords string, page, pageSize int) ([]WikiPageItem, int64, error) {
-	// Only surface the merged dataset-level pages. Each unique (page_type, slug)
-	// can also have a per-document source row (available_int=0); without this
-	// filter the same entity/concept would appear once per source doc. Python's
-	// list_wiki_pages has no such duplication because its writer emits one row
-	// per page, so mirror that by selecting the merged rows (available_int=1).
+	return s.listWikiPages(ctx, tenantID, datasetID, wikiPageScope{}, pageType, topic, keywords, page, pageSize)
+}
+
+// ListDocumentWikiPages lists a document's compiled Wiki contributions.
+func (s *DatasetArtifactService) ListDocumentWikiPages(ctx context.Context, tenantID, datasetID, documentID, pageType, topic, keywords string, page, pageSize int) ([]WikiPageItem, int64, error) {
+	scope := wikiPageScope{documentID: documentID}
+	items, total, err := s.listWikiPages(ctx, tenantID, datasetID, scope, pageType, topic, keywords, page, pageSize)
+	if err != nil || total > 0 {
+		return items, total, err
+	}
+	// Some datasets only have merged pages. Match their recorded source IDs.
+	scope.merged = true
+	return s.listWikiPages(ctx, tenantID, datasetID, scope, pageType, topic, keywords, page, pageSize)
+}
+
+type wikiPageScope struct {
+	documentID string
+	merged     bool
+}
+
+func (scope wikiPageScope) filter() map[string]interface{} {
 	filter := map[string]interface{}{
 		"type_kwd":      []string{CompileKwdWikiPage},
-		"available_int": 1, // merged dataset-level rows only (see engine available_int handling)
+		"available_int": 1,
 	}
+	if scope.documentID == "" {
+		return filter
+	}
+	if scope.merged {
+		filter["source_doc_ids"] = []string{scope.documentID}
+	} else {
+		// Document Wiki contributions are stored separately from merged pages and
+		// can be unavailable to retrieval by design (available_int=0).
+		filter["doc_id"] = []string{scope.documentID}
+		delete(filter, "available_int")
+	}
+	return filter
+}
+
+func (s *DatasetArtifactService) listWikiPages(ctx context.Context, tenantID, datasetID string, scope wikiPageScope, pageType, topic, keywords string, page, pageSize int) ([]WikiPageItem, int64, error) {
+	filter := scope.filter()
 	if pageType != "" {
 		filter["page_type_kwd"] = []string{pageType}
 	}
@@ -300,17 +332,29 @@ type WikiPageDetail struct {
 
 // GetWikiPage returns a single wiki page by page_type and slug.
 func (s *DatasetArtifactService) GetWikiPage(ctx context.Context, tenantID, datasetID, pageType, slug string) (*WikiPageDetail, error) {
+	return s.getWikiPage(ctx, tenantID, datasetID, wikiPageScope{}, pageType, slug)
+}
+
+// GetDocumentWikiPage reads a Wiki page using the same document scope as the list.
+func (s *DatasetArtifactService) GetDocumentWikiPage(ctx context.Context, tenantID, datasetID, documentID, pageType, slug string) (*WikiPageDetail, error) {
+	scope := wikiPageScope{documentID: documentID}
+	detail, err := s.getWikiPage(ctx, tenantID, datasetID, scope, pageType, slug)
+	if detail != nil || err != nil {
+		return detail, err
+	}
+	scope.merged = true
+	return s.getWikiPage(ctx, tenantID, datasetID, scope, pageType, slug)
+}
+
+func (s *DatasetArtifactService) getWikiPage(ctx context.Context, tenantID, datasetID string, scope wikiPageScope, pageType, slug string) (*WikiPageDetail, error) {
 	// Match Python's get_wiki_page contract (dataset_api_service.py): slug_kwd
 	// is stored as the full "<page_type>/<slug>" form, and list_wiki_pages
 	// returns the bare slug. Reconstruct the full form deterministically so the
 	// filter matches the stored value exactly.
 	slugKwd := pageType + "/" + slug
-	filter := map[string]interface{}{
-		"type_kwd":      []string{CompileKwdWikiPage},
-		"page_type_kwd": []string{pageType},
-		"slug_kwd":      []string{slugKwd},
-		"available_int": 1, // merged dataset-level page, not the per-doc source row
-	}
+	filter := scope.filter()
+	filter["page_type_kwd"] = []string{pageType}
+	filter["slug_kwd"] = []string{slugKwd}
 	chunks, _, err := s.searchCompiled(ctx, tenantID, datasetID, filter,
 		[]string{"id", "slug_kwd", "title_kwd", "page_type_kwd", "compile_kwd", "entity_type_kwd", "type_kwd", "topic_kwd",
 			"content_with_weight", "summary_with_weight", "entity_names_kwd", "outlinks_kwd",

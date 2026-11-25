@@ -20,6 +20,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
@@ -40,6 +42,39 @@ func billingAllowsAPIToken(ctx context.Context, tenantID string) bool {
 	}
 	allowed, err := service.APIAuthAllowed(ctx, tenantID)
 	return err == nil && allowed
+}
+
+// OpenAIKeyAuth authenticates the assistant catalog and name-based completion routes.
+func (h *AuthHandler) OpenAIKeyAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		header := c.GetHeader("Authorization")
+		fields := strings.Fields(header)
+		if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
+			service.WriteOpenAIError(c, http.StatusUnauthorized, "A Bearer API key is required.", "invalid_api_key")
+			return
+		}
+		identity, code, err := h.userService.ResolveAPIToken(ctx, header)
+		if err != nil || code != common.CodeSuccess || identity == nil || identity.User == nil {
+			service.WriteOpenAIError(c, http.StatusUnauthorized, "Invalid API key.", "invalid_api_key")
+			return
+		}
+		user := identity.User
+		if (identity.APIToken != nil && identity.APIToken.DialogID != nil && *identity.APIToken.DialogID != "") ||
+			(user.IsSuperuser != nil && *user.IsSuperuser) ||
+			!billingAllowsAPIToken(ctx, identity.TenantID) {
+			service.WriteOpenAIError(c, http.StatusForbidden, "API access is unavailable for this account.", "permission_denied")
+			return
+		}
+		if !local.IsAdminAvailable() {
+			service.WriteOpenAIError(c, http.StatusServiceUnavailable, "Authentication service is unavailable.", "service_unavailable")
+			return
+		}
+		setAuthIdentity(c, identity)
+		c.Set("email", user.Email)
+		c.Set("auth_via_api_token", true)
+		c.Next()
+	}
 }
 
 // AuthHandler auth handler

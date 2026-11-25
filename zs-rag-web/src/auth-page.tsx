@@ -1,6 +1,7 @@
 import { ArrowLeft, Check, Eye, EyeOff } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, authenticate, clearSession, loginDestination, readSession } from './session';
+import { api, ApiError, authenticate, clearSession, loginDestination, LoginPath, readSession } from './session';
+import { useTheme } from './theme';
 import { ThemeControl } from './theme-control';
 
 const nicknamePattern = /^[\p{L}\p{N} ._'-]+$/u;
@@ -15,6 +16,7 @@ function rememberedEmail() {
 }
 
 function AuthForm() {
+  useTheme();
   const [email, setEmail] = useState(rememberedEmail);
   const [remember, setRemember] = useState(() => Boolean(rememberedEmail()));
   const [registering, setRegistering] = useState(false);
@@ -109,39 +111,57 @@ function AuthForm() {
     setNotice('');
   }
 
+  function togglePassword() {
+    setShowPassword((visible) => !visible);
+  }
+
   if (checking) return <p role="status">正在验证登录会话…</p>;
 
   return (
-    <>
-      <h1>{registering ? '注册账户' : '登录工作区'}</h1>
-      {notice && <p className="auth-notice" role="status">{notice}</p>}
-      <form className="auth-form" onSubmit={submit} key={String(registering)}>
-        <label>邮箱<input type="email" name="email" autoComplete="username" required
-          value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-        {registering && <label>昵称<input name="nickname" autoComplete="nickname" required /></label>}
-        <label htmlFor="auth-password">密码</label>
-        <div className="password-field">
-          <input id="auth-password" type={showPassword ? 'text' : 'password'} name="password" required
-            autoComplete={registering ? 'new-password' : 'current-password'} />
-          <button className="icon-button" type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'}
-            onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-        </div>
-        {!registering && <label className="remember-email">
-          <span className="remember-checkbox">
-            <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-            <Check size={14} aria-hidden="true" />
-          </span>
-          记住邮箱
-        </label>}
-        {error && <p className="auth-error" role="alert">{error}</p>}
-        <button className="button auth-primary" disabled={pending} type="submit">
-          {pending ? '处理中…' : registering ? '注册' : '登录'}
-        </button>
-      </form>
-      {(registering || registerEnabled) && <button className="auth-link" disabled={pending}
-        onClick={toggleRegistration}>{registering ? '返回登录' : '注册账户'}</button>}
-      {configFailed && <p className="auth-notice">暂时无法读取注册配置。<a href="/login-next">重新加载</a></p>}
-    </>
+    <section className="auth-flow" aria-labelledby="auth-title">
+      <h1 id="auth-title">{registering ? '注册账户' : '登录账户'}</h1>
+      <div className="panel auth-card">
+        {notice && <p className="auth-notice" role="status">{notice}</p>}
+        <form className="auth-form" onSubmit={submit} key={String(registering)}>
+          <div className="auth-field">
+            <label htmlFor="auth-email"><span aria-hidden="true">*</span>邮箱</label>
+            <input id="auth-email" type="email" name="email" autoComplete="username" required
+              placeholder="请输入邮箱地址" value={email} onChange={(event) => setEmail(event.target.value)} />
+          </div>
+          {registering && <div className="auth-field">
+            <label htmlFor="auth-nickname"><span aria-hidden="true">*</span>昵称</label>
+            <input id="auth-nickname" name="nickname" autoComplete="nickname" placeholder="请输入昵称" required />
+          </div>}
+          <div className="auth-field">
+            <label htmlFor="auth-password"><span aria-hidden="true">*</span>密码</label>
+            <div className="password-field">
+              <input id="auth-password" type={showPassword ? 'text' : 'password'} name="password" required
+                placeholder="请输入密码" autoComplete={registering ? 'new-password' : 'current-password'} />
+              <button className="icon-button" type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                onClick={togglePassword}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+            </div>
+          </div>
+          {!registering && <label className="remember-email">
+            <span className="remember-checkbox">
+              <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+              <Check size={14} aria-hidden="true" />
+            </span>
+            记住我
+          </label>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          <button className="button auth-primary" disabled={pending} type="submit">
+            {pending ? '处理中…' : registering ? '注册' : '登录'}
+          </button>
+        </form>
+        {(registering || registerEnabled) && <p className="auth-switch">
+          <span>{registering ? '已有帐户？' : '没有帐户？'}</span>
+          <button className="auth-link" type="button" disabled={pending} onClick={toggleRegistration}>
+            {registering ? '登录' : '注册'}
+          </button>
+        </p>}
+        {configFailed && <p className="auth-notice">暂时无法读取注册配置。<a href={LoginPath}>重新加载</a></p>}
+      </div>
+    </section>
   );
 }
 
@@ -162,7 +182,7 @@ function LogoutForm() {
         }
         clearSession(authorization);
       }
-      window.location.replace('/login-next');
+      window.location.replace(LoginPath);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '退出失败，请重试。');
       setPending(false);
@@ -185,15 +205,25 @@ function LogoutForm() {
 export function AuthPage({ logout }: { logout: boolean }) {
   return (
     <div className="auth-page">
-      <header className="toolbar">
-        <a className="auth-back" href="/"><ArrowLeft size={16} />工作台</a>
-        <ThemeControl />
-      </header>
+      {logout ? (
+        <header className="toolbar">
+          <a className="auth-back" href="/"><ArrowLeft size={16} />工作台</a>
+          <ThemeControl />
+        </header>
+      ) : (
+        <header className="auth-brand-header">
+          <div className="auth-brand-mark">
+            <img src="/zs-network-mark.svg" alt="" width={74} height={35} />
+            <strong>ZS-RAG</strong>
+          </div>
+          <p className="auth-brand-tagline">面向大语言模型上下文的 RAG 引擎</p>
+        </header>
+      )}
       <main className="auth-main">
-        <section className="panel auth-card">
-          <img src="/favicon.svg" alt="ZS-RAG" width={36} height={36} />
-          {logout ? <LogoutForm /> : <AuthForm />}
-        </section>
+        {logout ? <section className="panel auth-card">
+          <img src="/zs-network-mark.svg" alt="ZS-RAG" width={78} height={36} />
+          <LogoutForm />
+        </section> : <AuthForm />}
       </main>
     </div>
   );

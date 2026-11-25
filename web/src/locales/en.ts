@@ -1348,6 +1348,19 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       embedType: 'Embed type',
       fullscreenChat: 'Fullscreen chat (traditional iframe)',
       floatingWidget: 'Floating widget (Intercom-style)',
+      openAIEmbedType: 'OpenAI-compatible API',
+      openAIReferenceAppendix: 'Show source excerpts at the end of answers',
+      openAIReferenceAppendixHint:
+        'External API answers include excerpts when citations are enabled in chat settings.',
+      openAIEmbedDescription:
+        'Enter the base URL and API key in your external platform and select a chat assistant from its model list. The key grants access to assistants the user can run. Pass conversation history in messages.',
+      openAIChatModel: 'Model name',
+      openAIRequestExample: 'Request example',
+      openAIExampleQuestion: 'What is this knowledge base about?',
+      openAIEmbedLoading: 'Loading API connection details…',
+      openAIEmbedLoadError:
+        'Unable to load models. Check the selected API key.',
+      openAIEmbedUnavailable: 'This API key cannot run the current assistant.',
       theme: 'Theme',
       light: 'Light',
       dark: 'Dark',
@@ -1459,6 +1472,11 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       },
       cancel: 'Cancel',
       chatSetting: 'Chat setting',
+      retrievalMode: 'Retrieval mode',
+      retrievalModeDescription:
+        'External OpenAI-compatible requests use the mode saved here.',
+      agenticRequiresKnowledgeBase:
+        'Bind a knowledge base before enabling Agentic.',
       batchDeleteSessions: 'Batch delete',
       deleteSelectedConfirm: 'Delete the selected {{count}} session(s)?',
     },

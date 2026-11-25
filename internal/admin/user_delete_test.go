@@ -125,7 +125,7 @@ func setupUserDeletionDB(t *testing.T) *gorm.DB {
 		&entity.ChatChannel{}, &entity.UserCanvas{}, &entity.UserCanvasVersion{},
 		&entity.Search{}, &entity.Memory{}, &entity.MemoryTask{}, &entity.MCPServer{},
 		&entity.SkillSearchConfig{},
-		&entity.CompilationTemplate{}, &entity.CompilationTemplateGroup{},
+		&entity.CompilationTemplate{}, &entity.CompilationTemplateGroup{}, &entity.BuiltinCompilationDefault{},
 		&entity.EvaluationDataset{}, &entity.EvaluationCase{}, &entity.EvaluationRun{}, &entity.EvaluationResult{},
 		&entity.Connector{}, &entity.Connector2Kb{}, &entity.SyncLogs{},
 		&entity.KnowledgeCompileDataset{}, &entity.WikiDocumentDirty{}, &entity.PipelineOperationLog{},

@@ -17,6 +17,8 @@
 package handler
 
 import (
+	"errors"
+
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/permission"
@@ -142,6 +144,32 @@ func (h *CompilationTemplateGroupHandler) Save(c *gin.Context) {
 	group, err := h.compilationTemplateGroupService.CreateGroup(c.Request.Context(), &req)
 	if err != nil {
 		common.RespondError(c, common.CodeDataError, err.Error())
+		return
+	}
+	common.RespondSuccess(c, group, "success")
+}
+
+// SavePipelineBuiltin creates or reuses an automatic group for a pipeline.
+func (h *CompilationTemplateGroupHandler) SavePipelineBuiltin(c *gin.Context) {
+	var request struct {
+		PipelineID string `json:"pipeline_id" binding:"required"`
+		TemplateID string `json:"template_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		common.RespondError(c, common.CodeArgumentError, "pipeline_id and template_id are required")
+		return
+	}
+	group, err := h.compilationTemplateGroupService.CreatePipelineBuiltinGroup(c.Request.Context(), request.PipelineID, request.TemplateID)
+	if err != nil {
+		if respondPermissionErrorIf(c, err, true) {
+			return
+		}
+		var validationError *service.GroupValidationError
+		if errors.As(err, &validationError) {
+			common.RespondError(c, common.CodeDataError, validationError.Error())
+		} else {
+			common.RespondError(c, common.CodeServerError, "Unable to create pipeline compilation template")
+		}
 		return
 	}
 	common.RespondSuccess(c, group, "success")

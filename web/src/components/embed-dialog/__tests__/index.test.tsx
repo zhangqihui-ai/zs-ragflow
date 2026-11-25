@@ -1,5 +1,8 @@
 import { SharedFrom } from '@/constants/chat';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useFetchChat, usePatchChat } from '@/hooks/use-chat-request';
+import chatService from '@/services/next-chat-service';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 jest.mock('react-i18next', () => ({
@@ -16,6 +19,27 @@ jest.mock('@/routes', () => ({
 
 jest.mock('@/components/theme-provider', () => ({
   useIsDarkTheme: () => false,
+}));
+
+jest.mock('@/hooks/use-user-setting-request', () => ({
+  useFetchUserInfo: () => ({ data: { id: 'owner' } }),
+  useFetchSystemTokenList: () => ({
+    data: [
+      { token: 'other-token-9876', user_id: 'other', create_time: 1 },
+      { token: 'own-private-token-1234', user_id: 'owner', create_time: 2 },
+    ],
+  }),
+  useCreateSystemToken: () => ({ createToken: jest.fn() }),
+}));
+
+jest.mock('@/services/next-chat-service', () => ({
+  __esModule: true,
+  default: { listOpenAIChatModels: jest.fn() },
+}));
+
+jest.mock('@/hooks/use-chat-request', () => ({
+  useFetchChat: jest.fn(),
+  usePatchChat: jest.fn(),
 }));
 
 jest.mock('react-syntax-highlighter', () => ({
@@ -84,5 +108,114 @@ describe('EmbedDialog widget settings persistence', () => {
 
     expect(screen.getByRole('radio', { name: 'chat.dark' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'chat.light' })).not.toBeChecked();
+    expect(
+      screen.queryByRole('tab', { name: 'chat.openAIEmbedType' }),
+    ).toBeNull();
+  });
+
+  it('uses the selected user key to look up the current chat API model', async () => {
+    const patchChat = jest.fn().mockResolvedValue(0);
+    jest.mocked(useFetchChat).mockReturnValue({
+      data: {
+        id: 'chat-id',
+        prompt_config: {},
+      } as import('@/interfaces/database/chat').IDialog,
+      loading: false,
+      refetch: jest.fn(),
+    });
+    jest.mocked(usePatchChat).mockReturnValue({
+      data: undefined,
+      patchChat,
+      loading: false,
+    });
+    jest.mocked(chatService.listOpenAIChatModels).mockResolvedValue({
+      status: 200,
+      data: { object: 'list', data: [{ chat_id: 'chat-id', id: '三国助手' }] },
+    } as import('axios').AxiosResponse);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <EmbedDialog
+            visible
+            hideModal={jest.fn()}
+            token="chat-id"
+            from={SharedFrom.Chat}
+            beta="share-key"
+            isAgent={false}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByRole('radio', { name: 'chat.fullscreenChat' }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole('radio', { name: 'chat.floatingWidget' }),
+    ).toBeVisible();
+    const apiTab = screen.getByRole('tab', { name: 'chat.openAIEmbedType' });
+    fireEvent.mouseDown(apiTab, { button: 0, ctrlKey: false });
+    expect(await screen.findByText('三国助手')).toBeVisible();
+    expect(apiTab).toHaveAttribute('aria-selected', 'true');
+    expect(
+      screen.getByRole('tab', { name: 'Widget Customization' }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('radio', { name: 'chat.fullscreenChat' }),
+    ).toBeNull();
+    expect(screen.queryByText(/own-private-token/)).toBeNull();
+    expect(screen.queryByText(/9876/)).toBeNull();
+    expect(screen.queryByText('search.embedCode')).toBeNull();
+    expect(chatService.listOpenAIChatModels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer own-private-token-1234' },
+      }),
+      true,
+    );
+    const appendix = screen.getByRole('switch', {
+      name: 'chat.openAIReferenceAppendix',
+    });
+    expect(appendix).not.toBeChecked();
+    fireEvent.click(appendix);
+    expect(patchChat).toHaveBeenCalledWith({
+      chatId: 'chat-id',
+      params: { prompt_config: { openai_reference_appendix: true } },
+    });
+
+    const keyCopyButton = screen.getByRole('button', { name: 'chat.apiKey' });
+    const form = keyCopyButton.closest('form')!;
+    const onSubmit = jest.fn((event: Event) => event.preventDefault());
+    form.addEventListener('submit', onSubmit);
+    const clipboardCommand = jest.fn(() => true);
+    const originalCommand = Object.getOwnPropertyDescriptor(
+      document,
+      'execCommand',
+    );
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: clipboardCommand,
+    });
+    try {
+      fireEvent.click(keyCopyButton);
+      expect(clipboardCommand).toHaveBeenCalledWith('copy');
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(apiTab).toHaveAttribute('aria-selected', 'true');
+      for (const name of [
+        'Base URL',
+        'chat.openAIChatModel',
+        'chat.openAIRequestExample',
+      ]) {
+        expect(screen.getByRole('button', { name })).toHaveAttribute(
+          'type',
+          'button',
+        );
+      }
+    } finally {
+      form.removeEventListener('submit', onSubmit);
+      if (originalCommand) {
+        Object.defineProperty(document, 'execCommand', originalCommand);
+      } else {
+        Reflect.deleteProperty(document, 'execCommand');
+      }
+    }
   });
 });

@@ -30,6 +30,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 // DatasetArtifactHandler exposes the knowledge-compilation artifact REST APIs
@@ -110,7 +111,17 @@ func (h *DatasetArtifactHandler) ListArtifacts(c *gin.Context) {
 		return
 	}
 
-	items, total, err := h.svc.ListWikiPages(c.Request.Context(), tenantID, datasetID, pageType, topic, keywords, page, pageSize)
+	ctx := c.Request.Context()
+	var items []service.WikiPageItem
+	var total int64
+	if documentID := strings.TrimSpace(c.Query("document_id")); documentID != "" {
+		if !checkWikiDocument(c, datasetID, documentID) {
+			return
+		}
+		items, total, err = h.svc.ListDocumentWikiPages(ctx, tenantID, datasetID, documentID, pageType, topic, keywords, page, pageSize)
+	} else {
+		items, total, err = h.svc.ListWikiPages(ctx, tenantID, datasetID, pageType, topic, keywords, page, pageSize)
+	}
 	if err != nil {
 		common.RespondError(c, common.CodeDataError, err.Error())
 		return
@@ -118,6 +129,24 @@ func (h *DatasetArtifactHandler) ListArtifacts(c *gin.Context) {
 	// Python's list_wiki_pages returns {total, items}; align the Go port so the
 	// shared frontend (which reads data.items) stays compatible.
 	common.RespondSuccess(c, gin.H{"total": total, "items": items}, "success")
+}
+
+func checkWikiDocument(c *gin.Context, datasetID, documentID string) bool {
+	ctx := c.Request.Context()
+	document, err := dao.NewDocumentDAO().GetByDocumentIDAndDatasetID(ctx, dao.DB, documentID, datasetID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			common.RespondError(c, common.CodeNotFound, "document not found")
+		} else {
+			common.RespondError(c, common.CodeDataError, "failed to load document")
+		}
+		return false
+	}
+	if document.Status == nil || *document.Status != string(entity.StatusValid) {
+		common.RespondError(c, common.CodeNotFound, "document not found")
+		return false
+	}
+	return true
 }
 
 // UpdateArtifact handles PUT /artifacts/<page_type>/<slug> — edit a wiki page.
@@ -202,7 +231,17 @@ func (h *DatasetArtifactHandler) GetArtifact(c *gin.Context) {
 	datasetID := c.Param("dataset_id")
 	pageType := c.Param("page_type")
 	slug := strings.TrimPrefix(c.Param("slug"), "/")
-	detail, err := h.svc.GetWikiPage(c.Request.Context(), tenantID, datasetID, pageType, slug)
+	ctx := c.Request.Context()
+	var detail *service.WikiPageDetail
+	var err error
+	if documentID := strings.TrimSpace(c.Query("document_id")); documentID != "" {
+		if !checkWikiDocument(c, datasetID, documentID) {
+			return
+		}
+		detail, err = h.svc.GetDocumentWikiPage(ctx, tenantID, datasetID, documentID, pageType, slug)
+	} else {
+		detail, err = h.svc.GetWikiPage(ctx, tenantID, datasetID, pageType, slug)
+	}
 	if err != nil {
 		common.RespondError(c, common.CodeDataError, err.Error())
 		return

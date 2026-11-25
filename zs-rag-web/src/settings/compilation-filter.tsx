@@ -1,7 +1,7 @@
 import { useSearchParams } from 'react-router';
 import { standaloneAgentCategory } from '../library-routes';
 
-const kinds = [
+export const CompilationKinds = [
   ['knowledge_graph', 'Graph (知识图谱)'],
   ['mind_map', 'Mindmap (思维导图)'],
   ['page_index', 'PageIndex (页面索引)'],
@@ -16,7 +16,7 @@ export function isStandaloneCompiler(search: URLSearchParams) {
 
 export function compilationKind(search: URLSearchParams) {
   const kind = search.get('operator_kind');
-  return isStandaloneCompiler(search) && kinds.some(([value]) => value === kind) ? kind : null;
+  return isStandaloneCompiler(search) && CompilationKinds.some(([value]) => value === kind) ? kind : null;
 }
 
 export function CompilationFilter() {
@@ -36,7 +36,7 @@ export function CompilationFilter() {
       <button type="button" aria-pressed={selected === null} onClick={() => selectKind(null)}>
         全部
       </button>
-      {kinds.map(([kind, label]) => (
+      {CompilationKinds.map(([kind, label]) => (
         <button type="button" key={kind} aria-pressed={selected === kind} onClick={() => selectKind(kind)}>
           {label}
         </button>

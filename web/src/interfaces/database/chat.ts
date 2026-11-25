@@ -39,10 +39,11 @@ export interface PromptConfig {
   system: string;
   tts?: boolean;
   quote: boolean;
+  openai_reference_appendix?: boolean;
   keyword: boolean;
   refine_multiturn: boolean;
   use_kg: boolean;
-  reasoning?: boolean;
+  reasoning?: number | boolean | string;
   cross_languages?: Array<string>;
   agentic_rag?: AgenticRagOverride | null;
   anysearch_api_key?: string;
@@ -235,6 +236,8 @@ export interface Docagg {
 // }
 
 export interface IToken {
+  user_id?: string;
+  dialog_id?: string;
   create_date: string;
   create_time: number;
   tenant_id: string;
@@ -242,6 +245,11 @@ export interface IToken {
   update_date?: any;
   update_time?: any;
   beta: string;
+}
+
+export interface OpenAIChatModel {
+  id: string;
+  chat_id: string;
 }
 
 export interface IStats {

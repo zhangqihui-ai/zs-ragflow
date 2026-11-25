@@ -120,6 +120,11 @@ func (s *ChatPipelineService) agenticRag(
 		// never given it.
 		query := lastUserQuestion(messages)
 		runCtx = agentic_rag.WithQuery(runCtx, query)
+		// The answer and citation finishing steps share usage totals. Keep
+		// the caller's deadline available after exploration spends its budget.
+		runCtx = tokenizer.WithRunUsage(runCtx)
+		runCtx = tokenizer.WithRunAttrs(runCtx, &tokenizer.RunAttrs{UserID: userID})
+		turnCtx := runCtx
 		// The run's token ceiling. Exceeding it cancels this run and the
 		// terminating fallback answers from the evidence already gathered, so a
 		// runaway search costs a bounded amount instead of an unbounded one.
@@ -127,12 +132,6 @@ func (s *ChatPipelineService) agenticRag(
 			runCtx = common.WithTokenBudget(runCtx, int64(limit))
 			defer common.LogTokenBudget(runCtx)
 		}
-		// Per-turn token accounting. Every LLM call inside the run records its
-		// usage into this sink (models.EinoChatModel does it for both the
-		// non-streaming and streaming paths). Its totals are emitted on the final
-		// result and stored with the assistant message.
-		runCtx = tokenizer.WithRunUsage(runCtx)
-		runCtx = tokenizer.WithRunAttrs(runCtx, &tokenizer.RunAttrs{UserID: userID})
 		turnStarted := time.Now()
 		// The retrieval tools authorize their datasets as the CALLER of the run,
 		// not as the chat's tenant: NLPRetrievalAdapter.Search reads that identity
@@ -258,20 +257,22 @@ func (s *ChatPipelineService) agenticRag(
 		// agent's final answer arrives.
 		thinking := false
 		var reasoning strings.Builder
+		requestID := externalChatRequestID(ctx)
 		final, runErr := agentic_rag.Run(runCtx, agentic_rag.Input{
-			Model:           model,
-			SynthModel:      synth,
-			Messages:        agentMessages,
-			TemplateID:      mode,
-			Template:        &tmpl,
-			TenantID:        chat.TenantID,
-			UserID:          userID,
-			DatasetIDs:      chatDatasetIDs(chat),
-			DocIDs:          docIDs,
-			ConversationKey: chat.ID,
-			Stream:          stream,
-			ToolCallCounts:  toolCounts,
-			ToolCallErrors:  toolErrors,
+			Model:             model,
+			SynthModel:        synth,
+			Messages:          agentMessages,
+			TemplateID:        mode,
+			Template:          &tmpl,
+			TenantID:          chat.TenantID,
+			UserID:            userID,
+			DatasetIDs:        chatDatasetIDs(chat),
+			DocIDs:            docIDs,
+			ConversationKey:   chat.ID,
+			IsolateNavigation: requestID != "",
+			Stream:            stream,
+			ToolCallCounts:    toolCounts,
+			ToolCallErrors:    toolErrors,
 			OnDelta: func(contentDelta, thinkingDelta string) {
 				reasoning.WriteString(thinkingDelta)
 				startToThink, endToThink := false, false
@@ -306,7 +307,13 @@ func (s *ChatPipelineService) agenticRag(
 		if thinking {
 			emitResult(AsyncChatResult{Final: false, EndToThink: true})
 		}
-		usageFields := agenticUsageFields(runCtx, tokenizer.GetRunUsage(runCtx))
+		usageFields := func() []zap.Field {
+			fields := agenticUsageFields(runCtx, tokenizer.GetRunUsage(runCtx))
+			if requestID != "" {
+				fields = append(fields, zap.String("request_id", requestID))
+			}
+			return fields
+		}
 		if runErr != nil {
 			common.ErrorCtx(runCtx, "agentic_rag: run", runErr)
 			// A failed turn still spent tokens; log them under their own event so
@@ -319,9 +326,51 @@ func (s *ChatPipelineService) agenticRag(
 				zap.Any("tool_calls", toolCounts),
 				zap.Any("tool_errors", toolErrors),
 				zap.String("error", runErr.Error()),
-			}, usageFields...)...)
+			}, usageFields()...)...)
 			emitResult(AsyncChatResult{Answer: fmt.Sprintf("**ERROR**: %s", runtime.MarkdownSafeErrorText(runErr)), Final: true})
 			return
+		}
+		// Citations off means neither the [ID:N] markers nor the reference
+		// payload, matching what the regular pipeline ships when quote is
+		// false.
+		answer := formatAgenticAnswer(final, reasoning.String())
+		evidenceCount := len(registry.IDs())
+		if requestID != "" {
+			// Build references from the reply itself. A model-written source
+			// list can contain extra handles that would change its numbering.
+			answer = stripOpenAIReferenceAppendix(ExtractVisibleAnswer(answer))
+		}
+		answer = normalizeAgenticCitationGroups(answer, evidenceCount, quote)
+		answer = stripAgenticBareCitations(answer, evidenceCount)
+		reference := map[string]interface{}{}
+		if quote {
+			unresolved := answer
+			reference, answer = s.buildAgenticReference(ctx, chat.TenantID, chatDatasetIDs(chat), answer, registry)
+			repairCtx := runCtx
+			if context.Cause(runCtx) == common.ErrTokenBudget {
+				// As with final synthesis, finish using only the gathered evidence.
+				repairCtx = turnCtx
+			}
+			if (len(reference) == 0 || !externalCanonicalCitation.MatchString(ExtractVisibleAnswer(answer))) && evidenceCount > 0 && repairCtx.Err() == nil {
+				if len(reference) == 0 {
+					unresolved = answer
+				}
+				ref, marked := s.repairAgenticReference(repairCtx, chat.TenantID, chatDatasetIDs(chat), unresolved, registry, chain, chatCfg)
+				if len(ref) != 0 {
+					reference, answer = ref, marked
+				}
+			}
+			if requestID != "" {
+				answer = formatExternalAgenticCitations(answer, reference)
+			} else if len(reference) == 0 {
+				answer = rewriteCitationProse(answer, externalCanonicalCitation, func(string) string { return "" })
+			}
+		} else {
+			answer = agentic_rag.NormalizeCitationHandles(answer, evidenceCount)
+			if len(agentic_rag.CitedIDsFromMarkers(answer, registry)) > 0 || len(agentic_rag.ExtractCitedChunkIDs(answer)) > 0 {
+				common.InfoCtx(ctx, "agentic citations suppressed by quote=false")
+			}
+			answer = stripCitations(answer)
 		}
 		common.InfoCtx(ctx, "agentic turn done", append([]zap.Field{
 			zap.String("mode", mode),
@@ -330,24 +379,7 @@ func (s *ChatPipelineService) agenticRag(
 			zap.Any("tool_calls", toolCounts),
 			zap.Any("tool_errors", toolErrors),
 			zap.Int("final_bytes", len(final)),
-		}, usageFields...)...)
-
-		// Citations off means neither the [ID:N] markers nor the reference
-		// payload, matching what the regular pipeline ships when quote is
-		// false.
-		answer := final
-		if reasoning.Len() > 0 {
-			answer = agentSessionMessageContent("\n\n"+final, reasoning.String())
-		}
-		reference := map[string]interface{}{}
-		if quote {
-			reference, answer = s.buildAgenticReference(ctx, chat.TenantID, chatDatasetIDs(chat), answer, registry)
-		} else {
-			if len(agentic_rag.CitedIDsFromMarkers(answer, registry)) > 0 || len(agentic_rag.ExtractCitedChunkIDs(answer)) > 0 {
-				common.InfoCtx(ctx, "agentic citations suppressed by quote=false")
-			}
-			answer = stripCitations(answer)
-		}
+		}, usageFields()...)...)
 		// What the turn cost, on the wire for the same reason the log line
 		// exists: nothing else tells the client. The chat page renders it under
 		// the answer, and a caller comparing runs reads it instead of grepping
@@ -569,4 +601,16 @@ func chatDatasetIDs(chat *entity.Chat) []string {
 		}
 	}
 	return ids
+}
+
+func formatAgenticAnswer(answer, thinking string) string {
+	if thinking == "" {
+		return answer
+	}
+	// The research loop streams the model's last draft as thinking. If the
+	// draft became the delivered answer, keep only the earlier thinking.
+	thinking = strings.TrimSuffix(strings.TrimRight(thinking, " \t\r\n"), strings.TrimSpace(answer))
+	// Keep the tags even when thinking is empty so the final frame replaces
+	// the draft instead of the client preserving the previous thinking block.
+	return "<think>" + thinking + "</think>\n\n" + answer
 }

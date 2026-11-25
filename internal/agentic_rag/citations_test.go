@@ -181,32 +181,26 @@ func TestResolveCitationsNoSignal(t *testing.T) {
 	}
 }
 
-// A reasoning model merges several handles into ONE marker ("[ID:47, ID:115]").
-// That shape matches neither this package's scanner nor the client's marker
-// regex — both stop at the comma — so it survives every citation pass and
-// reaches the UI as literal text. Expanding it is what makes it resolvable.
-func TestExpandCommaCitations(t *testing.T) {
-	if got, want := ExpandCommaCitations("A [ID:47, ID:115] B", 200), "A [ID:47][ID:115] B"; got != want {
-		t.Errorf("got %q, want %q", got, want)
+func TestNormalizeCitationHandles(t *testing.T) {
+	tests := []struct {
+		answer        string
+		evidenceCount int
+		want          string
+	}{
+		{"A [ID:47, ID:115] B", 200, "A [ID:47][ID:115] B"},
+		{"A [ID:47, ID:115] B", 100, "A [ID:47] B"},
+		{"[ID: 1,ID:2 ,  ID:3]", 10, "[ID:1][ID:2][ID:3]"},
+		{"[ID:12,13] [ID:7,9,24] [id：0，ID:3，31]", 25, "[ID:12][ID:13] [ID:7][ID:9][ID:24] [ID:0][ID:3]"},
+		{"[ref:2][ref:3]", 4, "[ID:2][ID:3]"},
+		{"[ref:2, ref:3] [REF：0，4]", 4, "[ID:2][ID:3] [ID:0]"},
+		{"[ref:4] [ID:1,2]", 0, " "},
+		{"A [ID:1234567890] and [ID:abc123]", 10, "A [ID:1234567890] and [ID:abc123]"},
+		{"coordinates [12,13]", 200, "coordinates [12,13]"},
 	}
-	// A handle the registry never published is dropped, not left out of range.
-	if got, want := ExpandCommaCitations("A [ID:47, ID:115] B", 100), "A [ID:47] B"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	// Three handles, loose spacing around the commas and the colons.
-	if got, want := ExpandCommaCitations("[ID: 1,ID:2 ,  ID:3]", 10), "[ID:1][ID:2][ID:3]"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	// A single handle needs no expansion, and marker-free text is untouched.
-	for _, keep := range []string{"A [ID:47] B", "no handles, just prose"} {
-		if got := ExpandCommaCitations(keep, 200); got != keep {
-			t.Errorf("rewrote %q into %q", keep, got)
+	for _, tt := range tests {
+		if got := NormalizeCitationHandles(tt.answer, tt.evidenceCount); got != tt.want {
+			t.Errorf("NormalizeCitationHandles(%q, %d) = %q, want %q", tt.answer, tt.evidenceCount, got, tt.want)
 		}
-	}
-	// No registry to bound against: leave the text alone.
-	unbounded := "A [ID:47, ID:115] B"
-	if got := ExpandCommaCitations(unbounded, 0); got != unbounded {
-		t.Errorf("unbounded rewrite: %q", got)
 	}
 }
 
@@ -218,9 +212,9 @@ func TestGroupedHandlesResolveAfterExpansion(t *testing.T) {
 	for i := 0; i < 120; i++ {
 		r.Stamp(fmt.Sprintf("c%d", i))
 	}
-	answer := "<think>1948: both went Truman [ID:47, ID:115]\n1972: Nixon [ID:47, ID:83]</think>"
+	answer := "<think>1948: both went Truman [ID:47,115]\n1972: Nixon [ID:47, ID:83]</think>"
 
-	normalized := ExpandCommaCitations(answer, len(r.IDs()))
+	normalized := NormalizeCitationHandles(answer, len(r.IDs()))
 	cited := CitedIDsFromMarkers(normalized, r)
 	want := []string{"c47", "c115", "c83"}
 	if len(cited) != len(want) {

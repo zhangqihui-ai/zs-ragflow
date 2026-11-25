@@ -45,7 +45,7 @@ import { Routes } from '@/routes';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { isEmpty, trim } from 'lodash';
 import { ExternalLink } from 'lucide-react';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -58,6 +58,7 @@ import { RAGFlowFormItem } from '../ragflow-form';
 import { SwitchFormField } from '../switch-form-field';
 import { useIsDarkTheme } from '../theme-provider';
 import { Input } from '../ui/input';
+import { OpenAIChatAccess } from './openai-chat-access';
 
 const MAX_EMBED_USER_ID_LENGTH = 255;
 
@@ -146,6 +147,8 @@ function EmbedDialog({
   });
 
   const values = useWatch({ control: form.control });
+  const [activeTab, setActiveTab] = useState('embed');
+  const isOpenAI = activeTab === 'openai';
 
   const languageOptions = useMemo(() => {
     return Object.values(LanguageAbbreviation).map((x) => ({
@@ -303,10 +306,25 @@ window.addEventListener('message',e=>{
         <section className="w-full overflow-auto space-y-5 text-sm text-text-secondary">
           <Form {...form}>
             <form className="space-y-5">
-              <Tabs defaultValue="embed" className="w-full">
-                <TabsList className="grid w-full grid-cols-2">
+              <Tabs
+                value={activeTab}
+                onValueChange={setActiveTab}
+                className="w-full"
+              >
+                <TabsList
+                  className={
+                    isAgent
+                      ? 'grid w-full grid-cols-2'
+                      : 'grid h-auto w-full grid-cols-1 sm:grid-cols-3'
+                  }
+                >
                   <TabsTrigger value="embed">Embed Setup</TabsTrigger>
                   <TabsTrigger value="widget">Widget Customization</TabsTrigger>
+                  {!isAgent && (
+                    <TabsTrigger value="openai">
+                      {t('chat.openAIEmbedType')}
+                    </TabsTrigger>
+                  )}
                 </TabsList>
                 <TabsContent value="embed" className="space-y-5">
                   <FormField
@@ -566,65 +584,77 @@ window.addEventListener('message',e=>{
                     />
                   </div>
                 </TabsContent>
+                {!isAgent && (
+                  <TabsContent value="openai">
+                    <OpenAIChatAccess chatId={token} />
+                  </TabsContent>
+                )}
               </Tabs>
             </form>
           </Form>
-          <div>
-            <span>{t('search.embedCode')}</span>
-            <div className="relative">
-              <CopyToClipboard
-                text={text}
-                className="absolute right-3 top-3 z-10 border border-border bg-background/90 backdrop-blur-sm"
-              />
-              <SyntaxHighlighter
-                className="max-h-[350px] overflow-auto scrollbar-auto pr-14"
-                language="html"
-                style={isDarkTheme ? oneDark : oneLight}
+          {!isOpenAI && !beta && <p role="status">{t('chat.betaError')}</p>}
+          {!isOpenAI && !!beta && (
+            <>
+              <div>
+                <span>{t('search.embedCode')}</span>
+                <div className="relative">
+                  <CopyToClipboard
+                    text={text}
+                    className="absolute right-3 top-3 z-10 border border-border bg-background/90 backdrop-blur-sm"
+                  />
+                  <SyntaxHighlighter
+                    className="max-h-[350px] overflow-auto scrollbar-auto pr-14"
+                    language="html"
+                    style={isDarkTheme ? oneDark : oneLight}
+                  >
+                    {text}
+                  </SyntaxHighlighter>
+                </div>
+              </div>
+              <div className="flex gap-3">
+                {isAgent && onSaveWidgetSettings && (
+                  <ButtonLoading
+                    onClick={handleSaveWidgetSettings}
+                    loading={savingWidgetSettings}
+                    className="flex-1"
+                    variant="secondary"
+                  >
+                    {t('flow.save')} widget settings
+                  </ButtonLoading>
+                )}
+                <Button
+                  onClick={handleOpenInNewTab}
+                  className={
+                    isAgent && onSaveWidgetSettings ? 'flex-1' : 'w-full'
+                  }
+                  variant="secondary"
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  {t('common.openInNewTab')}
+                </Button>
+              </div>
+              <div className=" font-medium mt-4 mb-1">
+                {t(isAgent ? 'flow' : 'chat', { keyPrefix: 'header' })}
+                <span className="ml-1 inline-block">ID</span>
+              </div>
+              <div className="bg-bg-card rounded-lg flex items-center justify-between p-2">
+                <span>{token} </span>
+                <CopyToClipboard text={token}></CopyToClipboard>
+              </div>
+              <a
+                className="cursor-pointer text-accent-primary inline-block"
+                href={
+                  isAgent
+                    ? 'https://ragflow.io/docs/dev/http_api_reference#create-session-with-agent'
+                    : 'https://ragflow.io/docs/dev/http_api_reference#create-session-with-chat-assistant'
+                }
+                target="_blank"
+                rel="noreferrer"
               >
-                {text}
-              </SyntaxHighlighter>
-            </div>
-          </div>
-          <div className="flex gap-3">
-            {isAgent && onSaveWidgetSettings && (
-              <ButtonLoading
-                onClick={handleSaveWidgetSettings}
-                loading={savingWidgetSettings}
-                className="flex-1"
-                variant="secondary"
-              >
-                {t('flow.save')} widget settings
-              </ButtonLoading>
-            )}
-            <Button
-              onClick={handleOpenInNewTab}
-              className={isAgent && onSaveWidgetSettings ? 'flex-1' : 'w-full'}
-              variant="secondary"
-            >
-              <ExternalLink className="mr-2 h-4 w-4" />
-              {t('common.openInNewTab')}
-            </Button>
-          </div>
-          <div className=" font-medium mt-4 mb-1">
-            {t(isAgent ? 'flow' : 'chat', { keyPrefix: 'header' })}
-            <span className="ml-1 inline-block">ID</span>
-          </div>
-          <div className="bg-bg-card rounded-lg flex items-center justify-between p-2">
-            <span>{token} </span>
-            <CopyToClipboard text={token}></CopyToClipboard>
-          </div>
-          <a
-            className="cursor-pointer text-accent-primary inline-block"
-            href={
-              isAgent
-                ? 'https://ragflow.io/docs/dev/http_api_reference#create-session-with-agent'
-                : 'https://ragflow.io/docs/dev/http_api_reference#create-session-with-chat-assistant'
-            }
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t(`${isAgent ? 'flow' : 'chat'}.howUseId`)}
-          </a>
+                {t(`${isAgent ? 'flow' : 'chat'}.howUseId`)}
+              </a>
+            </>
+          )}
         </section>
       </DialogContent>
     </Dialog>

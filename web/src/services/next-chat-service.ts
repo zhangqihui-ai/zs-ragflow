@@ -41,6 +41,10 @@ const {
 } = api;
 
 const methods = {
+  listOpenAIChatModels: {
+    url: api.listOpenAIChatModels,
+    method: 'get',
+  },
   createChat: {
     url: createChat,
     method: 'post',
