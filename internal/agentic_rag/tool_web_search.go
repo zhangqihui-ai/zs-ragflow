@@ -192,6 +192,7 @@ func (w *WebSearchTool) invokableRun(ctx context.Context, argumentsInJSON string
 	var hits []snippetHit
 	var notices []string
 	var failures []string
+	reportRetrievalStart(ctx, "正在进行网页检索")
 	for _, q := range queries {
 		results, err := w.search(ctx, q)
 		if err != nil {

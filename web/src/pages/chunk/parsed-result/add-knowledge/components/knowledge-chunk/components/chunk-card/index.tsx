@@ -25,6 +25,7 @@ interface IProps {
   editChunk: (chunkId: string) => void;
   handleCheckboxClick: (chunkId: string, checked: boolean) => void;
   selected: boolean;
+  cited?: boolean;
   clickChunkCard: (chunkId: string) => void;
   textMode: ChunkTextMode;
   t?: string | number; // Cache-busting key for images
@@ -37,6 +38,7 @@ const ChunkCard = ({
   editChunk,
   switchChunk,
   selected,
+  cited,
   clickChunkCard,
   textMode,
   t: imageCacheKey,
@@ -77,7 +79,9 @@ const ChunkCard = ({
       as="article"
       className={classNames(
         'relative flex-none p-3 pt-6 shadow-none transition-colors',
-        selected && 'bg-text-primary/15',
+        cited
+          ? 'bg-nav-active-bg border-nav-active-text'
+          : selected && 'bg-text-primary/15',
       )}
     >
       <span

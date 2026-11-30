@@ -988,9 +988,11 @@ func (s *ChatService) updateChatREST(ctx context.Context, chatID string, req map
 		if patch {
 			req["prompt_config"] = mergeJSONMap(currentChat.PromptConfig, promptConfig)
 		} else {
-			if _, provided := promptConfig["openai_reference_appendix"]; !provided {
-				if saved, exists := currentChat.PromptConfig["openai_reference_appendix"]; exists {
-					promptConfig["openai_reference_appendix"] = saved
+			for _, field := range []string{openAIReferenceAppendixConfigKey, openAIReasoningConfigKey} {
+				if _, provided := promptConfig[field]; !provided {
+					if saved, exists := currentChat.PromptConfig[field]; exists {
+						promptConfig[field] = saved
+					}
 				}
 			}
 			req["prompt_config"] = entity.JSONMap(promptConfig)
@@ -1061,7 +1063,7 @@ func validatePromptConfigParameters(promptConfig map[string]interface{}) error {
 			}
 		}
 	}
-	for _, field := range []string{"quote", "openai_reference_appendix"} {
+	for _, field := range []string{"quote", openAIReferenceAppendixConfigKey, openAIReasoningConfigKey} {
 		if value, exists := promptConfig[field]; exists {
 			if _, ok := value.(bool); !ok {
 				return fmt.Errorf("`prompt_config.%s` should be a boolean", field)

@@ -27,6 +27,7 @@ interface DocumentViewSwitchProps {
   setWidthAndHeight: (width: number, height: number) => void;
   url: string;
   positions?: number[][];
+  selectedText?: string;
   onChunkIdsChange?: (chunkIds: string[]) => void;
   // The artifact tree publishes its claims / evidence panels upward so the page
   // can render them as a resizable middle column instead of inside the tree.
@@ -41,6 +42,7 @@ export default function DocumentViewSwitch({
   setWidthAndHeight,
   url,
   positions,
+  selectedText,
   onChunkIdsChange,
   onClaimsPanelChange,
   onEvidencePanelChange,
@@ -112,6 +114,7 @@ export default function DocumentViewSwitch({
             setWidthAndHeight={setWidthAndHeight}
             url={url}
             positions={positions}
+            selectedText={selectedText}
           />
         ) : (
           <Representation

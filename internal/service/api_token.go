@@ -100,10 +100,7 @@ func (s *SystemService) CreateAPIKey(ctx context.Context, req *CreateAPIKeyReque
 	}
 	APITokenDAO := dao.NewAPITokenDAO()
 
-	// Generate key and beta values
-	// key: "ragflow-" + secrets.token_urlsafe(32)
 	APIToken := common.GenerateAPIToken()
-	// beta: generate_confirmation_token().replace("ragflow-", "")[:32]
 	betaAPIKey := common.GenerateBetaAPIToken()
 
 	APIKeyData := &entity.APIToken{

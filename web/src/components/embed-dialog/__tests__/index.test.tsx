@@ -174,11 +174,20 @@ describe('EmbedDialog widget settings persistence', () => {
     const appendix = screen.getByRole('switch', {
       name: 'chat.openAIReferenceAppendix',
     });
-    expect(appendix).not.toBeChecked();
+    expect(appendix).toBeChecked();
     fireEvent.click(appendix);
     expect(patchChat).toHaveBeenCalledWith({
       chatId: 'chat-id',
-      params: { prompt_config: { openai_reference_appendix: true } },
+      params: { prompt_config: { openai_reference_appendix: false } },
+    });
+    const reasoning = screen.getByRole('switch', {
+      name: 'chat.openAIReturnReasoning',
+    });
+    expect(reasoning).toBeChecked();
+    fireEvent.click(reasoning);
+    expect(patchChat).toHaveBeenCalledWith({
+      chatId: 'chat-id',
+      params: { prompt_config: { openai_return_reasoning: false } },
     });
 
     const keyCopyButton = screen.getByRole('button', { name: 'chat.apiKey' });

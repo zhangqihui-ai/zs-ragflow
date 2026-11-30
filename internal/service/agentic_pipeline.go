@@ -152,7 +152,10 @@ func (s *ChatPipelineService) agenticRag(
 		// answer the run had just built and shipped an empty reply. Delivery is
 		// tried first and unconditionally, because out is buffered and the
 		// consumer always drains it.
+		requestID := externalChatRequestID(ctx)
+		streamExternalReasoning := requestID != "" && stream && isOpenAIShareOptionEnabled(chat.PromptConfig, openAIReasoningConfigKey)
 		sendResult := func(result AsyncChatResult) bool {
+			result.streamExternalReasoning = streamExternalReasoning && !result.Final && result.Reasoning != ""
 			select {
 			case out <- result:
 				return true
@@ -257,7 +260,6 @@ func (s *ChatPipelineService) agenticRag(
 		// agent's final answer arrives.
 		thinking := false
 		var reasoning strings.Builder
-		requestID := externalChatRequestID(ctx)
 		final, runErr := agentic_rag.Run(runCtx, agentic_rag.Input{
 			Model:             model,
 			SynthModel:        synth,
@@ -334,8 +336,12 @@ func (s *ChatPipelineService) agenticRag(
 		// payload, matching what the regular pipeline ships when quote is
 		// false.
 		answer := formatAgenticAnswer(final, reasoning.String())
+		externalReasoning := ""
 		evidenceCount := len(registry.IDs())
 		if requestID != "" {
+			if !stream {
+				externalReasoning = formatOpenAIReasoning(chat.PromptConfig, final, reasoning.String(), quote)
+			}
 			// Build references from the reply itself. A model-written source
 			// list can contain extra handles that would change its numbering.
 			answer = stripOpenAIReferenceAppendix(ExtractVisibleAnswer(answer))
@@ -390,6 +396,7 @@ func (s *ChatPipelineService) agenticRag(
 		// the final answer's citation handles compacted against its reference.
 		emitResult(AsyncChatResult{
 			Answer:                answer,
+			Reasoning:             externalReasoning,
 			Reference:             reference,
 			Final:                 true,
 			AnswerIsAuthoritative: true,
@@ -607,10 +614,23 @@ func formatAgenticAnswer(answer, thinking string) string {
 	if thinking == "" {
 		return answer
 	}
-	// The research loop streams the model's last draft as thinking. If the
-	// draft became the delivered answer, keep only the earlier thinking.
-	thinking = strings.TrimSuffix(strings.TrimRight(thinking, " \t\r\n"), strings.TrimSpace(answer))
 	// Keep the tags even when thinking is empty so the final frame replaces
 	// the draft instead of the client preserving the previous thinking block.
-	return "<think>" + thinking + "</think>\n\n" + answer
+	return "<think>" + trimAgenticReasoning(answer, thinking) + "</think>\n\n" + answer
+}
+
+func trimAgenticReasoning(answer, reasoning string) string {
+	// The research loop streams the model's last draft as thinking.
+	return strings.TrimSuffix(strings.TrimRight(reasoning, " \t\r\n"), strings.TrimSpace(answer))
+}
+
+func formatOpenAIReasoning(promptConfig entity.JSONMap, answer, reasoning string, quote bool) string {
+	if !isOpenAIShareOptionEnabled(promptConfig, openAIReasoningConfigKey) {
+		return ""
+	}
+	reasoning = stripThinkTags(trimAgenticReasoning(answer, reasoning))
+	if !quote {
+		reasoning = stripCitations(reasoning)
+	}
+	return strings.TrimSpace(reasoning)
 }

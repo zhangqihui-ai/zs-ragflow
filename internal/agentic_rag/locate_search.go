@@ -134,9 +134,12 @@ func runLocateSearch(ctx context.Context, spec locateSearchSpec) (string, error)
 	// exactly what the kNN ranked, so pulling 4x and discarding three quarters
 	// is pure latency — and the second-pass KNN scoring is skipped too.
 	topK := topN * 4
+	status := "正在进行混合检索"
 	if spec.vectorOnly {
 		topK = topN
+		status = "正在进行语义检索"
 	}
+	reportRetrievalStart(ctx, status)
 	for _, q := range queries {
 		chunks, err := svc.Search(ectx, dao.DB, runtime.RetrievalRequest{
 			Query:                    q,

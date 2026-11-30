@@ -6,6 +6,7 @@ import type { IChunk } from '@/interfaces/database/dataset';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router';
 import ChunkCard from './components/chunk-card';
 import CreatingModal from './components/chunk-creating-modal';
 import { ChunkTextMode } from './constant';
@@ -13,7 +14,6 @@ import {
   useChangeChunkTextMode,
   useDeleteChunkByIds,
   useGetChunkHighlights,
-  useGetSelectedChunk,
   useHandleChunkCardClick,
   useUpdateChunk,
 } from './hooks';
@@ -51,6 +51,8 @@ import { useMemoizedFn } from 'ahooks';
 import { LucideArrowBigLeft } from 'lucide-react';
 
 function Chunk() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const citedChunkId = searchParams.get('chunk_id') ?? '';
   const [filterChunkIds, setFilterChunkIds] = useState<string[]>([]);
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
   // The artifact tree publishes its claims / evidence content upward; the page
@@ -61,6 +63,10 @@ function Chunk() {
     null,
   );
   const { removeChunk } = useDeleteChunkByIds();
+  const chunkQuery = useFetchNextChunkList(true, {
+    chunkIds: filterChunkIds,
+    focusChunkId: citedChunkId,
+  });
   const {
     data: { documentInfo, data = [], total },
     pagination,
@@ -70,8 +76,22 @@ function Chunk() {
     available,
     handleSetAvailable,
     dataUpdatedAt,
-  } = useFetchNextChunkList(true, { chunkIds: filterChunkIds });
-  const { handleChunkCardClick, selectedChunkId } = useHandleChunkCardClick();
+  } = chunkQuery;
+  const { handleChunkCardClick, selectedChunkId: clickedChunkId } =
+    useHandleChunkCardClick();
+  const citedChunk = data.find((chunk) => chunk.chunk_id === citedChunkId);
+  const selectedChunkId = citedChunkId
+    ? (citedChunk?.chunk_id ?? '')
+    : clickedChunkId;
+  const showAllChunks = useCallback(() => {
+    setFilterChunkIds([]);
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.delete('chunk_id');
+      next.delete('page');
+      return next;
+    });
+  }, [setSearchParams]);
 
   const { t } = useTranslation();
   const { changeChunkTextMode, textMode } = useChangeChunkTextMode();
@@ -195,7 +215,9 @@ function Chunk() {
 
   const { highlights, setWidthAndHeight } =
     useGetChunkHighlights(selectedChunkId);
-  const selectedChunk = useGetSelectedChunk(selectedChunkId);
+  const selectedChunk = citedChunkId
+    ? citedChunk
+    : data.find((chunk) => chunk.chunk_id === selectedChunkId);
   const positions = Array.isArray(selectedChunk?.positions)
     ? selectedChunk.positions
     : [];
@@ -267,6 +289,7 @@ function Chunk() {
                   setWidthAndHeight={setWidthAndHeight}
                   url={fileUrl}
                   positions={positions}
+                  selectedText={selectedChunk?.content_with_weight}
                   onChunkIdsChange={handleChunkIdsChange}
                   onClaimsPanelChange={handleClaimsPanelChange}
                   onEvidencePanelChange={handleEvidencePanelChange}
@@ -323,43 +346,68 @@ function Chunk() {
                   <div className="text-[14px] text-text-secondary">
                     {t('chunk.chunkResultTip')}
                   </div>
+                  {citedChunkId && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={showAllChunks}
+                    >
+                      {t('chunk.viewAllChunks')}
+                    </Button>
+                  )}
                 </header>
 
                 <Spin spinning={loading} className="flex-1 h-0" size="large">
                   <div className="relative @container h-full px-5 pb-5 overflow-hidden flex flex-col">
-                    <div
-                      className="
+                    {!citedChunkId && (
+                      <div
+                        className="
                         sticky top-0 z-[1] bg-bg-base space-y-4 py-5
                         @4xl:flex @4xl:justify-between @4xl:items-center
                         @4xl:space-y-0 @4xl:gap-4
                       "
-                      role="toolbar"
-                    >
-                      <ChunkResultBar
-                        className="@4xl:order-2"
-                        handleInputChange={handleInputChange}
-                        searchString={searchString}
-                        changeChunkTextMode={changeChunkTextMode}
-                        createChunk={showChunkUpdatingModal}
-                        available={available}
-                        selectAllChunk={selectAllChunk}
-                        handleSetAvailable={handleSetAvailable}
-                      />
+                        role="toolbar"
+                      >
+                        <ChunkResultBar
+                          className="@4xl:order-2"
+                          handleInputChange={handleInputChange}
+                          searchString={searchString}
+                          changeChunkTextMode={changeChunkTextMode}
+                          createChunk={showChunkUpdatingModal}
+                          available={available}
+                          selectAllChunk={selectAllChunk}
+                          handleSetAvailable={handleSetAvailable}
+                        />
 
-                      <CheckboxSets
-                        className="h-8"
-                        selectAllChunk={selectAllChunk}
-                        switchChunk={handleSwitchChunk}
-                        removeChunk={handleRemoveChunk}
-                        checked={selectedChunkIds.length === data.length}
-                        selectedChunkIds={selectedChunkIds}
-                      />
-                    </div>
+                        <CheckboxSets
+                          className="h-8"
+                          selectAllChunk={selectAllChunk}
+                          switchChunk={handleSwitchChunk}
+                          removeChunk={handleRemoveChunk}
+                          checked={selectedChunkIds.length === data.length}
+                          selectedChunkIds={selectedChunkIds}
+                        />
+                      </div>
+                    )}
+
+                    {citedChunkId && !chunkQuery.loading && !citedChunk && (
+                      <p role="status" className="py-5 text-text-secondary">
+                        {t('chunk.citedChunkUnavailable')}
+                      </p>
+                    )}
 
                     <ChunkVirtualList
-                      key={listKey}
-                      items={chunkList}
+                      key={citedChunkId || listKey}
+                      items={
+                        citedChunkId
+                          ? citedChunk
+                            ? [citedChunk]
+                            : []
+                          : chunkList
+                      }
                       selectedChunkId={selectedChunkId}
+                      citedChunkId={citedChunkId}
                       selectedChunkIds={selectedChunkIds}
                       textMode={textMode}
                       editChunk={showChunkUpdatingModal}
@@ -372,14 +420,16 @@ function Chunk() {
                       imageCacheKey={dataUpdatedAt}
                     />
 
-                    <footer className="mt-5">
-                      <RAGFlowPagination
-                        pageSize={pagination.pageSize}
-                        current={pagination.current}
-                        total={total}
-                        onChange={pagination.onChange}
-                      />
-                    </footer>
+                    {!citedChunkId && (
+                      <footer className="mt-5">
+                        <RAGFlowPagination
+                          pageSize={pagination.pageSize}
+                          current={pagination.current}
+                          total={total}
+                          onChange={pagination.onChange}
+                        />
+                      </footer>
+                    )}
                   </div>
                 </Spin>
               </article>
@@ -406,6 +456,7 @@ function Chunk() {
 interface ChunkVirtualListProps {
   items: IChunk[];
   selectedChunkId?: string;
+  citedChunkId?: string;
   selectedChunkIds: string[];
   textMode: ChunkTextMode;
   editChunk: (chunkId: string) => void;
@@ -422,6 +473,7 @@ interface ChunkVirtualListProps {
 function ChunkVirtualList({
   items,
   selectedChunkId,
+  citedChunkId,
   selectedChunkIds,
   textMode,
   editChunk,
@@ -472,6 +524,7 @@ function ChunkVirtualList({
                 switchChunk={switchChunk}
                 clickChunkCard={clickChunkCard}
                 selected={item.chunk_id === selectedChunkId}
+                cited={item.chunk_id === citedChunkId}
                 textMode={textMode}
                 t={imageCacheKey}
               />

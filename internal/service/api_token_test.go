@@ -17,6 +17,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"ragflow/internal/dao"
@@ -46,6 +47,9 @@ func TestCreateAPIKeyStoresUserAndTenantContext(t *testing.T) {
 	if key.UserID != "user-1" || key.TenantID != "tenant-1" {
 		t.Fatalf("CreateAPIKey() context = (%q, %q), want (user-1, tenant-1)", key.UserID, key.TenantID)
 	}
+	if !strings.HasPrefix(key.Token, "zs-rag-") || key.Beta == nil || !strings.HasPrefix(*key.Beta, "zs-rag-") {
+		t.Fatal("new API key and beta credential must use the zs-rag- prefix")
+	}
 
 	stored, err := dao.NewAPITokenDAO().GetByAPIToken(ctx, dao.DB, key.Token)
 	if err != nil {
@@ -53,5 +57,9 @@ func TestCreateAPIKeyStoresUserAndTenantContext(t *testing.T) {
 	}
 	if stored == nil || stored.UserID == nil || *stored.UserID != "user-1" || stored.TenantID != "tenant-1" {
 		t.Fatalf("stored API token context = %+v, want user-1 in tenant-1", stored)
+	}
+	matches, err := dao.NewAPITokenDAO().GetByBeta(ctx, dao.DB, *key.Beta)
+	if err != nil || len(matches) != 1 || matches[0].Token != key.Token {
+		t.Fatal("new beta credential must resolve to the same API key")
 	}
 }

@@ -113,6 +113,8 @@ type AsyncChatResult struct {
 	// shipped reference — so the session writer must persist it instead of the
 	// accumulated stream deltas, which still carry the pre-compaction handles.
 	AnswerIsAuthoritative bool
+	// Internal-only: Agentic reasoning approved for external streaming.
+	streamExternalReasoning bool
 	// Internal-only: accumulated answer for building the decorated final result.
 	accumulatedAnswer string
 }

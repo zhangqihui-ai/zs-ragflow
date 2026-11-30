@@ -43,13 +43,36 @@ export interface IChunkListResult {
   dataUpdatedAt?: number; // Timestamp when data was last updated - useful for cache busting
 }
 
+const ChunkKeys = {
+  lists: () => ['fetchChunkList'] as const,
+  list: (
+    knowledgeId: string,
+    documentId: string,
+    page: number,
+    pageSize: number,
+    keywords?: string,
+    available?: number,
+    chunkIds?: string[],
+  ) =>
+    [
+      ...ChunkKeys.lists(),
+      knowledgeId,
+      documentId,
+      page,
+      pageSize,
+      keywords,
+      available,
+      chunkIds,
+    ] as const,
+};
+
 export const useSelectChunkList = () => {
   const queryClient = useQueryClient();
   const data = queryClient.getQueriesData<{
     data: IChunk[];
     total: number;
     documentInfo: IKnowledgeFile;
-  }>({ queryKey: ['fetchChunkList'] });
+  }>({ queryKey: ChunkKeys.lists() });
 
   return data?.at(-1)?.[1];
 };
@@ -71,7 +94,7 @@ export const useDeleteChunk = () => {
       });
       if (data.code === 0) {
         setPaginationParams(1);
-        queryClient.invalidateQueries({ queryKey: ['fetchChunkList'] });
+        queryClient.invalidateQueries({ queryKey: ChunkKeys.lists() });
       }
       return data?.code;
     },
@@ -114,7 +137,7 @@ export const useCreateChunk = () => {
           );
         }
         setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ['fetchChunkList'] });
+          queryClient.invalidateQueries({ queryKey: ChunkKeys.lists() });
         }, 1000); // Delay to ensure the list is updated
       }
       return data?.code;
@@ -150,35 +173,40 @@ export const useFetchChunk = (
 
 export const useFetchNextChunkList = (
   enabled = true,
-  options?: { chunkIds?: string[] },
+  options?: { chunkIds?: string[]; focusChunkId?: string },
 ): ResponseGetType<{
   data: IChunk[];
   total: number;
   documentInfo: IKnowledgeFile;
 }> &
   IChunkListResult => {
-  const chunkIds = options?.chunkIds?.slice(0, 100);
+  const focusChunkId = options?.focusChunkId;
+  const chunkIds = focusChunkId
+    ? [focusChunkId]
+    : options?.chunkIds?.slice(0, 100);
   const { pagination, setPagination } = useGetPaginationWithRouter();
   const { documentId, knowledgeId } = useGetKnowledgeSearchParams();
   const { searchString, handleInputChange } = useHandleSearchChange();
   const [available, setAvailable] = useState<number | undefined>();
   const debouncedSearchString = useDebounce(searchString, { wait: 500 });
+  const page = focusChunkId ? 1 : pagination.current;
+  const keywords = focusChunkId ? undefined : debouncedSearchString;
+  const availability = focusChunkId ? undefined : available;
 
   const {
     data,
     isFetching: loading,
     dataUpdatedAt,
   } = useQuery({
-    queryKey: [
-      'fetchChunkList',
+    queryKey: ChunkKeys.list(
       knowledgeId,
       documentId,
-      pagination.current,
+      page,
       pagination.pageSize,
-      debouncedSearchString,
-      available,
+      keywords,
+      availability,
       chunkIds,
-    ],
+    ),
     placeholderData: (previousData: any) =>
       previousData ?? { data: [], total: 0, documentInfo: {} }, // https://github.com/TanStack/query/issues/8183
     gcTime: 0,
@@ -187,10 +215,10 @@ export const useFetchNextChunkList = (
       const { data } = await kbService.chunkList({
         kb_id: knowledgeId,
         doc_id: documentId,
-        page: pagination.current,
+        page,
         size: Math.min(pagination.pageSize, 100),
-        available_int: available,
-        keywords: searchString,
+        available_int: availability,
+        keywords,
         chunk_ids: chunkIds,
       });
       if (data.code === 0) {

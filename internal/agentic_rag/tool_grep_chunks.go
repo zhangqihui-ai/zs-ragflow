@@ -187,6 +187,7 @@ func (g *GrepChunksTool) invokableRun(ctx context.Context, argumentsInJSON strin
 		SelectFields: grepChunksSelectFields,
 		TenantID:     tenantID,
 	}
+	reportRetrievalStart(ctx, "正在查找原文措辞")
 	chunks, err := svc.Grep(ctx, req)
 	degradedNotice := ""
 	if err != nil {

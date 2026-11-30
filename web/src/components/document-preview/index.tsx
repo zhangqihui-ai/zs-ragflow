@@ -34,6 +34,7 @@ type PreviewProps = {
   className?: string;
   url: string;
   positions?: number[][];
+  selectedText?: string;
 };
 const DocumentPreview = function ({
   fileType,
@@ -42,6 +43,7 @@ const DocumentPreview = function ({
   setWidthAndHeight,
   url,
   positions,
+  selectedText,
 }: PreviewProps & Partial<IProps>) {
   const isPdf = fileType === 'pdf';
 
@@ -64,7 +66,11 @@ const DocumentPreview = function ({
       )}
       {['txt', 'json'].indexOf(fileType) > -1 && (
         <section>
-          <TxtPreviewer className={className} url={url} />
+          <TxtPreviewer
+            className={className}
+            url={url}
+            selectedText={selectedText}
+          />
         </section>
       )}
       {Images.indexOf(fileType) > -1 && (
