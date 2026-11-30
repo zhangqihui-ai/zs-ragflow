@@ -336,6 +336,12 @@ func Run(ctx context.Context, in Input) (string, error) {
 	if in.DocIDs != nil {
 		ctx = withDocumentScope(ctx, in.DocIDs)
 	}
+	var progress *retrievalProgress
+	if in.OnDelta != nil && (len(in.DatasetIDs) > 0 || webSearchFrom(ctx) != nil) {
+		progress = &retrievalProgress{onDelta: in.OnDelta}
+		ctx = context.WithValue(ctx, retrievalProgressKey{}, progress)
+		in.OnDelta = progress.emit
+	}
 
 	// Conversation identity for per-conversation compiled-knowledge tool
 	// availability: the chat pipeline passes the chat id; when absent, a unique
@@ -556,6 +562,10 @@ func Run(ctx context.Context, in Input) (string, error) {
 		inputMessageIDs[adk.GetMessageID(msg)] = true
 	}
 	final, evidence, runErr := consumeAgentEvents(ctx, iter, in.OnDelta, in.ToolCallCounts, in.ToolCallErrors, in.ToolErrorSamples)
+	if progress != nil {
+		// Release the model text even if the turn ended without a search.
+		progress.release("")
+	}
 	if runErr != nil {
 		runErr = fmt.Errorf("agentic research failed: %w", withCancellationCause(ctx, runErr))
 	}

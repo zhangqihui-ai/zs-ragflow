@@ -175,6 +175,7 @@ func (k *SearchBm25ChunksTool) invokableRun(ctx context.Context, argumentsInJSON
 	}
 
 	svc := runtime.GetBm25Service()
+	reportRetrievalStart(ctx, "正在进行关键词检索")
 	chunks, err := svc.SearchBm25(ctx, runtime.Bm25Request{
 		Queries:    queries,
 		DatasetIDs: datasetIDs,

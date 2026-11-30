@@ -149,19 +149,21 @@ func GenerateUUID() string {
 	return newID
 }
 
-// GenerateAPIToken generates secure random access key
+const apiTokenPrefix = "zs-rag-"
+
+// GenerateAPIToken generates a secure random access key.
 func GenerateAPIToken() string {
 	// Generate 32 random bytes
 	bytesArray := make([]byte, 32)
 	if _, err := rand.Read(bytesArray); err != nil {
 		// Fallback to UUID if random generation fails
-		return "ragflow-" + strings.ReplaceAll(uuid.New().String(), "-", "")
+		return apiTokenPrefix + GenerateUUID()
 	}
 	// Use URL-safe base64 encoding
-	return "ragflow-" + base64.RawURLEncoding.EncodeToString(bytesArray)
+	return apiTokenPrefix + base64.RawURLEncoding.EncodeToString(bytesArray)
 }
 
 // GenerateBetaAPIToken generates a beta access key
 func GenerateBetaAPIToken() string {
-	return GenerateUUID()
+	return apiTokenPrefix + GenerateUUID()
 }

@@ -91,3 +91,8 @@ docker compose -f docker-compose-dev.yml restart frontend
 端口被占用时可在命令前设置 `DEV_WEB_PORT`、`DEV_NEW_WEB_PORT`、`DEV_API_PORT`、`DEV_ADMIN_PORT`、
 `DEV_MINIO_CONSOLE_PORT`，例如 `DEV_NEW_WEB_PORT=9224 docker compose -f docker-compose-dev.yml up --build`。
 `down -v` 会删除所有开发数据和缓存，仅在需要重置环境时使用。
+
+外部 OpenAI 兼容 API 的引用切片链接使用 `RAGFLOW_PUBLIC_BASE_URL`。
+把它设置为业务方浏览器可访问的新版工作台地址，例如
+`RAGFLOW_PUBLIC_BASE_URL=https://rag.example.com`，然后运行上述 Compose 更新命令。
+未配置时，API 仍会返回引文和原文附录。

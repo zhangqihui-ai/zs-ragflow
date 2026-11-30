@@ -154,6 +154,54 @@ func TestSearchBm25ChunksTool_ArgsBounds(t *testing.T) {
 	}
 }
 
+func TestFirstRetrievalProgress(t *testing.T) {
+	stub := &bm25StubService{}
+	runtime.SetBm25Service(stub)
+	t.Cleanup(func() { runtime.SetBm25Service(nil) })
+
+	var got strings.Builder
+	status := "**正在进行关键词检索**\n\n"
+	progress := &retrievalProgress{onDelta: func(content, reasoning string) {
+		if reasoning == status && len(stub.lastReq.Queries) > 0 {
+			t.Error("progress emitted after the search had already started")
+		}
+		got.WriteString(reasoning + content)
+	}}
+	ctx := context.WithValue(t.Context(), retrievalProgressKey{}, progress)
+	tool := NewSearchBm25ChunksTool("t", []string{"kb1"})
+	progress.emit("", "先查籍贯。")
+	if out, err := tool.InvokableRun(ctx, `{"queries":[""]}`); err != nil || !strings.Contains(out, toolErrorMarker) {
+		t.Fatalf("expected validation error, got %q: %v", out, err)
+	}
+	if got.Len() != 0 {
+		t.Fatalf("validation failure released progress: %q", got.String())
+	}
+	for range 2 {
+		if _, err := tool.InvokableRun(ctx, `{"queries":["刘备 籍贯"]}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	progress.emit("", "已取得结果。")
+	progress.release("")
+	progress.emit("最终回答。", "")
+	if want := status + "先查籍贯。已取得结果。最终回答。"; got.String() != want {
+		t.Fatalf("output = %q, want %q", got.String(), want)
+	}
+}
+
+func TestRetrievalProgressFlushesWithoutSearch(t *testing.T) {
+	var got strings.Builder
+	progress := &retrievalProgress{onDelta: func(_, reasoning string) {
+		got.WriteString(reasoning)
+	}}
+	progress.emit("", "模型文字")
+	progress.release("")
+	progress.release("正在进行关键词检索")
+	if got.String() != "模型文字" {
+		t.Fatalf("output = %q", got.String())
+	}
+}
+
 // TestUnifiedSnippetHelpers pins the shared snippet machinery used by all
 // three locate tools: whole-span anchoring (earliest start − N .. latest end
 // + N), bounded size with ellipses, whitespace collapsing, and no-match

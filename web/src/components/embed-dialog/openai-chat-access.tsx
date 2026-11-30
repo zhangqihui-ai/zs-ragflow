@@ -20,6 +20,17 @@ const OpenAIChatKeys = {
     ['openAIChatModels', userId, keyId] as const,
 };
 
+const OpenAIChatOptions = [
+  {
+    field: 'openai_reference_appendix',
+    label: 'chat.openAIReferenceAppendix',
+  },
+  {
+    field: 'openai_return_reasoning',
+    label: 'chat.openAIReturnReasoning',
+  },
+] as const;
+
 function CopyField({ label, value }: { label: string; value: string }) {
   return (
     <div className="space-y-1">
@@ -40,7 +51,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 export function OpenAIChatAccess({ chatId }: { chatId: string }) {
   const { t } = useTranslation();
   const { data: chat } = useFetchChat(chatId);
-  const { patchChat, loading: savingAppendix } = usePatchChat();
+  const { patchChat, loading: savingOptions } = usePatchChat();
   const { data: user, loading: loadingUser } = useFetchUserInfo();
   const { data: tokens, loading: loadingTokens } = useFetchSystemTokenList();
   const { createToken, loading: creatingToken } = useCreateSystemToken();
@@ -102,30 +113,34 @@ export function OpenAIChatAccess({ chatId }: { chatId: string }) {
     await createToken({});
   };
 
+  const handleOptionChange =
+    (field: (typeof OpenAIChatOptions)[number]['field']) =>
+    (checked: boolean) => {
+      void patchChat({
+        chatId,
+        params: { prompt_config: { [field]: checked } },
+      }).catch(() => {});
+    };
+
   return (
     <div className="space-y-4 rounded-lg border border-border-button bg-bg-base p-4">
       <p>{t('chat.openAIEmbedDescription')}</p>
-      <div className="flex items-center justify-between gap-3 rounded-md border border-border-button bg-bg-card p-3">
-        <div className="min-w-0 break-words">
-          <p className="font-medium text-text-primary">
-            {t('chat.openAIReferenceAppendix')}
+      {OpenAIChatOptions.map(({ field, label }) => (
+        <div
+          key={field}
+          className="flex items-center justify-between gap-3 rounded-md border border-border-button bg-bg-card p-3"
+        >
+          <p className="min-w-0 break-words font-medium text-text-primary">
+            {t(label)}
           </p>
-          <p className="text-sm text-text-secondary">
-            {t('chat.openAIReferenceAppendixHint')}
-          </p>
+          <Switch
+            aria-label={t(label)}
+            checked={chat.prompt_config?.[field] !== false}
+            disabled={!chat.id || savingOptions}
+            onCheckedChange={handleOptionChange(field)}
+          />
         </div>
-        <Switch
-          aria-label={t('chat.openAIReferenceAppendix')}
-          checked={chat.prompt_config?.openai_reference_appendix === true}
-          disabled={!chat.id || savingAppendix}
-          onCheckedChange={(checked) => {
-            void patchChat({
-              chatId,
-              params: { prompt_config: { openai_reference_appendix: checked } },
-            }).catch(() => {});
-          }}
-        />
-      </div>
+      ))}
       <CopyField label="Base URL" value={baseUrl} />
       {selected ? (
         <div className="space-y-1">

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -32,11 +33,79 @@ import (
 	"ragflow/internal/tokenizer"
 )
 
-func TestAppendOpenAIReferenceExcerpts(t *testing.T) {
+func TestOpenAIShareOptionsDefaultToEnabled(t *testing.T) {
+	for _, key := range []string{openAIReferenceAppendixConfigKey, openAIReasoningConfigKey} {
+		if !isOpenAIShareOptionEnabled(nil, key) || !isOpenAIShareOptionEnabled(entity.JSONMap{key: true}, key) ||
+			isOpenAIShareOptionEnabled(entity.JSONMap{key: false}, key) {
+			t.Errorf("%s must start enabled and honor a stored false", key)
+		}
+	}
+}
+
+func TestOpenAIAgenticReasoningOutput(t *testing.T) {
+	const answer = "刘备家住楼桑村。"
+	const thought = "检索《三国演义》原文 [ID:2]"
+	draft := "<think>" + thought + "</think>\n\n" + answer
+	for _, tc := range []struct {
+		config entity.JSONMap
+		quote  bool
+		want   string
+	}{
+		{nil, true, thought},
+		{entity.JSONMap{openAIReasoningConfigKey: false}, true, ""},
+		{entity.JSONMap{openAIReasoningConfigKey: true}, true, thought},
+		{entity.JSONMap{openAIReasoningConfigKey: true}, false, "检索《三国演义》原文"},
+	} {
+		got := formatOpenAIReasoning(tc.config, answer, draft, tc.quote)
+		message := openAICompletionMessage(&OpenAICompletionResponse{Content: answer, Reasoning: got}, tc.quote)
+		if reasoning, present := message["reasoning_content"]; got != tc.want ||
+			present != (tc.want != "") || (present && reasoning != tc.want) || message["content"] != answer {
+			t.Errorf("config %v, quote=%t: message = %v, want reasoning %q", tc.config, tc.quote, message, tc.want)
+		}
+	}
+}
+
+func TestOpenAICitationChunkLinks(t *testing.T) {
 	references := []FormattedChunk{
-		{DocumentName: "三国演义.txt", Content: "家住本县楼桑村。\n家贫，贩屦织席为业。"},
-		{DocumentName: "补充资料", Content: strings.Repeat("字", 241)},
+		{DatasetID: "kb", DocumentID: "doc", ID: "chunk&1", Content: "完整原文", URL: "https://source.example/page"},
+		{DatasetID: "kb", DocumentID: "doc", ID: "chunk2", Content: "未引用的原文"},
+		{ID: "web-result", Content: "网页原文"},
+	}
+	for _, invalid := range []string{"", "//rag.example", "javascript:alert(1)", "https://key@rag.example"} {
+		if base := parseCitationBaseURL(invalid); base != nil {
+			t.Errorf("accepted invalid URL %q", invalid)
+		}
+	}
+	addCitationChunkURLs(references, parseCitationBaseURL("https://rag.example/rag?unused=1#section"))
+	link, err := url.Parse(references[0].ChunkURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery := url.Values{"id": {"kb"}, "doc_id": {"doc"}, "chunk_id": {"chunk&1"}}
+	if link.Host != "rag.example" || link.Path != "/rag/chunk/parsed/chunks" ||
+		link.Fragment != "" || !reflect.DeepEqual(link.Query(), wantQuery) {
+		t.Fatalf("unexpected chunk URL %q", link)
+	}
+	if references[0].URL != "https://source.example/page" || references[2].ChunkURL != "" {
+		t.Fatalf("unexpected source URLs: %#v", references)
+	}
+	answer := appendOpenAIReferenceAppendix("回答 [1]。再引用 [1]。", references, true)
+	if strings.Count(answer, "[查看原文切片](<"+link.String()+">)") != 1 ||
+		!strings.Contains(answer, "> 完整原文") ||
+		strings.Contains(answer, references[1].ChunkURL) {
+		t.Fatalf("unexpected appendix: %q", answer)
+	}
+}
+
+func TestAppendOpenAIReferenceAppendix(t *testing.T) {
+	const original = "　　飞曰：“吾颇有资财。”\n    \n    正饮间，见一大汉。\n\t次日，于桃园中。"
+	references := []FormattedChunk{
+		{DocumentName: "三国演义.txt", Content: original},
+		{DocumentName: "补充资料", Content: strings.Repeat("字", 241) + "\n\n家住本县楼桑村。"},
 		{DocumentName: "未引用", Content: "This chunk was retrieved but not cited."},
+	}
+	for range 11 {
+		references = append(references, FormattedChunk{DocumentName: "其他资料", Content: "正文引用的原文。"})
 	}
 	for _, tc := range []struct {
 		answer  string
@@ -45,18 +114,31 @@ func TestAppendOpenAIReferenceExcerpts(t *testing.T) {
 		{"刘备家住楼桑村。[1][2] 再次引用[1]。链接 [3](https://example.com)。", true},
 		{"刘备家住楼桑村。[ID:0][ID:1] 再次引用[ID:0]。链接 [3](https://example.com)。", false},
 	} {
-		got := appendOpenAIReferenceExcerpts(tc.answer, references, tc.agentic)
+		got := appendOpenAIReferenceAppendix(tc.answer, references, tc.agentic)
 		want := "刘备家住楼桑村。[1][2] 再次引用[1]。链接 [3](https://example.com)。\n\n**引用原文**" +
-			"\n\n**[1] 三国演义.txt**\n\n> 家住本县楼桑村。 家贫，贩屦织席为业。" +
-			"\n\n**[2] 补充资料**\n\n> " + strings.Repeat("字", 240) + "…"
+			"\n\n**[1] 三国演义.txt**\n\n> 　　飞曰：“吾颇有资财。”\n> \n> 正饮间，见一大汉。\n> 次日，于桃园中。" +
+			"\n\n**[2] 补充资料**\n\n> " + strings.Repeat("字", 241) + "\n> \n> 家住本县楼桑村。"
 		if got != want {
 			t.Errorf("agentic=%t: got %q, want %q", tc.agentic, got, want)
 		}
 	}
+	if references[0].Content != original {
+		t.Errorf("structured reference content was changed: %q", references[0].Content)
+	}
 	for _, answer := range []string{"无引用。", "无有效引用 [99]。"} {
-		if got := appendOpenAIReferenceExcerpts(answer, references, true); got != answer {
+		if got := appendOpenAIReferenceAppendix(answer, references, true); got != answer {
 			t.Errorf("unexpected appendix: %q", got)
 		}
+	}
+	var answer strings.Builder
+	for n := range len(references) {
+		if n != 2 {
+			fmt.Fprintf(&answer, "[%d]", n+1)
+		}
+	}
+	got := appendOpenAIReferenceAppendix(answer.String(), references, true)
+	if strings.Count(got, "\n\n**[") != 13 || !strings.Contains(got, "**[14] 其他资料**") || strings.Contains(got, "未引用") {
+		t.Errorf("appendix should contain all 13 cited chunks: %q", got)
 	}
 }
 
@@ -80,7 +162,7 @@ func TestOpenAIReferenceAppendixUsesOnlyAnswerCitations(t *testing.T) {
 	if len(formatted) != 4 {
 		t.Fatalf("reference count = %d, want 4", len(formatted))
 	}
-	rendered := appendOpenAIReferenceExcerpts(formatExternalAgenticCitations(answer, refs)+oldAppendix, formatted, true)
+	rendered := appendOpenAIReferenceAppendix(formatExternalAgenticCitations(answer, refs)+oldAppendix, formatted, true)
 	if strings.Count(rendered, "**引用原文**") != 1 || strings.Contains(rendered, "旧引文") ||
 		strings.Contains(rendered, "**[7]") || strings.Contains(rendered, "**[8]") || strings.Contains(rendered, "**[9]") {
 		t.Fatalf("unexpected appendix: %q", rendered)
@@ -90,7 +172,7 @@ func TestOpenAIReferenceAppendixUsesOnlyAnswerCitations(t *testing.T) {
 			t.Errorf("source %d does not match rendered answer: %s", i+1, rendered)
 		}
 	}
-	if rebuilt := appendOpenAIReferenceExcerpts(rendered, formatted, true); rebuilt != rendered {
+	if rebuilt := appendOpenAIReferenceAppendix(rendered, formatted, true); rebuilt != rendered {
 		t.Fatalf("appending twice changed the response: %q", rebuilt)
 	}
 }

@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -67,6 +69,7 @@ type FormattedChunk struct {
 	ImageID          string      `json:"image_id"`
 	Positions        interface{} `json:"positions"`
 	URL              interface{} `json:"url"`
+	ChunkURL         string      `json:"chunk_url,omitempty"`
 	Similarity       interface{} `json:"similarity"`
 	VectorSimilarity interface{} `json:"vector_similarity"`
 	TermSimilarity   interface{} `json:"term_similarity"`
@@ -80,11 +83,22 @@ type FormattedChunk struct {
 type OpenAICompletionResponse struct {
 	Model            string
 	Content          string
+	Reasoning        string
 	Reference        []FormattedChunk
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
 	Created          *int64
+}
+
+const (
+	openAIReferenceAppendixConfigKey = "openai_reference_appendix"
+	openAIReasoningConfigKey         = "openai_return_reasoning"
+)
+
+func isOpenAIShareOptionEnabled(promptConfig entity.JSONMap, key string) bool {
+	value, exists := promptConfig[key]
+	return !exists || value == true
 }
 
 // OpenAIStreamEventKind discriminates stream events.
@@ -367,8 +381,11 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 	if byName {
 		needReference = quoteEnabled(nil, dialog.PromptConfig)
 	}
-	referenceAppendix, _ := dialog.PromptConfig["openai_reference_appendix"].(bool)
-	appendReferences := byName && needReference && referenceAppendix
+	appendReferences := byName && needReference && isOpenAIShareOptionEnabled(dialog.PromptConfig, openAIReferenceAppendixConfigKey)
+	var citationBaseURL *url.URL
+	if byName && needReference {
+		citationBaseURL = parseCitationBaseURL(os.Getenv("RAGFLOW_PUBLIC_BASE_URL"))
+	}
 	resolvedModel := req.Model
 	if !byName && req.Model == "model" {
 		resolvedModel = dialog.LLMID
@@ -545,6 +562,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 
 			var (
 				fullContent    string
+				reasoningText  strings.Builder
 				completionTok  int
 				deltaCount     int
 				finalReference []FormattedChunk
@@ -587,8 +605,9 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 						}
 					}
 					s.enrichChunksWithDocumentMetadata(ctx, finalReference, dialog.TenantID, openaiReq.IncludeRefMetadata, openaiReq.MetadataFields)
+					addCitationChunkURLs(finalReference, citationBaseURL)
 					if appendReferences {
-						finalContent = appendOpenAIReferenceExcerpts(finalContent, finalReference, effectiveReasoning == reasoningLevelAgentic)
+						finalContent = appendOpenAIReferenceAppendix(finalContent, finalReference, effectiveReasoning == reasoningLevelAgentic)
 					}
 					if byName && (deferContent || fullContent == "") && finalContent != "" &&
 						!sendEvent(OpenAIStreamEvent{Kind: OpenAIEventContent, Delta: finalContent}) {
@@ -596,6 +615,9 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 					}
 					fullContent = finalContent
 					completionTok = tokenizer.NumTokensFromString(finalContent)
+					if reasoningText.Len() > 0 {
+						completionTok += tokenizer.NumTokensFromString(reasoningText.String())
+					}
 					_ = sendEvent(OpenAIStreamEvent{
 						Kind:             OpenAIEventFinal,
 						FinalAnswer:      finalContent,
@@ -608,6 +630,12 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 				}
 
 				if byName {
+					if result.streamExternalReasoning {
+						if !sendEvent(OpenAIStreamEvent{Kind: OpenAIEventReasoning, Delta: result.Reasoning}) {
+							return
+						}
+						reasoningText.WriteString(result.Reasoning)
+					}
 					if result.StartToThink {
 						thinking = true
 					}
@@ -716,11 +744,18 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 				}
 			}
 			s.enrichChunksWithDocumentMetadata(ctx, resp.Reference, dialog.TenantID, openaiReq.IncludeRefMetadata, openaiReq.MetadataFields)
+			addCitationChunkURLs(resp.Reference, citationBaseURL)
 		}
 		if appendReferences {
-			resp.Content = appendOpenAIReferenceExcerpts(resp.Content, resp.Reference, effectiveReasoning == reasoningLevelAgentic)
+			resp.Content = appendOpenAIReferenceAppendix(resp.Content, resp.Reference, effectiveReasoning == reasoningLevelAgentic)
 			resp.CompletionTokens = tokenizer.NumTokensFromString(resp.Content)
 			resp.TotalTokens = promptTokens + resp.CompletionTokens
+		}
+		if byName && finalResult.Reasoning != "" {
+			resp.Reasoning = finalResult.Reasoning
+			reasoningTokens := tokenizer.NumTokensFromString(resp.Reasoning)
+			resp.CompletionTokens += reasoningTokens
+			resp.TotalTokens += reasoningTokens
 		}
 
 		contextUsed := 0
@@ -734,13 +769,10 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			"index":         0,
 			"finish_reason": "stop",
 			"logprobs":      nil,
-			"message": gin.H{
-				"role":    "assistant",
-				"content": resp.Content,
-			},
+			"message":       openAICompletionMessage(resp, openaiReq.NeedReference),
 		}}
-		if openaiReq.NeedReference {
-			choices[0]["message"].(gin.H)["reference"] = resp.Reference
+		if resp.Reasoning != "" {
+			contextUsed = tokenizer.NumTokensFromString(resp.Reasoning)
 		}
 
 		c.JSON(http.StatusOK, gin.H{
@@ -764,6 +796,17 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 	common.Info("OpenAIChatCompletions completed", zap.String("chat_id", chatID))
 }
 
+func openAICompletionMessage(resp *OpenAICompletionResponse, includeReference bool) gin.H {
+	message := gin.H{"role": "assistant", "content": resp.Content}
+	if resp.Reasoning != "" {
+		message["reasoning_content"] = resp.Reasoning
+	}
+	if includeReference {
+		message["reference"] = resp.Reference
+	}
+	return message
+}
+
 // MergeGenerationConfig merges request config into dialog.LLMSetting (mutating).
 func (s *OpenAIChatService) MergeGenerationConfig(dialog *entity.Chat, config map[string]interface{}) {
 	if config == nil {
@@ -776,11 +819,6 @@ func (s *OpenAIChatService) MergeGenerationConfig(dialog *entity.Chat, config ma
 		dialog.LLMSetting[k] = v
 	}
 }
-
-const (
-	openAIReferenceExcerptLimit = 12
-	openAIReferenceExcerptRunes = 240
-)
 
 var openAIReferenceMarkdown = strings.NewReplacer(
 	"\\", "\\\\", "&", "&amp;", "<", "&lt;", ">", "&gt;",
@@ -813,14 +851,44 @@ func stripOpenAIReferenceAppendix(answer string) string {
 	return answer
 }
 
-func appendOpenAIReferenceExcerpts(answer string, references []FormattedChunk, agentic bool) string {
+func parseCitationBaseURL(value string) *url.URL {
+	baseURL, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || baseURL.Hostname() == "" || baseURL.User != nil ||
+		(baseURL.Scheme != "https" && baseURL.Scheme != "http") {
+		return nil
+	}
+	return baseURL
+}
+
+func addCitationChunkURLs(references []FormattedChunk, baseURL *url.URL) {
+	if baseURL == nil {
+		return
+	}
+	for i := range references {
+		source := &references[i]
+		if source.DatasetID == "" || source.DocumentID == "" || source.ID == "" {
+			continue
+		}
+		target := baseURL.JoinPath("chunk", "parsed", "chunks")
+		target.RawQuery = url.Values{
+			"id":       {source.DatasetID},
+			"doc_id":   {source.DocumentID},
+			"chunk_id": {source.ID},
+		}.Encode()
+		target.ForceQuery = false
+		target.Fragment = ""
+		target.RawFragment = ""
+		source.ChunkURL = target.String()
+	}
+}
+
+func appendOpenAIReferenceAppendix(answer string, references []FormattedChunk, agentic bool) string {
 	answer = stripOpenAIReferenceAppendix(answer)
 	if answer == "" || len(references) == 0 {
 		return answer
 	}
 	var appendix strings.Builder
 	seen := make(map[int]bool)
-	count := 0
 	answer = rewriteCitationProse(answer, CitationMarkerPattern, func(marker string) string {
 		digits := normalizeArabicDigits(strings.TrimSpace(strings.TrimPrefix(marker[1:len(marker)-1], "ID:")))
 		index, err := strconv.Atoi(digits)
@@ -834,28 +902,31 @@ func appendOpenAIReferenceExcerpts(answer string, references []FormattedChunk, a
 			return marker
 		}
 		label := fmt.Sprintf("[%d]", index+1)
-		if seen[index] || count >= openAIReferenceExcerptLimit {
+		if seen[index] {
 			return label
 		}
 		seen[index] = true
 		source := references[index]
-		excerpt := []rune(strings.Join(strings.Fields(source.Content), " "))
-		if len(excerpt) == 0 {
+		if strings.TrimSpace(source.Content) == "" {
 			return label
 		}
 		name := strings.Join(strings.Fields(source.DocumentName), " ")
 		if name == "" {
 			name = "来源片段"
 		}
-		snippet := string(excerpt[:min(len(excerpt), openAIReferenceExcerptRunes)])
-		if len(excerpt) > openAIReferenceExcerptRunes {
-			snippet += "…"
+		fmt.Fprintf(&appendix, "\n\n**%s %s**", label, openAIReferenceMarkdown.Replace(name))
+		if source.ChunkURL != "" {
+			fmt.Fprintf(&appendix, " · [查看原文切片](<%s>)", source.ChunkURL)
 		}
-		fmt.Fprintf(&appendix, "\n\n**%s %s**\n\n> %s", label, openAIReferenceMarkdown.Replace(name), openAIReferenceMarkdown.Replace(snippet))
-		count++
+		appendix.WriteByte('\n')
+		for line := range strings.SplitSeq(source.Content, "\n") {
+			// Leading spaces and tabs can turn a quoted paragraph into code.
+			appendix.WriteString("\n> ")
+			appendix.WriteString(openAIReferenceMarkdown.Replace(strings.TrimLeft(line, " \t")))
+		}
 		return label
 	})
-	if count == 0 {
+	if appendix.Len() == 0 {
 		return answer
 	}
 	return answer + "\n\n**引用原文**" + appendix.String()

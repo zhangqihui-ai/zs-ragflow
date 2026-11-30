@@ -1080,6 +1080,10 @@ NER：使用 spaCy NER 和基于规则的关键词提取来抽取 Entities 和 R
       questionTip: `如果有给定的问题，则块的 Embedding 将基于它们。`,
       chunkResult: '切片结果',
       chunkResultTip: `查看用于 Embedding 和召回的切片段落。`,
+      textSourceNotLocated: '无法在原文中唯一定位此切片，可继续浏览全文。',
+      viewAllChunks: '查看文档全部切片',
+      citedChunkUnavailable:
+        '无法打开引用切片。切片可能已更新，或当前账户没有读取权限。',
       representation: '表征',
       representationKinds: {
         knowledge_graph: 'Graph',
@@ -1253,9 +1257,8 @@ NER：使用 spaCy NER 和基于规则的关键词提取来抽取 Entities 和 R
       fullscreenChat: '全屏聊天（传统 iframe）',
       floatingWidget: '悬浮组件（Intercom 风格）',
       openAIEmbedType: 'OpenAI 兼容 API 调用',
-      openAIReferenceAppendix: '在回答末尾展示引用原文',
-      openAIReferenceAppendixHint:
-        '聊天设置开启「显示引文」后，外部 API 的回答末尾会附上来源摘录。',
+      openAIReferenceAppendix: '展示引文',
+      openAIReturnReasoning: '返回思考过程',
       openAIEmbedDescription:
         '在外部平台填写 Base URL 和 API Key，从模型列表中选择聊天助手。该 Key 可访问当前用户有权运行的助手。多轮对话由外部平台通过 messages 传入。',
       openAIChatModel: '模型名称',

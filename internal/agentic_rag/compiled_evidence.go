@@ -246,6 +246,7 @@ func searchOriginalChunksForQuestion(ctx context.Context, tenantID string, datas
 
 	threshold := searchChunksDefaultSimilarityThreshold
 	weight := searchChunksDefaultKeywordsSimilarityWeight
+	reportRetrievalStart(ctx, "正在检索知识库证据")
 	chunks, err := svc.Search(ectx, dao.DB, runtime.RetrievalRequest{
 		Query:                    question,
 		DatasetIDs:               datasetIDs,

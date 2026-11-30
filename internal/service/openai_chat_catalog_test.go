@@ -1,13 +1,17 @@
 package service
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -16,6 +20,7 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/entity/models"
+	"ragflow/internal/permission"
 	"ragflow/internal/permission/testsupport"
 )
 
@@ -37,6 +42,9 @@ func TestOpenAIChatModelIDs(t *testing.T) {
 func TestOpenAIChatCatalogCompletionKeepsHistoriesSeparate(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
 	previousLogger := common.Logger
+	if err := common.InitLogger("info", common.FileOutput{}, ""); err != nil {
+		t.Fatal(err)
+	}
 	common.Logger = zap.New(core)
 	t.Cleanup(func() { common.Logger = previousLogger })
 	t.Setenv(common.EnvAllowAnyHost, "true")
@@ -57,6 +65,13 @@ func TestOpenAIChatCatalogCompletionKeepsHistoriesSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := serviceTestContext(t, "user-1", "user-1")
+	const reasoningProbe = "直播测试"
+	const retrievalStatus = "**正在查找原文措辞**\n\n"
+	const firstReasoning = "正在查阅三国演义原文。"
+	const probeAnswer = "刘备是涿郡涿县人，家住楼桑村。"
+	var releaseAnswer sync.Once
+	answerReady := make(chan struct{})
+	defer releaseAnswer.Do(func() { close(answerReady) })
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -69,7 +84,11 @@ func TestOpenAIChatCatalogCompletionKeepsHistoriesSeparate(t *testing.T) {
 			return
 		}
 		var history []string
+		probe := false
+		hasToolResult := false
 		for _, message := range req.Messages {
+			probe = probe || (message.Role == "user" && message.Content == reasoningProbe)
+			hasToolResult = hasToolResult || message.Role == "tool"
 			if message.Role != "system" {
 				history = append(history, message.Content)
 			}
@@ -78,6 +97,30 @@ func TestOpenAIChatCatalogCompletionKeepsHistoriesSeparate(t *testing.T) {
 			}
 		}
 		reply := strings.Join(history, "|")
+		if probe && !hasToolResult {
+			const call = `{"index":0,"id":"first-search","type":"function","function":{"name":"grep_chunks","arguments":"{\"query\":\"刘备\"}"}}`
+			if req.Stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[%s]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", call)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[%s]}}]}`, call)
+			return
+		}
+		if req.Stream && probe {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":%q},\"finish_reason\":null}]}\n\n", firstReasoning)
+			w.(http.Flusher).Flush()
+			select {
+			case <-answerReady:
+			case <-r.Context().Done():
+				return
+			}
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q},\"finish_reason\":null}]}\n\n", probeAnswer)
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
 		if strings.HasSuffix(reply, "|还有呢") {
 			reply += "\n\n**引用原文**\n\n**[9] 模型自写**\n\n> 未绑定的原文"
 		}
@@ -99,7 +142,7 @@ func TestOpenAIChatCatalogCompletionKeepsHistoriesSeparate(t *testing.T) {
 		&entity.TenantModelProvider{ID: "provider-openai", UserID: "user-1", TenantID: "user-1", ProviderName: "VLLM"},
 		&entity.TenantModelInstance{ID: "instance-openai", ProviderID: "provider-openai", InstanceName: "fixture", APIKey: "fixture", Status: "active", Extra: string(config)},
 		&entity.TenantModel{ID: "model-openai", ModelName: "fixture-model", ProviderID: "provider-openai", InstanceID: "instance-openai", ModelType: int(entity.ModelTypeChat), Status: "active", Extra: "{}"},
-		&entity.Chat{ID: "accessible", TenantID: "user-1", Name: sptr("三国助手"), Status: sptr("1"), LLMID: "fixture-model@fixture@VLLM", KBIDs: entity.JSONSlice{}, LLMSetting: entity.JSONMap{}, PromptConfig: entity.JSONMap{"quote": true, "openai_reference_appendix": true}},
+		&entity.Chat{ID: "accessible", TenantID: "user-1", Name: sptr("三国助手"), Status: sptr("1"), LLMID: "fixture-model@fixture@VLLM", KBIDs: entity.JSONSlice{}, LLMSetting: entity.JSONMap{}, PromptConfig: entity.JSONMap{"quote": true}},
 		&entity.Chat{ID: "blocked-kb", TenantID: "user-1", Name: sptr("不可用知识库"), Status: sptr("1"), KBIDs: entity.JSONSlice{"missing"}, LLMSetting: entity.JSONMap{}, PromptConfig: entity.JSONMap{}},
 		&entity.Chat{ID: "inaccessible", TenantID: "another-user", Name: sptr("隐藏助手"), Status: sptr("1"), KBIDs: entity.JSONSlice{}, LLMSetting: entity.JSONMap{}, PromptConfig: entity.JSONMap{}},
 	} {
@@ -242,4 +285,73 @@ func TestOpenAIChatCatalogCompletionKeepsHistoriesSeparate(t *testing.T) {
 	if denied.Code != http.StatusNotFound {
 		t.Errorf("disabled assistant: status=%d body=%s", denied.Code, denied.Body.String())
 	}
+
+	t.Run("agentic reasoning reaches the client before the answer", func(t *testing.T) {
+		defer releaseAnswer.Do(func() { close(answerReady) })
+		t.Setenv("AGENTIC_RAG_CONFIG", "../../conf/agentic_rag.yaml")
+		dataset := &entity.Knowledgebase{ID: "reasoning-probe-kb", Name: "三国演义", TenantID: "user-1", CreatedBy: "user-1"}
+		if err := db.Create(dataset).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&entity.Chat{}).Where("id = ?", "accessible").Updates(map[string]any{
+			"status": "1",
+			"kb_ids": entity.JSONSlice{dataset.ID},
+			"prompt_config": entity.JSONMap{
+				"quote": true, "reasoning": reasoningLevelAgentic,
+				"agentic_rag": map[string]any{"tools": []string{"grep_chunks", "list_chunks"}},
+			},
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			c, _ := gin.CreateTestContext(w)
+			c.Request = r.WithContext(permission.WithIdentity(r.Context(), "user-1", "user-1"))
+			svc.OpenAIChatCompletions(c, "", raw)
+		}))
+		defer server.Close()
+		requestCtx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		payload := fmt.Sprintf(`{"model":"三国问答","stream":true,"messages":[{"role":"user","content":%q}]}`, reasoningProbe)
+		request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, server.URL, strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatalf("SSE response was not sent while the upstream answer was blocked: %v", err)
+		}
+		defer response.Body.Close()
+		reader := bufio.NewScanner(response.Body)
+		if response.StatusCode != http.StatusOK || !reader.Scan() || !strings.Contains(reader.Text(), fmt.Sprintf(`"reasoning_content":%q`, retrievalStatus)) {
+			t.Fatalf("first SSE frame status=%d, line=%q, error=%v, server errors=%v",
+				response.StatusCode, reader.Text(), reader.Err(), logs.FilterLevelExact(zap.ErrorLevel).All())
+		}
+		if !strings.Contains(reader.Text(), `"content":null`) {
+			t.Fatalf("reasoning frame carried answer text: %q", reader.Text())
+		}
+		for reader.Scan() && reader.Text() == "" {
+		}
+		if !strings.Contains(reader.Text(), fmt.Sprintf(`"reasoning_content":%q`, firstReasoning)) {
+			t.Fatalf("expected reasoning before answer, line=%q, error=%v", reader.Text(), reader.Err())
+		}
+		releaseAnswer.Do(func() { close(answerReady) })
+		var body strings.Builder
+		for reader.Scan() {
+			body.WriteString(reader.Text())
+			body.WriteByte('\n')
+		}
+		if err := reader.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(body.String(), firstReasoning) ||
+			!strings.Contains(body.String(), fmt.Sprintf(`"content":%q`, probeAnswer)) ||
+			!strings.Contains(body.String(), `"finish_reason":"stop"`) {
+			t.Fatalf("unexpected remaining SSE frames: %s", body.String())
+		}
+	})
 }

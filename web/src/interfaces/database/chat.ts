@@ -40,6 +40,7 @@ export interface PromptConfig {
   tts?: boolean;
   quote: boolean;
   openai_reference_appendix?: boolean;
+  openai_return_reasoning?: boolean;
   keyword: boolean;
   refine_multiturn: boolean;
   use_kg: boolean;

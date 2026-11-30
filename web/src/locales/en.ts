@@ -1172,6 +1172,11 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       questionTip: `If there are given questions, the embedding of the chunk will be based on them.`,
       chunkResult: 'Chunk result',
       chunkResultTip: `View the chunked segments used for embedding and retrieval.`,
+      textSourceNotLocated:
+        'Could not find a unique match for this chunk. You can still browse the full text.',
+      viewAllChunks: 'View all document chunks',
+      citedChunkUnavailable:
+        'This citation is unavailable. The chunk may have changed, or you may lack read permission.',
       representation: 'Representation',
       representationKinds: {
         knowledge_graph: 'Knowledge graph',
@@ -1349,9 +1354,8 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       fullscreenChat: 'Fullscreen chat (traditional iframe)',
       floatingWidget: 'Floating widget (Intercom-style)',
       openAIEmbedType: 'OpenAI-compatible API',
-      openAIReferenceAppendix: 'Show source excerpts at the end of answers',
-      openAIReferenceAppendixHint:
-        'External API answers include excerpts when citations are enabled in chat settings.',
+      openAIReferenceAppendix: 'Show citations',
+      openAIReturnReasoning: 'Return reasoning',
       openAIEmbedDescription:
         'Enter the base URL and API key in your external platform and select a chat assistant from its model list. The key grants access to assistants the user can run. Pass conversation history in messages.',
       openAIChatModel: 'Model name',
