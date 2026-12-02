@@ -338,7 +338,7 @@ func splitMessageContent(content string) []string {
 	return chunks
 }
 
-// ErrAgentNotOwner is returned when a caller cannot delete an agent canvas.
+// ErrAgentNotOwner is returned when a caller tries an owner-only canvas operation.
 // The handler maps both missing and inaccessible canvases to the same
 // response to avoid revealing resource existence.
 var ErrAgentNotOwner = errors.New("agent not owned by user")
@@ -1084,20 +1084,78 @@ func (s *AgentService) CreateAgent(ctx context.Context, req *CreateAgentRequest)
 		CanvasCategory: req.CanvasCategory,
 		DSL:            req.DSL,
 	}
-	if err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.canvasDAO.Create(ctx, tx, row); err != nil {
-			return err
-		}
-		return permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx,
-
-			permission.ResourceRef{Kind: permission.ResourceKindCanvas, ID: row.ID})
-	}); err != nil {
+	if err := s.insertOwnedCanvas(ctx, row); err != nil {
 		if dao.IsDuplicateKeyErr(err) {
 			return nil, common.CodeDataError, agentTitleAlreadyExistsError(title)
 		}
 		return nil, common.CodeServerError, fmt.Errorf("create agent: %w", err)
 	}
 	return row, common.CodeSuccess, nil
+}
+
+// CopyPipeline creates an unpublished copy of the owner's saved data pipeline.
+func (s *AgentService) CopyPipeline(ctx context.Context, canvasID, title string) (*entity.UserCanvas, common.ErrorCode, error) {
+	title = strings.TrimSpace(title)
+	if err := common.ValidateNameRunes(title, common.NameLimit255); err != nil {
+		return nil, common.CodeArgumentError, err
+	}
+	source, err := s.loadCanvasForUser(ctx, canvasID, permission.OperationRead)
+	if err != nil {
+		if errors.Is(err, dao.ErrUserCanvasNotFound) {
+			return nil, common.CodeOperatingError, errors.New("Make sure you have permission to access the agent.")
+		}
+		return nil, common.CodeServerError, errors.New("Internal storage error while accessing the agent.")
+	}
+	userID := permission.UserIDFromContext(ctx)
+	if source.UserID != userID {
+		return nil, common.CodeOperatingError, errors.New("Only the owner can copy this data pipeline.")
+	}
+	if source.CanvasCategory != "dataflow_canvas" {
+		return nil, common.CodeArgumentError, errors.New("Only data pipelines can be copied.")
+	}
+	tenantID, err := prepareAgentCreation(ctx)
+	if err != nil {
+		code, normalized := permissionresponse.Normalize(err)
+		return nil, code, normalized
+	}
+
+	exists, err := s.canvasDAO.TitleExists(ctx, dao.DB, userID, source.CanvasCategory, title, "")
+	if err != nil {
+		return nil, common.CodeServerError, errors.New("Could not check the title for the copy.")
+	}
+	if exists {
+		return nil, common.CodeDataError, agentTitleAlreadyExistsError(title)
+	}
+	row := &entity.UserCanvas{
+		ID:             common.GenerateUUID(),
+		UserID:         userID,
+		TenantID:       &tenantID,
+		Avatar:         source.Avatar,
+		Tags:           source.Tags,
+		Title:          &title,
+		Description:    source.Description,
+		Permission:     "me",
+		CanvasType:     source.CanvasType,
+		CanvasCategory: source.CanvasCategory,
+		DSL:            source.DSL,
+	}
+	if err := s.insertOwnedCanvas(ctx, row); err != nil {
+		if dao.IsDuplicateKeyErr(err) {
+			return nil, common.CodeDataError, agentTitleAlreadyExistsError(title)
+		}
+		return nil, common.CodeServerError, errors.New("Could not copy the data pipeline.")
+	}
+	return row, common.CodeSuccess, nil
+}
+
+func (s *AgentService) insertOwnedCanvas(ctx context.Context, row *entity.UserCanvas) error {
+	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.canvasDAO.Create(ctx, tx, row); err != nil {
+			return err
+		}
+		return permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx,
+			permission.ResourceRef{Kind: permission.ResourceKindCanvas, ID: row.ID})
+	})
 }
 
 func agentTitleAlreadyExistsError(title string) error {

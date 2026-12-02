@@ -59,6 +59,10 @@ const methods = {
     url: createAgent,
     method: 'post',
   },
+  copyPipeline: {
+    url: (config: { canvasId: string }) => api.copyPipeline(config.canvasId),
+    method: 'post',
+  },
   fetchVersionList: {
     url: fetchVersionList,
     method: 'get',

@@ -300,6 +300,32 @@ func (h *AgentHandler) CreateAgent(c *gin.Context) {
 	common.RespondSuccess(c, row, "success")
 }
 
+// CopyPipeline copies the current user's saved data pipeline into a new draft.
+func (h *AgentHandler) CopyPipeline(c *gin.Context) {
+	user, code, err := billingQuotaUser(c)
+	if err != nil {
+		common.RespondError(c, code, err.Error())
+		return
+	}
+	if !billingEnforceApps(c, user.ID) {
+		return
+	}
+
+	var req struct {
+		Title string `json:"title"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.RespondError(c, common.CodeArgumentError, "Invalid request: "+err.Error())
+		return
+	}
+	row, code, err := h.agentService.CopyPipeline(c.Request.Context(), c.Param("canvas_id"), req.Title)
+	if err != nil {
+		common.RespondError(c, code, err.Error())
+		return
+	}
+	common.RespondSuccess(c, row, "success")
+}
+
 // GetAgent returns one canvas by ID.
 // @Summary Get Agent
 // @Tags agents

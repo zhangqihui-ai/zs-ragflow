@@ -118,7 +118,7 @@ export const enum AgentApiAction {
 // Invalidation rule for the list-page queries (list/filters/tags): they all
 // use gcTime: 0 and refetch on mount, so invalidating them only matters while
 // the agents list page is still mounted — i.e. from the list page's own
-// mutations (delete, rename, tag edits, compilation group delete). Create and
+// mutations (copy, delete, rename, tag edits, compilation group delete). Create and
 // save flows navigate away or run on the canvas page, where these queries are
 // inactive; invalidating them there only fires wasted refetches from the list
 // page still mounted behind the create dialog.
@@ -371,6 +371,37 @@ export const useDeleteAgent = () => {
 
   return { data, loading, deleteAgent: mutateAsync };
 };
+
+export function useCopyPipeline() {
+  const queryClient = useQueryClient();
+  const { mutate, isPending } = useMutation({
+    mutationFn: async ({
+      canvasId,
+      title,
+    }: {
+      canvasId: string;
+      title: string;
+    }) => {
+      const { data } = await agentService.copyPipeline(
+        { canvasId, data: { title } },
+        true,
+      );
+      if (data?.code === 0) {
+        message.success(i18n.t('message.created'));
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: AgentKeys.list() }),
+          queryClient.invalidateQueries({ queryKey: AgentKeys.tags() }),
+          queryClient.invalidateQueries({
+            queryKey: PipelineVersionKeys.catalog(),
+          }),
+        ]);
+      }
+      return data?.code === 0;
+    },
+  });
+
+  return { copyPipeline: mutate, copying: isPending };
+}
 
 export interface IAgentTagCount {
   tag: string;

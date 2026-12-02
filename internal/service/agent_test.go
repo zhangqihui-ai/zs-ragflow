@@ -2109,6 +2109,82 @@ func TestCreateAgentDedupesDuplicateTitle(t *testing.T) {
 	}
 }
 
+func TestCopyPipelinePreservesSavedConfiguration(t *testing.T) {
+	setupAgentSessionServiceTest(t)
+	ctx := seedAgentServiceCreateContext(t)
+	agentService := NewAgentService()
+	source := entity.UserCanvas{
+		ID:             "source-pipeline",
+		UserID:         "user-1",
+		Title:          sptr("编译到 wiki"),
+		Description:    sptr("知识库编译流程"),
+		Avatar:         sptr("pipeline-avatar"),
+		CanvasType:     sptr("ingest"),
+		CanvasCategory: "dataflow_canvas",
+		Tags:           "wiki,编译",
+		Permission:     "team",
+		Release:        true,
+		DSL: entity.JSONMap{
+			"graph": map[string]any{
+				"nodes": []any{map[string]any{"id": "parser"}},
+				"edges": []any{map[string]any{"source": "begin", "target": "parser"}},
+			},
+			"components": map[string]any{
+				"parser": map[string]any{"obj": map[string]any{
+					"params": map[string]any{"parse_method": "general"},
+				}},
+			},
+		},
+	}
+	if err := dao.DB.Create(&source).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := dao.DB.Create(&entity.UserCanvasVersion{
+		ID: "published-version", UserCanvasID: source.ID, Release: true, DSL: entity.JSONMap{},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	for _, title := range []string{"编译到 wiki - 副本", "自定义管道名称"} {
+		copied, code, err := agentService.CopyPipeline(ctx, source.ID, title)
+		if err != nil || code != common.CodeSuccess {
+			t.Fatalf("CopyPipeline: code = %d, err = %v", code, err)
+		}
+		saved, err := agentService.GetAgent(ctx, copied.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.ID == source.ID || saved.UserID != source.UserID || saved.Release ||
+			saved.Permission != "me" || saved.Title == nil || *saved.Title != title {
+			t.Fatalf("unexpected copied canvas identity or status: %+v", saved)
+		}
+		if saved.CanvasCategory != source.CanvasCategory || saved.Tags != source.Tags ||
+			!reflect.DeepEqual(saved.Avatar, source.Avatar) ||
+			!reflect.DeepEqual(saved.Description, source.Description) ||
+			!reflect.DeepEqual(saved.CanvasType, source.CanvasType) ||
+			!reflect.DeepEqual(saved.DSL, source.DSL) {
+			t.Fatalf("copied canvas configuration differs: %+v", saved)
+		}
+		versions, err := agentService.ListVersions(ctx, saved.ID)
+		if err != nil || len(versions) != 0 {
+			t.Fatalf("copied versions = %v, err = %v", versions, err)
+		}
+	}
+	for _, tc := range []struct {
+		title string
+		code  common.ErrorCode
+	}{
+		{"自定义管道名称", common.CodeDataError},
+		{"  ", common.CodeArgumentError},
+		{strings.Repeat("管", common.NameLimit255+1), common.CodeArgumentError},
+	} {
+		copied, code, err := agentService.CopyPipeline(ctx, source.ID, tc.title)
+		if copied != nil || code != tc.code || err == nil {
+			t.Fatalf("CopyPipeline with invalid title: copy = %v, code = %d, err = %v", copied, code, err)
+		}
+	}
+}
+
 func seedAgentServiceCreateContext(t *testing.T) context.Context {
 	t.Helper()
 	active := string(entity.StatusValid)

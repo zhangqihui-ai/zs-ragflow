@@ -51,6 +51,7 @@ func RegisterAgentRoutes(g *gin.RouterGroup, h *handler.AgentHandler) {
 	g.GET("/:canvas_id", h.GetAgent)
 	g.PUT("/:canvas_id", h.UpdateAgent)
 	g.DELETE("/:canvas_id", h.DeleteAgent)
+	g.POST("/:canvas_id/copy", h.CopyPipeline)
 	g.POST("/:canvas_id/run", h.RunAgent)
 	g.POST("/:canvas_id/publish", h.PublishAgent)
 	g.PUT("/:canvas_id/tags", h.UpdateAgentTags)

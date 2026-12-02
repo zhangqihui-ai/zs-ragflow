@@ -379,6 +379,7 @@ const apiEndpoints = {
   applyVersion: (agentId: string, versionId: string) =>
     `${restAPIv1}/agents/${agentId}/versions/${versionId}/apply`,
   getAgent: (id: string) => `${restAPIv1}/agents/${id}`,
+  copyPipeline: (id: string) => `${restAPIv1}/agents/${id}/copy`,
   uploadAgentFile: (id?: string) => `${restAPIv1}/agents/${id}/upload`,
   createAgentSession: (agentId: string) =>
     `${restAPIv1}/agents/${agentId}/sessions`,

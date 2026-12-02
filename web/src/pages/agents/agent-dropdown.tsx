@@ -2,6 +2,7 @@ import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogNode,
 } from '@/components/confirm-delete-dialog';
+import { RenameDialog } from '@/components/rename-dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,10 +10,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { AgentCategory } from '@/constants/agent';
 import { AgentDropdownGuard } from '@/ee/pages/agents/agent-dropdown-guard';
-import { useDeleteAgent } from '@/hooks/use-agent-request';
+import { useCopyPipeline, useDeleteAgent } from '@/hooks/use-agent-request';
+import { useFetchUserInfo } from '@/hooks/use-user-setting-request';
 import { IFlow } from '@/interfaces/database/agent';
-import { PenLine, Tag, Trash2 } from 'lucide-react';
+import { Copy, PenLine, Tag, Trash2 } from 'lucide-react';
 import {
   MouseEventHandler,
   PropsWithChildren,
@@ -22,6 +25,9 @@ import {
 import { useTranslation } from 'react-i18next';
 import { AgentTagEditor } from './agent-tag-editor';
 import { useRenameAgent } from './use-rename-agent';
+
+const PipelineNameLimit = 255;
+const PipelineCopySuffix = ' - 副本';
 
 export function AgentDropdown({
   children,
@@ -35,7 +41,13 @@ export function AgentDropdown({
   }) {
   const { t } = useTranslation();
   const { deleteAgent } = useDeleteAgent();
+  const { copyPipeline, copying } = useCopyPipeline();
+  const { data: userInfo } = useFetchUserInfo();
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
+  const [copyDialogOpen, setCopyDialogOpen] = useState(false);
+  const canCopyPipeline =
+    agent.canvas_category === AgentCategory.DataflowCanvas &&
+    userInfo.id === agent.user_id;
 
   const handleShowAgentRenameModal: MouseEventHandler<HTMLDivElement> =
     useCallback(
@@ -50,6 +62,31 @@ export function AgentDropdown({
     e.stopPropagation();
     setTagEditorOpen(true);
   }, []);
+
+  const handleOpenCopyDialog: MouseEventHandler<HTMLDivElement> = (e) => {
+    e.stopPropagation();
+    setCopyDialogOpen(true);
+  };
+
+  const handleCloseCopyDialog = () => {
+    if (!copying) setCopyDialogOpen(false);
+  };
+
+  const handleCopyDialogClick: MouseEventHandler<HTMLDivElement> = (e) => {
+    e.stopPropagation();
+  };
+
+  const handleCopyPipeline = (title: string) => {
+    if (copying) return;
+    copyPipeline(
+      { canvasId: agent.id, title },
+      {
+        onSuccess: (copied) => {
+          if (copied) setCopyDialogOpen(false);
+        },
+      },
+    );
+  };
 
   const handleDelete: MouseEventHandler<HTMLDivElement> = useCallback(() => {
     deleteAgent(agent.id);
@@ -71,6 +108,14 @@ export function AgentDropdown({
                 <DropdownMenuItem onClick={handleEditTags}>
                   {t('flow.editTags')} <Tag />
                 </DropdownMenuItem>
+                {canCopyPipeline && (
+                  <DropdownMenuItem
+                    disabled={copying}
+                    onClick={handleOpenCopyDialog}
+                  >
+                    {t('common.copy')} <Copy />
+                  </DropdownMenuItem>
+                )}
               </>
             }
             deleteItems={
@@ -110,6 +155,20 @@ export function AgentDropdown({
         open={tagEditorOpen}
         onOpenChange={setTagEditorOpen}
       />
+      {copyDialogOpen && (
+        <div onClick={handleCopyDialogClick}>
+          <RenameDialog
+            initialName={
+              Array.from(agent.title?.trim() || '数据管道')
+                .slice(0, PipelineNameLimit - PipelineCopySuffix.length)
+                .join('') + PipelineCopySuffix
+            }
+            hideModal={handleCloseCopyDialog}
+            onOk={handleCopyPipeline}
+            loading={copying}
+          />
+        </div>
+      )}
     </>
   );
 }
