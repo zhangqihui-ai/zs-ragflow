@@ -126,10 +126,21 @@ for mode in api admin ingestor syncer; do
 done
 
 mkdir -p -- "$bundle"
-archive="$bundle/zs-ragflow-sjt-arm64-app.tar.gz"
+timestamp="$(TZ=Asia/Shanghai date '+%Y%m%d_%H%M')"
+archive_base="$bundle/zs-ragflow-sjt-arm64-app_${timestamp}"
+archive="$archive_base.tar.gz"
 archive_part="$(mktemp "$archive.XXXXXX.part")"
 docker image save "$image" | gzip -1 > "$archive_part"
 gzip -t "$archive_part"
-mv -fT -- "$archive_part" "$archive"
+archive_number=1
+while ! ln -T -- "$archive_part" "$archive" 2>/dev/null; do
+    if [[ ! -e "$archive" && ! -L "$archive" ]]; then
+        printf '无法保存 ARM64 应用镜像包 %s\n' "$archive" >&2
+        exit 1
+    fi
+    archive_number=$((archive_number + 1))
+    archive="${archive_base}_${archive_number}.tar.gz"
+done
+rm -- "$archive_part"
 archive_part=
 printf 'ARM64 应用镜像包已更新 %s\n' "$archive"

@@ -45,6 +45,8 @@ target/
 # main Dockerfile (not excluded here) so build.sh can read its ORT version pin
 # when running `./build.sh --go`.
 deps/*
+# Runtime DeepDoc models come from the same dependency image or named context.
+/internal/rag/res/deepdoc/
 
 # ── IDE and editor config ──────────────────────────────────────────────────
 .idea/

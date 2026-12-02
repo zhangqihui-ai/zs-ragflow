@@ -749,8 +749,9 @@ build_cpp_test() {
     echo -e "${GREEN}✓ C++ test executable built successfully: $BUILD_DIR/rag_analyzer_c_test${NC}"
 }
 
-# Build Go server
+# Build Go binaries. The server-only mode is used by the application image.
 build_go() {
+    local build_cli="${1:-1}"
     print_section "Building RAGFlow go"
 
     cd "$PROJECT_ROOT"
@@ -811,11 +812,15 @@ build_go() {
     local strip_flags=()
     [ -n "$STRIP_SYMBOLS" ] && strip_flags=(-ldflags="-s -w")
 
-    echo "Building RAGFlow binary: $RAGFLOW_CLI_BINARY, $RAGFLOW_SERVER_BINARY"
-    set -x
-    GOPROXY=${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct} CGO_ENABLED=1 \
-        go build -tags "$GO_BUILD_TAGS" "${strip_flags[@]}" -o "$RAGFLOW_CLI_BINARY" cmd/ragflow-cli.go
+    if [ "$build_cli" = 1 ]; then
+        echo "Building RAGFlow CLI: $RAGFLOW_CLI_BINARY"
+        GOPROXY=${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct} CGO_ENABLED=1 \
+            go build -tags "$GO_BUILD_TAGS" "${strip_flags[@]}" -o "$RAGFLOW_CLI_BINARY" cmd/ragflow-cli.go
+        echo -e "${GREEN}✓ Go ragflow-cli built successfully: $RAGFLOW_CLI_BINARY${NC}"
+    fi
 
+    echo "Building RAGFlow server: $RAGFLOW_SERVER_BINARY"
+    set -x
     GOPROXY=${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct} CGO_ENABLED=1 \
         CGO_CFLAGS="$CGO_CFLAGS" CGO_LDFLAGS="$CGO_LDFLAGS" \
         go build -tags "$GO_BUILD_TAGS" "${strip_flags[@]}" -o "$RAGFLOW_SERVER_BINARY" \
@@ -828,7 +833,6 @@ build_go() {
         exit 1
     fi
 
-    echo -e "${GREEN}✓ Go ragflow-cli built successfully: $RAGFLOW_CLI_BINARY${NC}"
     echo -e "${GREEN}✓ Go ragflow_server built successfully: $RAGFLOW_SERVER_BINARY${NC}"
 }
 
@@ -1195,7 +1199,8 @@ OPTIONS:
     --all, -a       Build everything (C++ library + Go server) [default]
     --cpp, -c       Build only C++ static library
     --cpp-test      Build C++ test executable (builds the C++ library if needed)
-    --go, -g        Build only Go server (requires C++ library to be built)
+    --go, -g        Build the Go server and CLI (requires the C++ library)
+    --go-server     Build the Go server (requires the C++ library)
     --test, -t      Run Go unit tests (no build tag). Sets up the CGO env and
                     native static libs (office_oxide/pdfium/pdf_oxide) needed to
                     build (same contract as the Go tier table in AGENTS.md).
@@ -1228,7 +1233,7 @@ OPTIONS:
 EXAMPLES:
     $0              # Build everything
     $0 --cpp        # Build only C++ library
-    $0 --go         # Build only Go server
+    $0 --go         # Build the Go server and CLI
     $0 --cpp-test   # Build C++ test executable
     $0 --test       # Run all Go tests (unit tier, no build tag)
     $0 --test -run TestFoo ./internal/admin/...      # Targeted Go tests
@@ -1276,6 +1281,10 @@ main() {
         --go|-g)
             check_go_deps
             build_go
+            ;;
+        --go-server)
+            check_go_deps
+            build_go 0
             ;;
         --test|-t)
             check_go_deps

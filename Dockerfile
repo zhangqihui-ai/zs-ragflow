@@ -177,7 +177,8 @@ RUN --mount=type=cache,id=ragflow_npm,target=/root/.npm,sharing=locked \
 COPY web web
 COPY docs/references/http_api_reference.md docs/references/http_api_reference.md
 COPY zs-rag-web zs-rag-web
-RUN cd zs-rag-web && NODE_OPTIONS="--max-old-space-size=8192" npm run build
+RUN --mount=type=cache,id=ragflow_zs_rag_web_tsc,target=/ragflow/zs-rag-web/node_modules/.cache/ragflow-tsc,sharing=locked \
+    cd zs-rag-web && NODE_OPTIONS="--max-old-space-size=8192" npm run build
 RUN mkdir -p /release/ragflow/zs-rag-web && \
     cp -a /ragflow/zs-rag-web/dist /release/ragflow/zs-rag-web/ && \
     touch -d @0 /release /release/ragflow /release/ragflow/zs-rag-web
@@ -205,7 +206,7 @@ WORKDIR /ragflow
 
 # Pin GOMODCACHE/GOCACHE to the BuildKit cache-mount paths for the whole stage.
 # Without this, the `GOMODCACHE=... GOCACHE=...` prefix on the RUN lines below only
-# applies to the command before `&&`, so `./build.sh --go` (the command after `&&`)
+# applies to the command before `&&`, so the Go build (the command after `&&`)
 # falls back to the default /root/go/pkg/mod and re-downloads every module that
 # `go mod download` already fetched. Exporting them as ENV makes every go command in
 # this stage — including the `go build` inside build.sh — share the same persistent
@@ -280,7 +281,7 @@ ARG ORT_VERSION=1.29.0
 
 RUN --mount=type=cache,id=ragflow_gomod,target=/root/.cache/gomod,sharing=locked \
     --mount=type=cache,id=ragflow_gobuild,target=/root/.cache/gobuild \
-    ./build.sh --go
+    ./build.sh --go-server
 RUN install -D -m 755 /ragflow/bin/ragflow_server /release/ragflow/bin/ragflow_server && \
     touch -d @0 /release /release/ragflow /release/ragflow/bin /release/ragflow/bin/ragflow_server
 
