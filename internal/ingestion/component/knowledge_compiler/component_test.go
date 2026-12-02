@@ -72,6 +72,9 @@ func chunkIDsInPrompt(prompt string) []string {
 }
 
 func itemsJSON(items []map[string]any, chunkIDs []string) string {
+	if items == nil {
+		items = []map[string]any{}
+	}
 	for _, item := range items {
 		item["source_chunk_ids"] = chunkIDs
 	}
@@ -133,6 +136,12 @@ type proseChat struct{}
 
 func (proseChat) Chat(_ context.Context, req common.ChatRequest) (*common.ChatResponse, error) {
 	if req.JSONMode {
+		if req.JSONOutput != nil && req.JSONOutput.Name == "wiki_map" {
+			return &common.ChatResponse{Content: `{
+				"entities":[{"name":"Fox","type":"other","aliases":[],"source_chunk_id":"c1"}],
+				"concepts":[],"claims":[],"relations":[],"topics":[]
+			}`}, nil
+		}
 		if strings.Contains(req.SystemPrompt, "into a mind map") {
 			return &common.ChatResponse{Content: `{"id":"mindmap root","source_chunk_ids":["c1"],"children":[]}`}, nil
 		}
@@ -1007,7 +1016,7 @@ func (wikiUpdateChat) Chat(_ context.Context, req common.ChatRequest) (*common.C
   "concepts": [{"term":"Alpha Protocol","definition_excerpt":"Alpha Protocol is a rollout process","source_chunk_id":"c1"}],
   "claims": [{"statement":"Alpha launched a new process in 2026.","subject":"Alpha","confidence":"explicit","source_chunk_id":"c1"}],
   "relations": [],
-  "topics": ["Alpha"]
+  "topics": [{"path":"Alpha","description":"Alpha","source_chunk_id":"c1"}]
 }`}, nil
 	case req.JSONMode && strings.Contains(req.UserPrompt, "Return a JSON compilation plan"):
 		return &common.ChatResponse{Content: `{

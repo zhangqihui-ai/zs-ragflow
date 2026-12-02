@@ -121,6 +121,13 @@ func Run(ctx context.Context, deps common.Deps, param common.Param, inputs commo
 	nodePrompt, edgePromptTmpl := HypergraphPrompts(parserConfig, param.Language)
 	gateMode := EvidenceGateMode(parserConfig)
 	isGraph := compileType == TypeHypergraph
+	if isGraph {
+		var err error
+		cfg.entityOutput, cfg.relationOutput, err = graphOutputs(parserConfig, param.Language, edgePromptTmpl != "")
+		if err != nil {
+			return common.Outputs{}, err
+		}
+	}
 	if isGraph && deps.Tokenizer == nil {
 		deps.Tokenizer = graphTokenizer{}
 	}

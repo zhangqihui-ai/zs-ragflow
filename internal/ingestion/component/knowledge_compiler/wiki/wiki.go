@@ -75,6 +75,7 @@ type wikiPipeline struct {
 	tenantID  string
 	datasetID string
 	llmID     string
+	mapOutput *common.JSONOutput
 
 	mapExtracts []wikiExtract
 	reduced     wikiExtract
@@ -634,6 +635,11 @@ func pageResultsDebug(pages []wikiPageResult) []string {
 }
 
 func (p *wikiPipeline) runMap() error {
+	var err error
+	p.mapOutput, err = wikiMapOutput()
+	if err != nil {
+		return err
+	}
 	// The versioned MAP cache is dataset-scoped: its DocStore rows live under
 	// ragflow_<tenant_id>/<kb_id>. A canvas debug (dataflow dry-run) run has no
 	// knowledgebase (NewDebugTaskContext forces kb_id == ""), so there is no
@@ -713,6 +719,7 @@ func (p *wikiPipeline) mapBatch(batch []common.Chunk) (wikiExtract, error) {
 		LLMID:        p.llmID,
 		SystemPrompt: wikiMapSystem,
 		UserPrompt:   user,
+		JSONOutput:   p.mapOutput,
 	})
 	if err != nil {
 		return wikiExtract{}, err

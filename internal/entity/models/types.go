@@ -82,6 +82,8 @@ type ChatResponse struct {
 	ReasonContent *string                  `json:"reason_content"`
 	ToolCalls     []map[string]interface{} `json:"tool_calls,omitempty"`
 	Usage         *TokenUsage              `json:"usage,omitempty"`
+	FinishReason  string                   `json:"-"`
+	Refused       bool                     `json:"-"`
 }
 
 // TokenUsage holds token usage split for one LLM call. Consumed by
@@ -294,6 +296,7 @@ type ChatConfig struct {
 	ModelClass       *string
 	Effort           *string
 	Verbosity        *string
+	ResponseFormat   map[string]any            `json:"-"`
 	Tools            interface{}               `json:"tools,omitempty"`
 	ToolChoice       *string                   `json:"tool_choice,omitempty"`
 	ToolChoiceValue  any                       `json:"-"`

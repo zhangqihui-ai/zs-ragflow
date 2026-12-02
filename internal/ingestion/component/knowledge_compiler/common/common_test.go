@@ -49,6 +49,29 @@ func TestGenJSONDisablesInvokerRetry(t *testing.T) {
 	}
 }
 
+func TestParseJSONOutputRejectsTruncatedAndInvalidPayloads(t *testing.T) {
+	output, err := NewJSONOutput("items", ObjectSchema(map[string]any{
+		"items": ArraySchema(map[string]any{"type": "string"}),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		content string
+		finish  string
+		want    string
+	}{
+		{content: `{"items":["a"]}`, finish: "length", want: "truncated"},
+		{content: `{"items":"a"}`, finish: "stop", want: "does not match"},
+		{content: `{"items":["a"]}`, finish: "stop"},
+	} {
+		_, err := parseJSONOutput(&ChatResponse{Content: tc.content, FinishReason: tc.finish}, output, 0)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("parseJSONOutput(%q, %q) = %v, want %q", tc.content, tc.finish, err, tc.want)
+		}
+	}
+}
+
 func TestRepairJSONTextRepairsMalformedResponse(t *testing.T) {
 	got, err := RepairJSONText("Here is the result: {id: 'root', children: [{id: 'child',},]}")
 	if err != nil {

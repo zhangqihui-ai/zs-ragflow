@@ -69,8 +69,7 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 	}
 	req.JSONMode = true
 	// GenJSON owns retries for both transport failures and malformed JSON. Tell
-	// the production ChatInvoker to make exactly one provider request per outer
-	// GenJSON attempt, avoiding multiplicative nested retries.
+	// the production ChatInvoker to avoid nested retries.
 	req.DisableRetry = true
 	var lastErr error
 	delay := jsonRetryDelay
@@ -93,32 +92,14 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 			// with a fresh LLM call.
 			lastErr = err
 		} else {
-			if repaired, repairErr := RepairJSONText(resp.Content); repairErr == nil {
-				if m, unmarshalErr := tryUnmarshalJSONErr(repaired); unmarshalErr == nil {
-					if message, ok := failureReporter.RecoveryMessage(attempt + 1); ok {
-						runtime.ReportProgressMessage(ctx, "Compiler", message)
-					}
-					return m, nil
+			result, parseErr := parseJSONOutput(resp, req.JSONOutput, attempt)
+			if parseErr == nil {
+				if message, ok := failureReporter.RecoveryMessage(attempt + 1); ok {
+					runtime.ReportProgressMessage(ctx, "Compiler", message)
 				}
+				return result, nil
 			}
-			candidates := jsonCandidates(resp.Content)
-			for _, candidate := range candidates {
-				if m, ok := tryUnmarshalJSON(candidate); ok {
-					return m, nil
-				}
-			}
-			// A non-JSON reply must NOT be persisted/reused; discard it and
-			// immediately re-issue the call so a formatting hiccup does not
-			// abort the whole compile. Log candidate length and the unmarshal
-			// error only — the raw body may carry customer-derived content
-			// (PII), so it is deliberately excluded from the log.
-			for i, candidate := range candidates {
-				_, perr := tryUnmarshalJSONErr(candidate)
-				appcommon.Info("knowledge_compiler: GenJSON unparseable candidate",
-					zap.Int("attempt", attempt), zap.Int("candidate", i),
-					zap.Int("len", len(candidate)), zap.Error(perr))
-			}
-			lastErr = fmt.Errorf("knowledge_compiler: LLM response is not parseable JSON (%d bytes)", len(resp.Content))
+			lastErr = parseErr
 		}
 		if attempt == maxRetries {
 			if message, ok := failureReporter.FailureMessage(attempt+1, maxRetries+1, 0, lastErr, true); ok {
@@ -145,6 +126,37 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 		}
 	}
 	return nil, lastErr
+}
+
+func parseJSONOutput(resp *ChatResponse, output *JSONOutput, attempt int) (map[string]any, error) {
+	if resp == nil {
+		return nil, fmt.Errorf("knowledge_compiler: LLM returned no JSON response")
+	}
+	if resp.Refused || resp.FinishReason == "content_filter" {
+		return nil, fmt.Errorf("knowledge_compiler: LLM refused JSON extraction")
+	}
+	if resp.FinishReason == "length" {
+		return nil, fmt.Errorf("knowledge_compiler: LLM JSON output was truncated (finish_reason=length)")
+	}
+	content := appcommon.StripThinkTrailing(resp.Content)
+	candidates := jsonCandidates(content)
+	if repaired, err := RepairJSONText(content); err == nil {
+		candidates = append(candidates, repaired)
+	}
+	for i, candidate := range candidates {
+		result, err := tryUnmarshalJSONErr(candidate)
+		if err != nil {
+			// The response body can contain source document content.
+			appcommon.Info("knowledge_compiler: GenJSON unparseable candidate",
+				zap.Int("attempt", attempt), zap.Int("candidate", i), zap.Int("len", len(candidate)), zap.Error(err))
+			continue
+		}
+		if output != nil && output.validator.Validate(result) != nil {
+			return nil, fmt.Errorf("knowledge_compiler: LLM JSON output does not match the %s schema", output.Name)
+		}
+		return result, nil
+	}
+	return nil, fmt.Errorf("knowledge_compiler: LLM response is not parseable JSON (%d bytes)", len(resp.Content))
 }
 
 // RepairJSONText extracts and repairs a JSON object or array from an LLM response.
@@ -228,11 +240,6 @@ func jsonCandidates(s string) []string {
 	return cands
 }
 
-func tryUnmarshalJSON(s string) (map[string]any, bool) {
-	m, err := tryUnmarshalJSONErr(s)
-	return m, err == nil
-}
-
 func tryUnmarshalJSONErr(s string) (map[string]any, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -241,6 +248,9 @@ func tryUnmarshalJSONErr(s string) (map[string]any, error) {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(s), &m); err != nil {
 		return nil, err
+	}
+	if m == nil {
+		return nil, fmt.Errorf("expected a JSON object")
 	}
 	return m, nil
 }

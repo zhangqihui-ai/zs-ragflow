@@ -662,7 +662,7 @@ func (c *kcChatInvoker) Chat(ctx context.Context, req kc.ChatRequest) (*kc.ChatR
 	// inject the model's configured max_output as max_tokens: call-site or
 	// compiler-node settings may override it, while the model driver remains
 	// responsible for its configured default when neither is set.
-	if req.Temperature != nil || req.TopP != nil || req.PresencePenalty != nil || req.FrequencyPenalty != nil || req.MaxTokens != nil || req.Thinking != nil || req.DisableThinking {
+	if req.JSONMode || req.Temperature != nil || req.TopP != nil || req.PresencePenalty != nil || req.FrequencyPenalty != nil || req.MaxTokens != nil || req.Thinking != nil || req.DisableThinking {
 		config = &models.ChatConfig{}
 		if req.Temperature != nil {
 			config.Temperature = req.Temperature
@@ -705,7 +705,13 @@ func (c *kcChatInvoker) Chat(ctx context.Context, req kc.ChatRequest) (*kc.ChatR
 		// providers legitimately need several minutes to return a response.
 		attemptCtx, cancel := context.WithTimeout(ctx, kcChatAttemptTimeout)
 		defer cancel()
-		r, err := chatModel.ChatWithMessages(attemptCtx, msgs, config, nil)
+		var r *models.ChatResponse
+		var err error
+		if req.JSONMode {
+			r, err = compilerJSONModes.chat(attemptCtx, c.tenantID, chatModel, msgs, *config, req.JSONOutput)
+		} else {
+			r, err = chatModel.ChatWithMessages(attemptCtx, msgs, config, nil)
+		}
 		if err != nil {
 			if !req.DisableRetry {
 				final := !appcommon.IsTransientError(err) || attempt > kcChatRetryMax
@@ -734,11 +740,14 @@ func (c *kcChatInvoker) Chat(ctx context.Context, req kc.ChatRequest) (*kc.ChatR
 	} else if retryErr := appcommon.RetryWithBackoff(ctx, kcChatRetryMax, kcChatRetryDelay, call, appcommon.IsTransientError); retryErr != nil {
 		return nil, retryErr
 	}
-	content := ""
-	if resp != nil && resp.Answer != nil {
-		content = *resp.Answer
+	if resp == nil {
+		return nil, fmt.Errorf("compiler chat returned no response")
 	}
-	return &kc.ChatResponse{Content: content}, nil
+	response := &kc.ChatResponse{FinishReason: resp.FinishReason, Refused: resp.Refused}
+	if resp.Answer != nil {
+		response.Content = *resp.Answer
+	}
+	return response, nil
 }
 
 // kcChatRetryMax bounds how many times a transient LLM transport failure is

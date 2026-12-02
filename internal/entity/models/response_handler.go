@@ -47,8 +47,19 @@ func HandleNonStreamingResponse(ctx context.Context, body []byte, modelUsage *co
 
 	// Extract content / reasoning_content / tool_calls.
 	content, reasonContent, toolCalls := extractContentAndChoices(result)
+	var finishReason string
+	var refused bool
+	if choices, ok := result["choices"].([]any); ok && len(choices) > 0 {
+		if choice, ok := choices[0].(map[string]any); ok {
+			finishReason, _ = choice["finish_reason"].(string)
+			if message, ok := choice["message"].(map[string]any); ok {
+				refusal, _ := message["refusal"].(string)
+				refused = refusal != ""
+			}
+		}
+	}
 
-	if content == nil && len(toolCalls) == 0 {
+	if content == nil && len(toolCalls) == 0 && !(chatConfig != nil && chatConfig.ResponseFormat != nil && (refused || finishReason == "length" || finishReason == "content_filter")) {
 		return nil, fmt.Errorf("no choices in response")
 	}
 
@@ -71,6 +82,8 @@ func HandleNonStreamingResponse(ctx context.Context, body []byte, modelUsage *co
 		ReasonContent: reasonContent,
 		ToolCalls:     toolCalls,
 		Usage:         usage,
+		FinishReason:  finishReason,
+		Refused:       refused,
 	}, nil
 }
 

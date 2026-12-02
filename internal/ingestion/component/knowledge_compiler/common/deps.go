@@ -22,6 +22,7 @@ type ChatRequest struct {
 	SystemPrompt string
 	UserPrompt   string
 	JSONMode     bool
+	JSONOutput   *JSONOutput
 	// These fields are per-call defaults. Run-level ChatSettings override them
 	// when the caller explicitly enables a setting in the compiler node.
 	Temperature      *float64
@@ -95,7 +96,9 @@ func (c chatSettingsInvoker) Chat(ctx context.Context, req ChatRequest) (*ChatRe
 
 // ChatResponse holds the LLM's text answer.
 type ChatResponse struct {
-	Content string
+	Content      string
+	FinishReason string
+	Refused      bool
 }
 
 // ChatInvoker dispatches a single LLM chat call. The production path routes

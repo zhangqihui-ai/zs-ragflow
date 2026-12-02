@@ -74,6 +74,9 @@ var graphFixtures = []struct {
 }
 
 func itemsJSON(items []map[string]any, chunkIDs []string) string {
+	if items == nil {
+		items = []map[string]any{}
+	}
 	for _, item := range items {
 		item["source_chunk_ids"] = chunkIDs
 	}

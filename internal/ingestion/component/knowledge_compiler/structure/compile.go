@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,9 @@ type CompileConfig struct {
 	// TemplateID is mixed into stable row ids so two templates sharing a
 	// compile kind don't collide on identical payloads (mirrors Python's
 	// row_seed_extras in _struct_to_doc_storage_doc).
-	TemplateID string
+	TemplateID     string
+	entityOutput   *common.JSONOutput
+	relationOutput *common.JSONOutput
 }
 
 // extractionTemperature mirrors Python's gen_conf for structure extraction
@@ -53,7 +56,9 @@ func chatRequest(llmID, systemPrompt, userPrompt string) common.ChatRequest {
 // one batch are strictly sequential; batches parallelise at the caller.
 func extractHypergraph(ctx context.Context, deps common.Deps, cfg CompileConfig, nodePrompt, edgePromptTmpl, packedText string) (nodes, edges []map[string]any, err error) {
 	user := UserPrompt(packedText)
-	nodeRaw, err := common.GenJSON(ctx, deps.Chat, chatRequest(cfg.LLMID, nodePrompt, user))
+	nodeRequest := chatRequest(cfg.LLMID, nodePrompt, user)
+	nodeRequest.JSONOutput = cfg.entityOutput
+	nodeRaw, err := common.GenJSON(ctx, deps.Chat, nodeRequest)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -80,11 +85,22 @@ func extractHypergraph(ctx context.Context, deps common.Deps, cfg CompileConfig,
 	if strings.TrimSpace(edgePromptTmpl) == "" {
 		return nodes, nil, nil
 	}
-	edgeRaw, err := common.GenJSON(ctx, deps.Chat, chatRequest(cfg.LLMID, fillKnownNodes(edgePromptTmpl, known), EdgeUserPrompt(packedText)))
+	edgeRequest := chatRequest(cfg.LLMID, fillKnownNodes(edgePromptTmpl, known), EdgeUserPrompt(packedText))
+	edgeRequest.JSONOutput = cfg.relationOutput
+	edgeRaw, err := common.GenJSON(ctx, deps.Chat, edgeRequest)
 	if err != nil {
 		return nil, nil, err
 	}
-	return nodes, unwrapItems(edgeRaw), nil
+	edges = unwrapItems(edgeRaw)
+	if cfg.Type == TypeHypergraph {
+		sourceField, targetField := RelationMemberFields(cfg.ParserConfig)
+		edges = slices.DeleteFunc(edges, func(edge map[string]any) bool {
+			from := relationEndpoint(edge, sourceField, "source", "src", "from")
+			to := relationEndpoint(edge, targetField, "target", "tgt", "to")
+			return !containsString(known, from) || !containsString(known, to)
+		})
+	}
+	return nodes, edges, nil
 }
 
 // unwrapItems mirrors _struct_unwrap_items: the contract is

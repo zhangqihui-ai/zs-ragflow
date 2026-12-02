@@ -80,11 +80,11 @@ func (c *countingWikiMapChat) Chat(_ context.Context, req common.ChatRequest) (*
 		return &common.ChatResponse{Content: "# Alpha\n\nAlpha exists.\n"}, nil
 	}
 	return &common.ChatResponse{Content: `{
-  "entities": [{"name":"Alpha","type":"thing","source_chunk_ids":["c1"]}],
+  "entities": [{"name":"Alpha","type":"thing","aliases":[],"source_chunk_id":"c1"}],
   "concepts": [],
-  "claims": [{"statement":"Alpha exists","subject":"Alpha","confidence":"explicit","source_chunk_ids":["c1"]}],
+  "claims": [{"statement":"Alpha exists","subject":"Alpha","confidence":"explicit","source_chunk_id":"c1"}],
   "relations": [],
-  "topics": ["Alpha"]
+  "topics": [{"path":"Alpha","description":"Alpha","source_chunk_id":"c1"}]
 }`}, nil
 }
 

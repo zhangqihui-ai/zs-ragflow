@@ -215,7 +215,6 @@ func renderTypeFields(fields []any, lang, kind string, extraFields []any) (strin
 func HypergraphPrompts(parserConfig map[string]any, lang string) (nodePrompt, edgePrompt string) {
 	autotype := InferType(parserConfig)
 	guideline := common.GetMap(parserConfig, "guideline")
-	output := common.GetMap(parserConfig, "output")
 	options := common.GetMap(parserConfig, "options")
 
 	target := common.Localize(common.Get(guideline, "target"), lang)
@@ -232,15 +231,7 @@ func HypergraphPrompts(parserConfig map[string]any, lang string) (nodePrompt, ed
 		rulesT = strings.ReplaceAll(rulesT, "{observation_time}", observationTime)
 	}
 
-	usesTemplateShape := common.Get(parserConfig, "entity") != nil || common.Get(parserConfig, "relation") != nil
-	var entitiesCfg, relationsCfg map[string]any
-	if usesTemplateShape {
-		entitiesCfg = common.GetMap(parserConfig, "entity")
-		relationsCfg = common.GetMap(parserConfig, "relation")
-	} else {
-		entitiesCfg = common.GetMap(output, "entities")
-		relationsCfg = common.GetMap(output, "relations")
-	}
+	entitiesCfg, relationsCfg, usesTemplateShape := hypergraphFieldConfigs(parserConfig)
 	entDesc := common.Localize(common.Get(entitiesCfg, "description"), lang)
 	relDesc := common.Localize(common.Get(relationsCfg, "description"), lang)
 	entFields := configFields(entitiesCfg)
@@ -310,6 +301,14 @@ func HypergraphPrompts(parserConfig map[string]any, lang string) (nodePrompt, ed
 			"Return JSON only, no commentary.")
 	edgePrompt = strings.Join(edgeParts, "\n\n")
 	return nodePrompt, edgePrompt
+}
+
+func hypergraphFieldConfigs(config map[string]any) (entities, relations map[string]any, typed bool) {
+	if common.Get(config, "entity") != nil || common.Get(config, "relation") != nil {
+		return common.GetMap(config, "entity"), common.GetMap(config, "relation"), true
+	}
+	output := common.GetMap(config, "output")
+	return common.GetMap(output, "entities"), common.GetMap(output, "relations"), false
 }
 
 // fillKnownNodes renders the stage-2 edge prompt by substituting the
