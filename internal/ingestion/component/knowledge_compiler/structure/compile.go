@@ -54,15 +54,14 @@ func chatRequest(llmID, systemPrompt, userPrompt string) common.ChatRequest {
 // (entity) items, stage 2 extracts edge (relation) items constrained to the
 // stage-1 entities via the {known_nodes} placeholder. The two stages within
 // one batch are strictly sequential; batches parallelise at the caller.
-func extractHypergraph(ctx context.Context, deps common.Deps, cfg CompileConfig, nodePrompt, edgePromptTmpl, packedText string) (nodes, edges []map[string]any, err error) {
+func extractHypergraph(ctx context.Context, deps common.Deps, cfg CompileConfig, nodePrompt, edgePromptTmpl, packedText string, recovery *graphExtraction) (nodes, edges []map[string]any, err error) {
 	user := UserPrompt(packedText)
 	nodeRequest := chatRequest(cfg.LLMID, nodePrompt, user)
 	nodeRequest.JSONOutput = cfg.entityOutput
-	nodeRaw, err := common.GenJSON(ctx, deps.Chat, nodeRequest)
+	nodes, err = extractStage(ctx, deps.Chat, nodeRequest, recovery, "entities", UserPrompt)
 	if err != nil {
 		return nil, nil, err
 	}
-	nodes = unwrapItems(nodeRaw)
 
 	// Known entities: unique values of the config's entity id field, in
 	// first-seen order (mirrors _struct_extract_hypergraph's known_keys).
@@ -87,11 +86,10 @@ func extractHypergraph(ctx context.Context, deps common.Deps, cfg CompileConfig,
 	}
 	edgeRequest := chatRequest(cfg.LLMID, fillKnownNodes(edgePromptTmpl, known), EdgeUserPrompt(packedText))
 	edgeRequest.JSONOutput = cfg.relationOutput
-	edgeRaw, err := common.GenJSON(ctx, deps.Chat, edgeRequest)
+	edges, err = extractStage(ctx, deps.Chat, edgeRequest, recovery, "relations", EdgeUserPrompt)
 	if err != nil {
 		return nil, nil, err
 	}
-	edges = unwrapItems(edgeRaw)
 	if cfg.Type == TypeHypergraph {
 		sourceField, targetField := RelationMemberFields(cfg.ParserConfig)
 		edges = slices.DeleteFunc(edges, func(edge map[string]any) bool {
@@ -101,6 +99,14 @@ func extractHypergraph(ctx context.Context, deps common.Deps, cfg CompileConfig,
 		})
 	}
 	return nodes, edges, nil
+}
+
+func extractStage(ctx context.Context, chat common.ChatInvoker, req common.ChatRequest, recovery *graphExtraction, stage string, prompt func(string) string) ([]map[string]any, error) {
+	if recovery != nil {
+		return recovery.extract(ctx, chat, req, stage, prompt, recovery.batch, 0)
+	}
+	raw, err := common.GenJSON(ctx, chat, req)
+	return unwrapItems(raw), err
 }
 
 // unwrapItems mirrors _struct_unwrap_items: the contract is

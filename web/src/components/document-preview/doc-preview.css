@@ -1,0 +1,4 @@
+::highlight(ragflow-docx-source) {
+  background-color: var(--nav-active-bg);
+  color: var(--nav-active-text);
+}

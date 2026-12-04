@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"mime"
 	"net"
 	"net/http"
@@ -16,7 +17,18 @@ import (
 )
 
 // Options selects the Python-equivalent transport and response modes.
-type Options struct{ SSE, StreamableHTTP, JSONResponse bool }
+type Options struct {
+	SSE, StreamableHTTP, JSONResponse bool
+	QuestionAnsweringOnly             bool
+	PublishedAssistant                *PublishedAssistant
+}
+
+// PublishedAssistant supplies metadata and the bound ask handler for a single-assistant endpoint.
+type PublishedAssistant struct {
+	Name        string
+	Description string
+	Ask         func(context.Context, PublishedAskRequest) (json.RawMessage, error)
+}
 
 type sseSession struct {
 	owner     string
@@ -56,7 +68,7 @@ func NewHandler(resolve func(context.Context, string) (string, error), connector
 	var mu sync.Mutex
 	sessions := make(map[string]sseSession)
 	streamable := sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
-		return newServer(r.Context(), connector())
+		return newServer(r.Context(), connector(), opts)
 	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: opts.JSONResponse, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true})
 	mux := http.NewServeMux()
 	if opts.StreamableHTTP {
@@ -73,7 +85,7 @@ func NewHandler(resolve func(context.Context, string) (string, error), connector
 			// Hold the registry lock through Connect: it publishes the endpoint before
 			// returning, so a fast client's first POST must wait until it is ready.
 			mu.Lock()
-			session, err := newServer(r.Context(), connector()).Connect(r.Context(), transport, nil)
+			session, err := newServer(r.Context(), connector(), opts).Connect(r.Context(), transport, nil)
 			if err == nil {
 				sessions[id] = sseSession{owner, transport}
 			}

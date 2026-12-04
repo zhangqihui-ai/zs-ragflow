@@ -90,7 +90,10 @@ func TestDatasetServiceListDatasetsAndFiltersUseAuthorizedScope(t *testing.T) {
 	insertDatasetUpdateTeamMember(t, "user-1", "owner-1")
 	if err := dao.DB.Model(&entity.Knowledgebase{}).
 		Where("id = ?", "kb-team").
-		Update("permission", string(entity.TenantPermissionTeam)).Error; err != nil {
+		Updates(map[string]interface{}{
+			"permission": string(entity.TenantPermissionTeam),
+			"created_by": "author-1",
+		}).Error; err != nil {
 		t.Fatalf("share team dataset: %v", err)
 	}
 	grantDatasetTestResource(t, "owner-1", "kb", "kb-team", "user-1", "read")
@@ -105,6 +108,9 @@ func TestDatasetServiceListDatasetsAndFiltersUseAuthorizedScope(t *testing.T) {
 	}
 	if total != 1 || len(data) != 1 || data[0]["id"] != "kb-team" {
 		t.Fatalf("ListDatasets returned %#v (total=%d), want only the shared dataset", data, total)
+	}
+	if data[0]["created_by"] != "author-1" || data[0]["tenant_id"] != "owner-1" {
+		t.Fatalf("ListDatasets returned creator %v and tenant %v, want author-1 and owner-1", data[0]["created_by"], data[0]["tenant_id"])
 	}
 
 	filters, code, err := testDatasetListService(t).ListDatasetFilters(ctx, "")

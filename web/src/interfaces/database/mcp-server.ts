@@ -17,3 +17,9 @@ export interface IMcpServerInfo {
   variables?: IMcpServerVariable[];
   headers: Map<string, string>;
 }
+
+export interface PublishedMcpEndpoint {
+  name: string;
+  path: string;
+  tools: { name: string; description?: string }[];
+}

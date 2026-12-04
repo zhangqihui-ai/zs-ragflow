@@ -3,6 +3,8 @@
 import { AvatarNameDescription } from '@/components/avatar-name-description';
 import { KnowledgeBaseFormField } from '@/components/knowledge-base-item';
 import { LlmSettingFieldItems } from '@/components/llm-setting-items/next';
+import { Button } from '@/components/ui/button';
+import message from '@/components/ui/message';
 import {
   FormControl,
   FormField,
@@ -11,10 +13,14 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Textarea } from '@/components/ui/textarea';
-import { useTranslate } from '@/hooks/common-hooks';
+import { useGenerateChatDescription } from '@/hooks/use-chat-request';
 import { prefixName } from '@/utils/form';
 import { getDirAttribute } from '@/utils/text-direction';
+import { isEqual } from 'lodash';
+import { LoaderCircle, Sparkles } from 'lucide-react';
 import { useFormContext, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
+import { useParams } from 'react-router';
 
 interface ChatBasicSettingProps {
   prefix?: string;
@@ -30,8 +36,15 @@ export default function ChatBasicSetting({
   collapseOpen,
   onCollapseOpenChange,
 }: ChatBasicSettingProps) {
-  const { t } = useTranslate('chat');
+  const { t, i18n } = useTranslation();
+  const { id: chatId } = useParams();
   const form = useFormContext();
+  const { mutate: generateDescription, isPending } =
+    useGenerateChatDescription(chatId);
+  const datasetField = prefixName(prefix, 'dataset_ids');
+  const nameField = prefixName(prefix, 'name');
+  const descriptionField = prefixName(prefix, 'description');
+  const datasetIds = useWatch({ control: form.control, name: datasetField });
 
   const prologueValue = useWatch({
     control: form.control,
@@ -40,13 +53,75 @@ export default function ChatBasicSetting({
 
   const llmSettingPrefix = prefixName(prefix, 'llm_setting');
 
+  function handleGenerateDescription() {
+    if (!chatId || isPending || !datasetIds?.length) return;
+    const selectedDatasets = [...datasetIds];
+    const name = form.getValues(nameField) ?? '';
+    const previousDescription = form.getValues(descriptionField);
+    generateDescription(
+      {
+        name,
+        dataset_ids: selectedDatasets,
+        language: i18n.resolvedLanguage,
+      },
+      {
+        onSuccess(description) {
+          if (description === undefined) return;
+          if (
+            !isEqual(selectedDatasets, form.getValues(datasetField)) ||
+            name !== (form.getValues(nameField) ?? '') ||
+            previousDescription !== form.getValues(descriptionField)
+          ) {
+            message.info(t('chat.generateDescriptionDraftChanged'));
+            return;
+          }
+          form.setValue(descriptionField, description, {
+            shouldDirty: true,
+            shouldValidate: true,
+          });
+        },
+      },
+    );
+  }
+
   return (
     <div className="space-y-8">
       {hideName || (
         <AvatarNameDescription
           avatarField={prefixName(prefix, 'icon')}
-          nameField={prefixName(prefix, 'name')}
-          descriptionField={prefixName(prefix, 'description')}
+          nameField={nameField}
+          descriptionField={descriptionField}
+          descriptionAction={
+            chatId && (
+              <span
+                title={
+                  datasetIds?.length
+                    ? undefined
+                    : t('chat.generateDescriptionChooseDatasets')
+                }
+              >
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="mt-1 text-nav-active-text hover:text-nav-active-text"
+                  disabled={isPending || !datasetIds?.length}
+                  onClick={handleGenerateDescription}
+                >
+                  {isPending ? (
+                    <LoaderCircle className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles aria-hidden="true" />
+                  )}
+                  {t(
+                    isPending
+                      ? 'chat.generatingDescription'
+                      : 'chat.generateChatDescription',
+                  )}
+                </Button>
+              </span>
+            )
+          }
         />
       )}
       <LlmSettingFieldItems
@@ -62,8 +137,8 @@ export default function ChatBasicSetting({
         name={prefixName(prefix, 'prompt_config.prologue')}
         render={({ field }) => (
           <FormItem>
-            <FormLabel tooltip={t('setAnOpenerTip')}>
-              {t('setAnOpener')}
+            <FormLabel tooltip={t('chat.setAnOpenerTip')}>
+              {t('chat.setAnOpener')}
             </FormLabel>
             <FormControl>
               <Textarea
@@ -75,9 +150,7 @@ export default function ChatBasicSetting({
           </FormItem>
         )}
       />
-      <KnowledgeBaseFormField
-        name={prefixName(prefix, 'dataset_ids')}
-      ></KnowledgeBaseFormField>
+      <KnowledgeBaseFormField name={datasetField}></KnowledgeBaseFormField>
     </div>
   );
 }

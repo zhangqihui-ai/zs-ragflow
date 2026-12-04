@@ -21,6 +21,8 @@ services:
       - ./nginx/proxy.conf:/etc/nginx/proxy.conf
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf
     env_file: .env
+    environment:
+      RAGFLOW_INGESTOR_CONCURRENT_WORKERS: "${RAGFLOW_INGESTOR_CONCURRENT_WORKERS:-4}"
     networks:
       - ragflow
     restart: unless-stopped

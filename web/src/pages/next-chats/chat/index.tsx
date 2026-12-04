@@ -39,12 +39,17 @@ export default function Chat() {
 
   const { data: dialogList } = useFetchSessionList();
 
-  const currentConversationName = useMemo(() => {
-    return (
-      dialogList.find((x) => x.id === conversationId)?.name ||
-      t('chat.newConversation')
-    );
-  }, [conversationId, dialogList, t]);
+  const selectedSession = useMemo(
+    () => dialogList.find((session) => session.id === conversationId),
+    [conversationId, dialogList],
+  );
+  const loadedSession =
+    currentConversation.id === conversationId ? currentConversation : undefined;
+  const currentConversationName =
+    selectedSession?.name || loadedSession?.name || t('chat.newConversation');
+  const readOnly = !!(
+    selectedSession?.external_mcp || loadedSession?.external_mcp
+  );
 
   // The URL is the single source of truth for which conversation is open:
   // card clicks, "+" and the temp→real id swap after the first send all land
@@ -67,7 +72,7 @@ export default function Chat() {
     };
   }, [conversationId, isNew, fetchSessionManually]);
 
-  if (isDebugMode) {
+  if (isDebugMode && !readOnly) {
     return (
       <section
         className="pt-5 pb-14 h-[100vh] flex flex-col"
@@ -125,6 +130,7 @@ export default function Chat() {
                       <Button
                         variant="ghost"
                         onClick={switchDebugMode}
+                        disabled={readOnly}
                         data-testid="chat-detail-multimodel-toggle"
                       >
                         <LucideArrowUpRight />
@@ -134,7 +140,10 @@ export default function Chat() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="flex-1 p-0 min-h-0">
-                  <SingleChatBox conversation={currentConversation} />
+                  <SingleChatBox
+                    conversation={currentConversation}
+                    readOnly={readOnly}
+                  />
                 </CardContent>
               </Card>
 

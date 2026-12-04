@@ -28,6 +28,7 @@ type ServiceConnector struct {
 	listDatasets func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error)
 	listChats    func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error)
 	retrieval    func(ctx context.Context, req RetrievalRequest) (string, error)
+	ask          func(ctx context.Context, req AskRequest) (json.RawMessage, error)
 }
 
 // NewServiceConnector creates a ServiceConnector.
@@ -37,11 +38,13 @@ func NewServiceConnector(
 	listDatasetsFunc func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error),
 	listChatsFunc func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error),
 	retrievalFunc func(ctx context.Context, req RetrievalRequest) (string, error),
+	askFunc func(ctx context.Context, req AskRequest) (json.RawMessage, error),
 ) *ServiceConnector {
 	return &ServiceConnector{
 		listDatasets: listDatasetsFunc,
 		listChats:    listChatsFunc,
 		retrieval:    retrievalFunc,
+		ask:          askFunc,
 	}
 }
 
@@ -99,4 +102,8 @@ func listText(data []map[string]any, chats bool) (string, error) {
 
 func (c *ServiceConnector) Retrieval(ctx context.Context, req RetrievalRequest) (string, error) {
 	return c.retrieval(ctx, req)
+}
+
+func (c *ServiceConnector) Ask(ctx context.Context, req AskRequest) (json.RawMessage, error) {
+	return c.ask(ctx, req)
 }

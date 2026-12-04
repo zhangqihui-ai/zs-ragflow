@@ -83,11 +83,14 @@ export function formatIsoDateTime(timestamp_ms: number): string {
   return dayjs(timestamp_ms).format('YYYY-MM-DDTHH:mm:ssZ');
 }
 
-export function formatDateToLocal(date: ConfigType) {
+export function formatDateToLocal(
+  date: ConfigType,
+  format = 'DD/MM/YYYY HH:mm:ss',
+) {
   if (!date) {
     return '';
   }
-  return dayjs(date).format('DD/MM/YYYY HH:mm:ss');
+  return dayjs(date).format(format);
 }
 
 export function formatSecondsToHumanReadable(seconds: number): string {

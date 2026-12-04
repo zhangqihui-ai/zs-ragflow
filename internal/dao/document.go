@@ -135,6 +135,15 @@ type DocumentListOptions struct {
 	Limit              int
 }
 
+// ListNamesByDataset returns a bounded sample of distinct active document names.
+func (dao *DocumentDAO) ListNamesByDataset(ctx context.Context, db *gorm.DB, datasetID string, limit int) ([]string, error) {
+	var names []string
+	err := db.WithContext(ctx).Model(&entity.Document{}).
+		Where("kb_id = ? AND status = ? AND name <> ?", datasetID, entity.StatusValid, "").
+		Distinct("name").Order("name ASC").Limit(limit).Pluck("name", &names).Error
+	return names, err
+}
+
 // ListByKBID list documents by knowledge base ID
 func (dao *DocumentDAO) ListByKBID(ctx context.Context, db *gorm.DB, kbID, keywords string, offset, limit int) ([]*entity.DocumentListItem, int64, error) {
 	return dao.ListByKBIDWithOptions(ctx, db, DocumentListOptions{

@@ -250,6 +250,37 @@ func TestMigrateConversationReferenceMetadata(t *testing.T) {
 	}
 }
 
+func TestChatSessionTurnRollbackPreservesHistory(t *testing.T) {
+	db := setupConversationHistoryMigrationDB(t, false)
+	insertConversation(t, db, "conversation", "session")
+	d := NewChatSessionDAO()
+	question := map[string]interface{}{"id": "turn", "role": "user", "content": "question"}
+	answer := map[string]interface{}{"id": "turn", "role": "assistant", "content": "answer"}
+	save := func(questionID string) error {
+		return d.UpdateByID(t.Context(), db, "session", map[string]interface{}{
+			"history_update": ConversationHistoryUpdate{Question: question, Message: answer, QuestionID: questionID},
+		})
+	}
+	if err := save("missing"); err == nil {
+		t.Fatal("expected the answer insert to fail")
+	}
+	var count int64
+	if err := db.Table(conversationMessageTable).Where("conversation_id = ?", "session").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("failed turn left %d messages, count error: %v", count, err)
+	}
+	if err := save("turn"); err != nil {
+		t.Fatal(err)
+	}
+	var messages []entity.ConversationMessage
+	if err := db.Table(conversationMessageTable).Where("conversation_id = ?", "session").Order("position").Find(&messages).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 || messages[0].Role == nil || *messages[0].Role != "user" ||
+		messages[1].Role == nil || *messages[1].Role != "assistant" {
+		t.Fatalf("saved messages: %+v", messages)
+	}
+}
+
 func TestMessageReferencePersistenceAndProjection(t *testing.T) {
 	for _, table := range []string{conversationMessageTable, apiConversationMessageTable} {
 		t.Run(table, func(t *testing.T) {

@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils';
 import { useDataSourceInfo } from '@/pages/user-setting/data-source/constant';
 import { useGetKnowledgeSearchParams } from '@/hooks/route-hook';
 import { IDataSourceInfoMap } from '@/pages/user-setting/data-source/interface';
-import { formatDate, formatSecondsToHumanReadable } from '@/utils/date';
+import { formatDateToLocal, formatSecondsToHumanReadable } from '@/utils/date';
 import {
   ColumnDef,
   ColumnFiltersState,
@@ -174,7 +174,7 @@ export const getFileLogsTableColumns = (
       },
       cell: ({ row }) => (
         <div className="text-text-primary">
-          {formatDate(row.original.process_begin_at)}
+          {formatDateToLocal(row.original.process_begin_at)}
         </div>
       ),
     },
@@ -272,7 +272,7 @@ export const getDatasetLogsTableColumns = (
       },
       cell: ({ row }) => (
         <div className="text-text-primary">
-          {formatDate(row.original.process_begin_at)}
+          {formatDateToLocal(row.original.process_begin_at)}
         </div>
       ),
     },
@@ -359,7 +359,7 @@ const FileLogsTable: FC<FileLogsTableProps> = ({
       source: row.original.source_from,
       task: row.original?.task_type,
       status: row.original.status as RunningStatus,
-      startDate: formatDate(row.original.process_begin_at),
+      startDate: formatDateToLocal(row.original.process_begin_at),
       duration: formatSecondsToHumanReadable(
         row.original.process_duration || 0,
       ),

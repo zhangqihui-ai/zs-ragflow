@@ -61,7 +61,11 @@ const DocumentPreview = function ({
       )}
       {['doc', 'docx'].indexOf(fileType) > -1 && (
         <section>
-          <DocPreviewer className={className} url={url} />
+          <DocPreviewer
+            className={className}
+            url={url}
+            selectedText={selectedText}
+          />
         </section>
       )}
       {['txt', 'json'].indexOf(fileType) > -1 && (

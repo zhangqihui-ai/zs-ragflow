@@ -41,11 +41,12 @@ const (
 // ConversationHistoryOptions selects message payloads needed by the caller.
 // The zero value loads history without answer details.
 type ConversationHistoryOptions struct {
-	NoHistory        bool
-	IncludeReference bool
-	IncludePrompt    bool
-	IncludeUsage     bool
-	IncludeElapsedMs bool
+	IncludeOwnMCPSessions bool
+	NoHistory             bool
+	IncludeReference      bool
+	IncludePrompt         bool
+	IncludeUsage          bool
+	IncludeElapsedMs      bool
 }
 
 // historyModel returns the typed row model for a history child table. History
@@ -79,8 +80,10 @@ type conversationHistoryRow struct {
 
 // ConversationHistoryUpdate changes only the addressed turn, never synchronizing
 // historical payloads. QuestionID places an answer in its question's reserved slot.
+// Question appends the question in the same transaction as the answer.
 type ConversationHistoryUpdate struct {
 	Message           map[string]interface{}
+	Question          map[string]interface{}
 	QuestionID        string
 	DeleteMessageID   string
 	FeedbackMessageID string
@@ -144,6 +147,11 @@ func updateConversationHistory(ctx context.Context, db *gorm.DB, messageTable, c
 	}
 	if update.Message == nil {
 		return nil
+	}
+	if update.Question != nil {
+		if err := updateConversationHistory(ctx, db, messageTable, conversationID, ConversationHistoryUpdate{Message: update.Question}); err != nil {
+			return err
+		}
 	}
 	var fields entity.ConversationMessageFields
 	if update.Message != nil {

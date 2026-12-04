@@ -17,6 +17,8 @@
 const webAPI = `/v1`;
 const restAPIv1 = `/api/v1`;
 export const OpenAIChatApiPath = `${restAPIv1}/openai`;
+export const publishedChatMcpPath = (chatId: string) =>
+  `${restAPIv1}/mcp/chat/${encodeURIComponent(chatId)}`;
 
 export { restAPIv1, webAPI };
 
@@ -301,9 +303,13 @@ const apiEndpoints = {
   createChat: `${restAPIv1}/chats`,
   listChats: `${restAPIv1}/chats`,
   getChat: (chatId: string) => `${restAPIv1}/chats/${chatId}`,
+  chatMcpPublication: (chatId: string) =>
+    `${restAPIv1}/chats/${encodeURIComponent(chatId)}/mcp`,
   getAgenticRagConfig: (chatId: string) =>
     `${restAPIv1}/chats/${chatId}/agentic-rag`,
   updateChat: (chatId: string) => `${restAPIv1}/chats/${chatId}`,
+  generateChatDescription: (chatId: string) =>
+    `${restAPIv1}/chats/${chatId}/description/generate`,
   patchChat: (chatId: string) => `${restAPIv1}/chats/${chatId}`,
   deleteChat: (chatId: string) => `${restAPIv1}/chats/${chatId}`,
   bulkDeleteChats: `${restAPIv1}/chats`,

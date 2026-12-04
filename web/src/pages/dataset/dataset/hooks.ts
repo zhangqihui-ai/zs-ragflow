@@ -2,7 +2,7 @@ import { useSetModalState } from '@/hooks/common-hooks';
 import { useFetchDocumentsByIds } from '@/hooks/use-document-request';
 import { IDocumentInfo } from '@/interfaces/database/document';
 import { useGetKnowledgeSearchParams } from '@/hooks/route-hook';
-import { formatDate, formatSecondsToHumanReadable } from '@/utils/date';
+import { formatDateToLocal, formatSecondsToHumanReadable } from '@/utils/date';
 import { formatBytes } from '@/utils/file-util';
 import { useQuery } from '@tanstack/react-query';
 import { RunningStatus } from '@/constants/knowledge';
@@ -121,9 +121,9 @@ export const useShowLog = (documents: IDocumentInfo[]) => {
         fileType: source?.suffix,
         uploadedBy: source?.nickname,
         fileName: source?.name,
-        uploadDate: formatDate(source.create_date),
+        uploadDate: formatDateToLocal(source.create_date),
         fileSize: formatBytes(source.size || 0),
-        processBeginAt: formatDate(source.process_begin_at),
+        processBeginAt: formatDateToLocal(source.process_begin_at),
         chunkNumber: source.chunk_count,
         duration: formatSecondsToHumanReadable(source.process_duration || 0),
         status: getDocumentRunningStatus(source),

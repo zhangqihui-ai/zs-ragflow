@@ -58,6 +58,7 @@ type Chat struct {
 	KBIDs                  JSONSlice `gorm:"column:kb_ids;type:longtext;not null" json:"kb_ids"`
 	Status                 *string   `gorm:"column:status;size:1;index" json:"status,omitempty"`
 	OperatorPermission     int32     `gorm:"-" json:"operator_permission,omitempty"`
+	MCPPublicationID       *string   `gorm:"column:mcp_publication_id;size:32" json:"-"`
 	BaseModel
 }
 
@@ -81,6 +82,7 @@ type ChatSession struct {
 	Name     *string         `gorm:"column:name;size:255;index" json:"name,omitempty"`
 	Message  json.RawMessage `gorm:"-" json:"message,omitempty"`
 	UserID   *string         `gorm:"column:user_id;size:255;index" json:"user_id,omitempty"`
+	MCPScope *string         `gorm:"column:mcp_scope;size:64" json:"-"`
 	BaseModel
 }
 

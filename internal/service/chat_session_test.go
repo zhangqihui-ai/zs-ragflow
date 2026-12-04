@@ -1765,7 +1765,7 @@ func drainResults(events []AsyncChatResult) <-chan AsyncChatResult {
 func TestAccumulateNonStreamAnswer_MetadataFromFinalEventOnly(t *testing.T) {
 	// Intermediate events carry conflicting metadata; the response must
 	// reflect only the final event's values.
-	ans := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
+	ans, _ := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
 		{Answer: "partial ", AudioBinary: "intermediate-audio", Prompt: "intermediate-prompt", CreatedAt: 111},
 		{Answer: "answer", Final: true, AudioBinary: "final-audio", Prompt: "final-prompt", CreatedAt: 222},
 	}))
@@ -1786,7 +1786,7 @@ func TestAccumulateNonStreamAnswer_MetadataFromFinalEventOnly(t *testing.T) {
 func TestAccumulateNonStreamAnswer_FinalEventOmitsMetadata(t *testing.T) {
 	// The final event omits metadata; it must be assigned as-is (nil/zero)
 	// rather than leaking values from intermediate events.
-	ans := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
+	ans, _ := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
 		{Answer: "partial ", AudioBinary: "intermediate-audio", Prompt: "intermediate-prompt", CreatedAt: 111},
 		{Answer: "full answer", Final: true},
 	}))
@@ -1802,7 +1802,7 @@ func TestAccumulateNonStreamAnswer_FinalEventOmitsMetadata(t *testing.T) {
 }
 
 func TestAccumulateNonStreamAnswer_AccumulatesDeltasUntilFinal(t *testing.T) {
-	ans := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
+	ans, _ := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
 		{Answer: "Hello, "},
 		{Answer: "world"},
 	}))

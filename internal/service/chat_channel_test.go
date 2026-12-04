@@ -406,13 +406,13 @@ func TestGetOrCreateForChannelTruncatesLongFirstQuery(t *testing.T) {
 		t.Fatal("expected a session name")
 	}
 	name := *session.Name
-	if utf8.RuneCountInString(name) != channelSessionNameMaxRunes {
-		t.Fatalf("expected %d runes, got %d", channelSessionNameMaxRunes, utf8.RuneCountInString(name))
+	if utf8.RuneCountInString(name) != chatSessionNameMaxRunes {
+		t.Fatalf("expected %d runes, got %d", chatSessionNameMaxRunes, utf8.RuneCountInString(name))
 	}
 	if !strings.HasPrefix(name, "(channel: 客服) ") {
 		t.Fatalf("expected the channel prefix to survive, got %q", name)
 	}
-	wantPrefix := "(channel: 客服) " + string([]rune(query)[:channelSessionNameMaxRunes-utf8.RuneCountInString("(channel: 客服) ")])
+	wantPrefix := "(channel: 客服) " + string([]rune(query)[:chatSessionNameMaxRunes-utf8.RuneCountInString("(channel: 客服) ")])
 	if name != wantPrefix {
 		t.Fatalf("unexpected truncated name: %q", name)
 	}

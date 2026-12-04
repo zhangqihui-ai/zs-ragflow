@@ -15,6 +15,30 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestChatSessionHistoryQueryIncludesMCPOnlyWithLoginToken(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		authMethod any
+		includeMCP bool
+	}{
+		{name: "login token", authMethod: false, includeMCP: true},
+		{name: "API key", authMethod: true},
+		{name: "unspecified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/?include_mcp_sessions=true", nil)
+			if tc.authMethod != nil {
+				c.Set("auth_via_api_token", tc.authMethod)
+			}
+			options, err := chatSessionHistoryQuery(c)
+			if err != nil || options.IncludeOwnMCPSessions != tc.includeMCP {
+				t.Fatalf("options=%+v err=%v", options, err)
+			}
+		})
+	}
+}
+
 func TestChatSessionHandlerUpdateMessageFeedback_RejectsEmptyBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

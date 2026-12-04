@@ -9,3 +9,9 @@ export interface IAskRequestBody {
   kb_ids: string[];
   search_id?: string;
 }
+
+export interface IGenerateChatDescriptionRequest {
+  name: string;
+  dataset_ids: string[];
+  language?: string;
+}

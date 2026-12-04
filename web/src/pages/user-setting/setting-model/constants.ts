@@ -65,7 +65,7 @@ export const ProviderGroups = [
   {
     id: 'custom',
     labelKey: 'setting.providerGroupCustom',
-    names: [LLMFactory.OpenAiAPICompatible],
+    names: [LLMFactory.OpenAiAPICompatible, LLMFactory.NewAPI],
   },
 ] as const;
 

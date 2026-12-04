@@ -29,6 +29,7 @@ import {
 import {
   IAskRequestBody,
   IFeedbackRequestBody,
+  IGenerateChatDescriptionRequest,
 } from '@/interfaces/request/chat';
 import i18n from '@/locales/config';
 import { useGetSharedChatSearchParams } from '@/pages/next-chats/hooks/use-send-shared-message';
@@ -76,6 +77,76 @@ export const AgenticRagKeys = {
   config: (chatId?: string) =>
     [...AgenticRagKeys.all, 'config', chatId] as const,
 };
+
+const ChatMcpKeys = {
+  publication: (chatId: string) => ['chatMcpPublication', chatId] as const,
+};
+
+export function useChatMcpPublication(chatId: string) {
+  const queryClient = useQueryClient();
+  const queryKey = ChatMcpKeys.publication(chatId);
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await chatService.getChatMcpPublication(
+        {
+          url: api.chatMcpPublication(chatId),
+          signal,
+          skipGlobalErrorNotification: true,
+        },
+        true,
+      );
+      if (data.code !== 0 || typeof data.data?.published !== 'boolean') {
+        throw new Error(data.message);
+      }
+      return data.data.published as boolean;
+    },
+  });
+  const mutation = useMutation({
+    mutationFn: async (published: boolean) => {
+      const update = published
+        ? chatService.publishChatMcp
+        : chatService.revokeChatMcp;
+      const { data } = await update(
+        {
+          url: api.chatMcpPublication(chatId),
+          skipGlobalErrorNotification: true,
+        },
+        true,
+      );
+      if (data.code !== 0 || typeof data.data?.published !== 'boolean') {
+        throw new Error(data.message);
+      }
+      return data.data.published as boolean;
+    },
+    onSuccess: (published) => queryClient.setQueryData(queryKey, published),
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+  });
+  const { mutate, isPending: isSaving, isError: saveFailed } = mutation;
+  return {
+    published: data,
+    isPending,
+    isError,
+    refetch,
+    isSaving,
+    saveFailed,
+    update: mutate,
+  };
+}
+
+export function useGenerateChatDescription(chatId?: string) {
+  return useMutation({
+    mutationFn: async (body: IGenerateChatDescriptionRequest) => {
+      if (!chatId) return undefined;
+      const { data } = await chatService.generateChatDescription(
+        { url: api.generateChatDescription(chatId), data: body },
+        true,
+      );
+      return data.code === 0 ? (data.data.description as string) : undefined;
+    },
+  });
+}
 
 export const ChatSessionKeys = {
   all: [ChatApiAction.FetchSessionList] as const,
@@ -340,7 +411,14 @@ export const useFetchSessionList = () => {
     enabled: !!id,
     fetchPage: async (params) => {
       const { data } = await chatService.listSessions(
-        { chatId: id, params: { ...params, include_history: false } },
+        {
+          chatId: id,
+          params: {
+            ...params,
+            include_history: false,
+            include_mcp_sessions: true,
+          },
+        },
         true,
       );
       return { items: data?.data ?? [], total: data?.total ?? 0 };
@@ -376,7 +454,11 @@ export function useFetchSessionManually() {
       const { data } = await chatService.getSession(
         {
           url: api.getSession(chatId!, sessionId),
-          params: { include_reference: true, include_prompt: true },
+          params: {
+            include_reference: true,
+            include_prompt: true,
+            include_mcp_sessions: true,
+          },
         },
         true,
       );

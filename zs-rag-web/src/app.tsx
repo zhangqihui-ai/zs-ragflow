@@ -57,8 +57,8 @@ function NavLink({ item, children, active }: { item: Destination; children?: Rea
   );
 }
 
-function SidebarAccount({ hasSession, settingsActive }: { hasSession: boolean; settingsActive: boolean }) {
-  const [profile, setProfile] = useState<AccountProfile>();
+function useAccountProfile(hasSession: boolean) {
+  const [profile, setProfile] = useState<AccountProfile | null>();
 
   useEffect(() => {
     const token = hasSession ? readSession() : undefined;
@@ -73,7 +73,9 @@ function SidebarAccount({ hasSession, settingsActive }: { hasSession: boolean; s
       controller = request;
       api<AccountProfile>('/api/v1/users/me', { signal: request.signal }, token).then((user) => {
         if (!request.signal.aborted) setProfile(user);
-      }).catch(() => {});
+      }).catch(() => {
+        if (!request.signal.aborted) setProfile((current) => current ?? null);
+      });
     }
     function handleProfileUpdate(event: MessageEvent) {
       if (event.origin === location.origin && event.data?.type === 'zs-account-profile-updated') refreshProfile();
@@ -87,6 +89,14 @@ function SidebarAccount({ hasSession, settingsActive }: { hasSession: boolean; s
     };
   }, [hasSession]);
 
+  return profile;
+}
+
+function SidebarAccount({ hasSession, settingsActive, profile }: {
+  hasSession: boolean;
+  settingsActive: boolean;
+  profile?: AccountProfile;
+}) {
   const name = accountName(profile);
   const role = profile?.id ? profile.is_superuser ? '管理员' : '普通用户' : '—';
   return (
@@ -190,6 +200,7 @@ export function App() {
   const menuToggle = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLElement>(null);
   const { data, refresh, hasSession } = useDashboard(period, !isDatasetsPage && !isSettingsPage && !isDatasetDetail && !library);
+  const accountProfile = useAccountProfile(hasSession);
   const loggedIn = data.status === 'live';
   const hasData = data.status === 'live' || data.status === 'demo';
 
@@ -310,7 +321,7 @@ export function App() {
             </div>
           ))}
         </nav>
-        <SidebarAccount hasSession={hasSession} settingsActive={isSettingsPage && !management} />
+        <SidebarAccount hasSession={hasSession} settingsActive={isSettingsPage && !management} profile={accountProfile ?? undefined} />
       </aside>
       <div className="main-shell">
         <header className="toolbar">
@@ -350,7 +361,8 @@ export function App() {
           ) : <div hidden={showDatasetBreadcrumb}><ThemeControl /></div>}
         </header>
         {keepList && <div hidden={!isDatasetsPage}>
-          <DatasetsPage key={datasetListRevision} active={isDatasetsPage} detailHref={datasetFiles} onOpen={navigate} modelsHref={settingsPath + '/model'} />
+          <DatasetsPage key={datasetListRevision} active={isDatasetsPage} profile={accountProfile}
+            detailHref={datasetFiles} onOpen={navigate} modelsHref={settingsPath + '/model'} />
         </div>}
         {isSettingsPage ? <SettingsShell key={workspaceRevision} onNavigate={setRoute} /> : isDatasetDetail || library ? (
           <DatasetContentShell key={workspaceRevision} title={library?.label ?? '知识库详情'} onNavigate={setRoute} onDatasetTitle={setDatasetTitle} />

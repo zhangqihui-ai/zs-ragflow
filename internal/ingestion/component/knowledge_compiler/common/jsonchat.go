@@ -3,8 +3,11 @@ package common
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -92,7 +95,7 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 			// with a fresh LLM call.
 			lastErr = err
 		} else {
-			result, parseErr := parseJSONOutput(resp, req.JSONOutput, attempt)
+			result, parseErr := parseJSONOutput(ctx, resp, req.JSONOutput, attempt)
 			if parseErr == nil {
 				if message, ok := failureReporter.RecoveryMessage(attempt + 1); ok {
 					runtime.ReportProgressMessage(ctx, "Compiler", message)
@@ -128,15 +131,15 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 	return nil, lastErr
 }
 
-func parseJSONOutput(resp *ChatResponse, output *JSONOutput, attempt int) (map[string]any, error) {
+func parseJSONOutput(ctx context.Context, resp *ChatResponse, output *JSONOutput, attempt int) (map[string]any, error) {
 	if resp == nil {
-		return nil, fmt.Errorf("knowledge_compiler: LLM returned no JSON response")
+		return nil, fmt.Errorf("%w: LLM returned no JSON response", ErrInvalidJSONReply)
 	}
 	if resp.Refused || resp.FinishReason == "content_filter" {
-		return nil, fmt.Errorf("knowledge_compiler: LLM refused JSON extraction")
+		return nil, ErrJSONExtractionRefused
 	}
 	if resp.FinishReason == "length" {
-		return nil, fmt.Errorf("knowledge_compiler: LLM JSON output was truncated (finish_reason=length)")
+		return nil, fmt.Errorf("%w (finish_reason=length)", ErrTruncatedJSONReply)
 	}
 	content := appcommon.StripThinkTrailing(resp.Content)
 	candidates := jsonCandidates(content)
@@ -151,12 +154,113 @@ func parseJSONOutput(resp *ChatResponse, output *JSONOutput, attempt int) (map[s
 				zap.Int("attempt", attempt), zap.Int("candidate", i), zap.Int("len", len(candidate)), zap.Error(err))
 			continue
 		}
-		if output != nil && output.validator.Validate(result) != nil {
-			return nil, fmt.Errorf("knowledge_compiler: LLM JSON output does not match the %s schema", output.Name)
+		if output != nil {
+			if err := output.validator.Validate(result); err != nil {
+				captureJSONMismatch(ctx, output, resp, attempt+1, err)
+				return nil, &JSONSchemaError{Stage: output.Name, Detail: err}
+			}
 		}
 		return result, nil
 	}
-	return nil, fmt.Errorf("knowledge_compiler: LLM response is not parseable JSON (%d bytes)", len(resp.Content))
+	return nil, fmt.Errorf("%w (%d bytes): LLM response is not parseable JSON", ErrInvalidJSONReply, len(resp.Content))
+}
+
+var (
+	ErrInvalidJSONReply      = errors.New("knowledge_compiler: invalid JSON reply")
+	ErrTruncatedJSONReply    = errors.New("knowledge_compiler: LLM JSON output was truncated")
+	ErrJSONExtractionRefused = errors.New("knowledge_compiler: LLM refused JSON extraction")
+	ErrCompilerModelConfig   = errors.New("knowledge_compiler: model configuration error")
+)
+
+// JSONSchemaError carries the validator's details separately from the summary.
+type JSONSchemaError struct {
+	Stage  string
+	Detail error
+}
+
+func (e *JSONSchemaError) Error() string {
+	return fmt.Sprintf("knowledge_compiler: LLM JSON output does not match the %s schema", e.Stage)
+}
+
+// GraphJSONAttempt runs one graph extraction call so the batch can select its
+// recovery policy. Reject incomplete JSON before repair can drop its tail.
+func GraphJSONAttempt(ctx context.Context, chat ChatInvoker, req ChatRequest, attempt int) (map[string]any, error) {
+	req.JSONMode, req.DisableRetry = true, true
+	resp, err := chat.Chat(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if resp != nil && !resp.Refused && resp.FinishReason != "content_filter" {
+		if resp.FinishReason == "length" || incompleteJSON(resp.Content) {
+			err := ErrTruncatedJSONReply
+			if resp.FinishReason != "" {
+				err = fmt.Errorf("%w (finish_reason=%s)", err, resp.FinishReason)
+			}
+			if req.JSONOutput != nil {
+				captureJSONMismatch(ctx, req.JSONOutput, resp, attempt, err)
+			}
+			return nil, err
+		}
+	}
+	return parseJSONOutput(ctx, resp, req.JSONOutput, attempt-1)
+}
+
+func incompleteJSON(content string) bool {
+	content = appcommon.StripThinkTrailing(content)
+	if fenced := fencedJSONRE.FindStringSubmatch(content); len(fenced) == 2 {
+		content = fenced[1]
+	}
+	content = strings.TrimSpace(content)
+	start := strings.IndexByte(content, '{')
+	if strings.HasPrefix(content, "[") {
+		start = 0
+	}
+	if start < 0 {
+		return false
+	}
+	var raw json.RawMessage
+	return errors.Is(json.NewDecoder(strings.NewReader(content[start:])).Decode(&raw), io.ErrUnexpectedEOF)
+}
+
+type jsonMismatchCaptureKey struct{}
+
+type jsonMismatchCapture struct {
+	path  string
+	batch int
+}
+
+// WithJSONMismatchCapture records the batch number in the one-shot diagnostic.
+func WithJSONMismatchCapture(ctx context.Context, path string, batch int) context.Context {
+	return context.WithValue(ctx, jsonMismatchCaptureKey{}, jsonMismatchCapture{path: path, batch: batch})
+}
+
+func captureJSONMismatch(ctx context.Context, output *JSONOutput, resp *ChatResponse, attempt int, validationErr error) {
+	capture, ok := ctx.Value(jsonMismatchCaptureKey{}).(jsonMismatchCapture)
+	if !ok || output.Name != "graph_entities" {
+		return
+	}
+	file, err := os.OpenFile(capture.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if os.IsExist(err) {
+		return
+	}
+	if err == nil {
+		err = json.NewEncoder(file).Encode(map[string]any{
+			"stage": output.Name, "schema": output.Schema, "batch": capture.batch, "attempt": attempt,
+			"finish_reason": resp.FinishReason, "validation_error": validationErr.Error(), "content": resp.Content,
+		})
+		closeErr := file.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(capture.path)
+		}
+	}
+	if err != nil {
+		appcommon.WarnCtx(ctx, "Compiler JSON mismatch capture failed", zap.Error(err))
+		return
+	}
+	runtime.ReportProgressMessage(ctx, "Compiler", "Captured graph entity JSON mismatch for diagnostics")
 }
 
 // RepairJSONText extracts and repairs a JSON object or array from an LLM response.

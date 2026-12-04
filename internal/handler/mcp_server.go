@@ -18,14 +18,19 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/mcp"
 	"ragflow/internal/permission"
+	permissionresponse "ragflow/internal/permission/response"
 	"ragflow/internal/server/config"
 	"ragflow/internal/service"
 	dataset "ragflow/internal/service/dataset"
@@ -34,14 +39,19 @@ import (
 // MCPServerHandler handles MCP protocol requests (JSON-RPC over HTTP).
 // It exposes RAGFlow capabilities as MCP tools to external AI clients.
 type MCPServerHandler struct {
+	chats            *service.ChatService
+	sessions         *service.ChatSessionService
 	listDatasetsFunc func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error)
 	listChatsFunc    func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error)
 	retrievalFunc    func(ctx context.Context, req mcp.RetrievalRequest) (string, error)
+	askFunc          func(ctx context.Context, req mcp.AskRequest) (json.RawMessage, error)
 }
 
 // NewMCPServerHandler shares the service callbacks between API and standalone transports.
-func NewMCPServerHandler(ds *dataset.DatasetService, chats *service.ChatService) *MCPServerHandler {
+func NewMCPServerHandler(ds *dataset.DatasetService, chats *service.ChatService, sessions *service.ChatSessionService) *MCPServerHandler {
 	return &MCPServerHandler{
+		chats:    chats,
+		sessions: sessions,
 		listDatasetsFunc: func(ctx context.Context, page, pageSize int, orderby string, desc bool) ([]map[string]interface{}, int64, error) {
 			return mcpListDatasets(ctx, ds, page, pageSize, orderby, desc)
 		},
@@ -51,12 +61,19 @@ func NewMCPServerHandler(ds *dataset.DatasetService, chats *service.ChatService)
 		retrievalFunc: func(ctx context.Context, req mcp.RetrievalRequest) (string, error) {
 			return mcpRetrieval(ctx, ds, req)
 		},
+		askFunc: func(ctx context.Context, req mcp.AskRequest) (json.RawMessage, error) {
+			result, err := sessions.Ask(ctx, req.ChatID, req.SessionID, req.Question)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
+		},
 	}
 }
 
 func (h *MCPServerHandler) newTransport(resolveUser func(context.Context, string) (string, error), opts mcp.Options) *mcp.Handler {
 	return mcp.NewHandler(resolveUser, func() mcp.Connector {
-		return mcp.NewServiceConnector(h.listDatasetsFunc, h.listChatsFunc, h.retrievalFunc)
+		return mcp.NewServiceConnector(h.listDatasetsFunc, h.listChatsFunc, h.retrievalFunc, h.askFunc)
 	}, opts)
 }
 
@@ -96,13 +113,103 @@ func (h *MCPServerHandler) NewStandalone(ctx context.Context, auth *AuthHandler,
 // @Produce json
 // @Router /api/v1/mcp [post]
 func (h *MCPServerHandler) HandleMCP(c *gin.Context) {
+	h.handleAPI(c, mcp.Options{StreamableHTTP: true, JSONResponse: true})
+}
+
+// HandleQuestionAnsweringMCP exposes the assistant directory and question answering.
+// @Summary Question answering MCP endpoint (JSON-RPC over HTTP)
+// @Tags mcp
+// @Accept json
+// @Produce json
+// @Router /api/v1/mcp/chat [post]
+func (h *MCPServerHandler) HandleQuestionAnsweringMCP(c *gin.Context) {
+	h.handleAPI(c, mcp.Options{StreamableHTTP: true, JSONResponse: true, QuestionAnsweringOnly: true})
+}
+
+// PublishedMCPKeyAuth accepts a workspace API key for a single-assistant MCP endpoint.
+func (h *AuthHandler) PublishedMCPKeyAuth(c *gin.Context) {
+	header := c.GetHeader("Authorization")
+	fields := strings.Fields(header)
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	identity, code, err := h.userService.ResolveAPIToken(c.Request.Context(), header)
+	if err != nil || code != common.CodeSuccess || identity == nil || identity.User == nil || identity.APIToken == nil {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	if (identity.APIToken.DialogID != nil && *identity.APIToken.DialogID != "") ||
+		!billingAllowsAPIToken(c.Request.Context(), identity.TenantID) {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	setAuthIdentity(c, identity)
+	c.Request.Header.Set("Authorization", "Bearer "+fields[1])
+	c.Next()
+}
+
+// HandlePublishedChatMCP serves only the assistant identified by the route.
+func (h *MCPServerHandler) HandlePublishedChatMCP(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	ctx := c.Request.Context()
+	chatID := c.Param("chat_id")
+	publication, err := h.chats.ResolvePublishedChatMCP(ctx, chatID, mcp.Credential(c.Request.Header))
+	if err != nil {
+		common.Respond(c, http.StatusNotFound, common.CodeNotFound, nil, "Published assistant not found")
+		return
+	}
+	h.handleAPI(c, mcp.Options{
+		StreamableHTTP: true,
+		JSONResponse:   true,
+		PublishedAssistant: &mcp.PublishedAssistant{
+			Name:        publication.Name,
+			Description: publication.Description,
+			Ask: func(ctx context.Context, req mcp.PublishedAskRequest) (json.RawMessage, error) {
+				result, err := h.sessions.AskPublished(ctx, chatID, req.SessionID, req.Question, publication.SessionScope)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(result)
+			},
+		},
+	})
+}
+
+// ChatMCPPublication reads or changes the publication for a managed assistant.
+func (h *MCPServerHandler) ChatMCPPublication(c *gin.Context) {
+	ctx, chatID := c.Request.Context(), c.Param("chat_id")
+	var published bool
+	var err error
+	if c.Request.Method == http.MethodGet {
+		published, err = h.chats.ChatMCPPublication(ctx, chatID)
+	} else {
+		published, err = h.chats.SetChatMCPPublication(ctx, chatID, c.Request.Method == http.MethodPut)
+	}
+	if err != nil {
+		code, normalizedErr := permissionresponse.NormalizeHidden(err)
+		common.RespondError(c, code, normalizedErr.Error())
+		return
+	}
+	common.RespondSuccess(c, gin.H{"published": published}, "success")
+}
+
+// ListPublishedEndpoints describes the MCP endpoints available to API clients.
+func (h *MCPServerHandler) ListPublishedEndpoints(c *gin.Context) {
+	common.RespondSuccess(c, []gin.H{
+		{"name": "zs-rag", "path": "/api/v1/mcp", "tools": mcp.PublishedTools(false)},
+		{"name": "zs-rag-chat", "path": "/api/v1/mcp/chat", "tools": mcp.PublishedTools(true)},
+	}, "success")
+}
+
+func (h *MCPServerHandler) handleAPI(c *gin.Context, opts mcp.Options) {
 	hdl := h.newTransport(func(ctx context.Context, _ string) (string, error) {
 		userID := permission.UserIDFromContext(ctx)
 		if userID == "" {
 			return "", permission.ErrUnauthenticated
 		}
 		return userID, nil
-	}, mcp.Options{StreamableHTTP: true, JSONResponse: true})
+	}, opts)
 	defer hdl.Close()
 	request := c.Request.Clone(c.Request.Context())
 	request.URL.Path = "/mcp"

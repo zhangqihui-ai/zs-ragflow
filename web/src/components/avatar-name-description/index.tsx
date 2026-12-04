@@ -19,6 +19,7 @@
 import { AvatarUpload } from '@/components/avatar-upload';
 import { RAGFlowFormItem } from '@/components/ragflow-form';
 import { cn } from '@/lib/utils';
+import type { ReactNode } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { EditableField } from './editable-field';
@@ -45,6 +46,7 @@ export interface AvatarNameDescriptionProps {
   nameRequired?: boolean;
   /** Whether to show edit icons */
   showEditIcons?: boolean;
+  descriptionAction?: ReactNode;
 }
 
 export function AvatarNameDescription({
@@ -58,6 +60,7 @@ export function AvatarNameDescription({
   className,
   nameRequired = true,
   showEditIcons = true,
+  descriptionAction,
 }: AvatarNameDescriptionProps) {
   const { t } = useTranslation();
   useFormContext(); // Ensure component is used within FormProvider
@@ -87,6 +90,7 @@ export function AvatarNameDescription({
             showEditIcon={showEditIcons}
             ariaLabel={descriptionLabel ?? t('common.description')}
           />
+          {descriptionAction}
         </div>
       </div>
     </div>

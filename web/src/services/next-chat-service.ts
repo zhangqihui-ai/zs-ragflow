@@ -41,6 +41,9 @@ const {
 } = api;
 
 const methods = {
+  getChatMcpPublication: { url: api.chatMcpPublication, method: 'get' },
+  publishChatMcp: { url: api.chatMcpPublication, method: 'put' },
+  revokeChatMcp: { url: api.chatMcpPublication, method: 'delete' },
   listOpenAIChatModels: {
     url: api.listOpenAIChatModels,
     method: 'get',
@@ -64,6 +67,10 @@ const methods = {
   updateChat: {
     url: updateChat,
     method: 'put',
+  },
+  generateChatDescription: {
+    url: api.generateChatDescription,
+    method: 'post',
   },
   patchChat: {
     url: patchChat,

@@ -10,9 +10,9 @@ sidebar_custom_props: {
 
 # RAGFlow MCP Tools
 
-The Go MCP runtime registers three tools. Calls run as the user selected by the endpoint's authentication mode and have a 60-second server-side timeout.
+The Go MCP runtime registers four tools. Calls run as the user selected by the endpoint's authentication mode and have a 60-second server-side timeout.
 
-## `ragflow_retrieval`
+## `zs-rag_retrieval`
 
 Retrieves relevant chunks from datasets available to the authenticated user. When `dataset_ids` is omitted or empty, RAGFlow searches all datasets that user can access.
 
@@ -37,7 +37,7 @@ The tool returns one text content item. Its text is a JSON object with:
 - `pagination`: `page`, `page_size`, `total_chunks`, and `total_pages`.
 - `query_info`: the question, similarity threshold, vector weight, keyword-search setting, and number of searched datasets.
 
-## `ragflow_list_datasets`
+## `zs-rag_list_datasets`
 
 Lists datasets available to the authenticated user in descending creation-time order.
 
@@ -48,7 +48,7 @@ Lists datasets available to the authenticated user in descending creation-time o
 
 The tool returns one text content item containing one JSON object per line. Each object contains `id`, `name`, and `description`. The text is empty when no datasets are available.
 
-## `ragflow_list_chats`
+## `zs-rag_list_chats`
 
 Lists chat assistants available to the authenticated user in descending creation-time order.
 
@@ -58,6 +58,16 @@ Lists chat assistants available to the authenticated user in descending creation
 | `page_size` | integer | No | `30` | From `1` through `100`. |
 
 The tool returns one text content item containing one JSON object per line. Each object contains `id`, `name`, and `description`. The text is empty when no chat assistants are available.
+
+## `zs-rag_ask`
+
+Runs an Agentic RAG turn using the selected chat assistant's knowledge bases and model configuration. The assistant must have a knowledge base and citations enabled. Find assistant IDs with `zs-rag_list_chats`.
+
+Send `chat_id` and `question` to start a conversation. To continue it, send the same `chat_id`, a new `question`, and the returned `session_id`.
+
+The synchronous result includes `chat_id`, `session_id`, `message_id`, Markdown `answer`, and a `citations` array in both MCP structured content and a JSON text item. Each answer marker such as `[1]` points to a citation with the same `number`. Citations include the document name, chunk ID, excerpt, and source identifiers and URL when available.
+
+Continue a conversation with the same authenticated user. Keep each caller's conversation IDs separate when sharing an API identity. Only one MCP turn may run per session at a time. Configure a client timeout that allows the tool's 60-second execution budget. The tool has no automatic retry or idempotency key.
 
 ## Tool discovery
 

@@ -25,14 +25,18 @@ const buildAzureApiKey = (values: Record<string, any>) =>
     : (values.api_key ?? '');
 
 const buildMineruApiKey = (values: Record<string, any>) => {
-  const cfg: Record<string, any> = { ...values };
-  delete cfg.instance_name;
-  cfg.mineru_delete_output = values.mineru_delete_output ? '1' : '0';
+  const cfg: Record<string, any> = {
+    mineru_apiserver: values.mineru_apiserver,
+    mineru_api_token: values.mineru_api_token,
+    mineru_backend: values.mineru_backend,
+    mineru_output_dir: values.mineru_output_dir,
+    mineru_delete_output: values.mineru_delete_output ? '1' : '0',
+  };
   if (
-    values.mineru_backend !== 'vlm-http-client' &&
-    values.mineru_backend !== 'hybrid-http-client'
+    values.mineru_backend === 'vlm-http-client' ||
+    values.mineru_backend === 'hybrid-http-client'
   ) {
-    delete cfg.mineru_server_url;
+    cfg.mineru_server_url = values.mineru_server_url;
   }
   return cfg;
 };
@@ -694,6 +698,10 @@ export const ProviderConfigMap: Record<string, ProviderConfig> = {
         options: [
           { label: 'pipeline (MinerU 3.x)', value: 'pipeline' },
           { label: 'vlm-engine (MinerU 3.x)', value: 'vlm-engine' },
+          {
+            label: 'vlm-auto-engine (MinerU 3.x)',
+            value: 'vlm-auto-engine',
+          },
           { label: 'hybrid-engine (MinerU 3.x)', value: 'hybrid-engine' },
           {
             label: 'vlm-http-client (MinerU 3.x)',

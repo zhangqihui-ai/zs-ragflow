@@ -8,6 +8,7 @@ import { useFetchChat, useGetChatSearchParams } from '@/hooks/use-chat-request';
 import { useFetchUserInfo } from '@/hooks/use-user-setting-request';
 import { IClientConversation } from '@/interfaces/database/chat';
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   useGetSendButtonDisabled,
   useSendButtonDisabled,
@@ -20,9 +21,11 @@ import { useShowInternet } from '../use-show-internet';
 
 interface IProps {
   conversation: IClientConversation;
+  readOnly?: boolean;
 }
 
-export function SingleChatBox({ conversation }: IProps) {
+export function SingleChatBox({ conversation, readOnly = false }: IProps) {
+  const { t } = useTranslation();
   const {
     value,
     virtualizer,
@@ -101,9 +104,10 @@ export function SingleChatBox({ conversation }: IProps) {
               clickDocumentButton={clickDocumentButton}
               index={i}
               isLast={(messages?.length ?? 0) - 1 === i}
-              removeMessageById={removeMessageById}
+              removeMessageById={readOnly ? undefined : removeMessageById}
               deleteDisabled={message.awaitingServerId}
-              regenerateMessage={regenerateMessage}
+              regenerateMessage={readOnly ? undefined : regenerateMessage}
+              showLikeButton={!readOnly}
               sendLoading={sendLoading}
             />
           )}
@@ -111,25 +115,31 @@ export function SingleChatBox({ conversation }: IProps) {
       </div>
 
       <div className="p-5 pt-0">
-        <NextMessageInput
-          disabled={disabled}
-          sendDisabled={sendDisabled}
-          sendLoading={sendLoading}
-          value={value}
-          resize="vertical"
-          onInputChange={handleInputChange}
-          onPressEnter={handlePressEnter}
-          conversationId={conversationId}
-          createConversationBeforeUploadDocument={
-            createConversationBeforeUploadDocument
-          }
-          stopOutputMessage={stopOutputMessage}
-          onUpload={handleUploadFile}
-          isUploading={isUploading}
-          removeFile={removeFile}
-          showReasoning
-          showInternet={showInternet}
-        />
+        {readOnly ? (
+          <p className="text-sm text-text-secondary">
+            {t('chat.externalMcpSession')} · {t('common.readOnly')}
+          </p>
+        ) : (
+          <NextMessageInput
+            disabled={disabled}
+            sendDisabled={sendDisabled}
+            sendLoading={sendLoading}
+            value={value}
+            resize="vertical"
+            onInputChange={handleInputChange}
+            onPressEnter={handlePressEnter}
+            conversationId={conversationId}
+            createConversationBeforeUploadDocument={
+              createConversationBeforeUploadDocument
+            }
+            stopOutputMessage={stopOutputMessage}
+            onUpload={handleUploadFile}
+            isUploading={isUploading}
+            removeFile={removeFile}
+            showReasoning
+            showInternet={showInternet}
+          />
+        )}
         {visible && (
           <PdfSheet
             visible={visible}

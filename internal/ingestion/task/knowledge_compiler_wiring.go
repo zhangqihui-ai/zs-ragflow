@@ -649,7 +649,7 @@ func (c *kcChatInvoker) Chat(ctx context.Context, req kc.ChatRequest) (*kc.ChatR
 	}
 	chatModel, err := c.factory.NewChatModel(permission.WithTenantID(ctx, c.tenantID), llmID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", kc.ErrCompilerModelConfig, err)
 	}
 	msgs := []models.Message{
 		{Role: "system", Content: req.SystemPrompt},

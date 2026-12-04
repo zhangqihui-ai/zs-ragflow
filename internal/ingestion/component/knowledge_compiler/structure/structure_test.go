@@ -394,7 +394,7 @@ func TestFillKnownNodes(t *testing.T) {
 
 func TestExtractHypergraphSkipsEdgesWithoutEntities(t *testing.T) {
 	chat := &graphChat{}
-	nodes, edges, err := extractHypergraph(context.Background(), common.Deps{Chat: chat}, CompileConfig{LLMID: "llm", ParserConfig: map[string]any{"entity": map[string]any{"id": "name"}}}, "node", "## Known Entities: {known_nodes}", "unrelated text")
+	nodes, edges, err := extractHypergraph(context.Background(), common.Deps{Chat: chat}, CompileConfig{LLMID: "llm", ParserConfig: map[string]any{"entity": map[string]any{"id": "name"}}}, "node", "## Known Entities: {known_nodes}", "unrelated text", nil)
 	if err != nil {
 		t.Fatalf("extractHypergraph: %v", err)
 	}

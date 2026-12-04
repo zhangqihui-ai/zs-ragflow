@@ -1,6 +1,10 @@
 import { SharedFrom } from '@/constants/chat';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { useFetchChat, usePatchChat } from '@/hooks/use-chat-request';
+import {
+  useChatMcpPublication,
+  useFetchChat,
+  usePatchChat,
+} from '@/hooks/use-chat-request';
 import chatService from '@/services/next-chat-service';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -38,9 +42,73 @@ jest.mock('@/services/next-chat-service', () => ({
 }));
 
 jest.mock('@/hooks/use-chat-request', () => ({
+  useChatMcpPublication: jest.fn(),
   useFetchChat: jest.fn(),
   usePatchChat: jest.fn(),
 }));
+
+it('publishes and revokes the current assistant from the MCP tab', async () => {
+  const update = jest.fn();
+  const state = {
+    published: false,
+    isPending: false,
+    isError: false,
+    refetch: jest.fn(),
+    isSaving: false,
+    saveFailed: false,
+    update,
+  };
+  jest.mocked(useChatMcpPublication).mockReturnValue(state);
+  const dialog = (
+    <TooltipProvider>
+      <EmbedDialog
+        visible
+        hideModal={jest.fn()}
+        token="current-chat"
+        from={SharedFrom.Chat}
+        beta="share-key"
+        isAgent={false}
+      />
+    </TooltipProvider>
+  );
+  const { rerender } = render(dialog);
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'mcp.publishTab' }), {
+    button: 0,
+    ctrlKey: false,
+  });
+  expect(useChatMcpPublication).toHaveBeenCalledWith('current-chat');
+  fireEvent.click(screen.getByRole('button', { name: 'mcp.publishChat' }));
+  expect(update).toHaveBeenCalledWith(true);
+
+  jest
+    .mocked(useChatMcpPublication)
+    .mockReturnValue({ ...state, published: true });
+  rerender(
+    <TooltipProvider>
+      <EmbedDialog
+        visible
+        hideModal={jest.fn()}
+        token="current-chat"
+        from={SharedFrom.Chat}
+        beta="share-key"
+        isAgent={false}
+      />
+    </TooltipProvider>,
+  );
+  expect(
+    screen.getByText(
+      new URL('/api/v1/mcp/chat/current-chat', location.origin).href,
+    ),
+  ).toBeVisible();
+  expect(screen.getByText(/Bearer <RAGFLOW_API_KEY>/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'mcp.revokePublication' }),
+  );
+  fireEvent.click(
+    await screen.findByTestId('confirm-delete-dialog-confirm-btn'),
+  );
+  expect(update).toHaveBeenCalledWith(false);
+});
 
 jest.mock('react-syntax-highlighter', () => ({
   Prism: ({ children }: { children?: React.ReactNode }) => (

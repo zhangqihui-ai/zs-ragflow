@@ -2,17 +2,49 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/server/config"
 	"ragflow/internal/service"
 )
+
+func TestMCPPublishedEndpoints(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	router := gin.New()
+	router.GET("/api/v1/mcp/published", (&MCPServerHandler{}).ListPublishedEndpoints)
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/mcp/published", nil))
+
+	var response struct {
+		Code int `json:"code"`
+		Data []struct {
+			Path  string `json:"path"`
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != 0 || len(response.Data) != 2 {
+		t.Fatalf("unexpected endpoint response: %s", recorder.Body.String())
+	}
+	general, chat := response.Data[0], response.Data[1]
+	if general.Path != "/api/v1/mcp" || len(general.Tools) != 4 ||
+		chat.Path != "/api/v1/mcp/chat" || len(chat.Tools) != 2 ||
+		chat.Tools[0].Name != "zs-rag_list_chats" || chat.Tools[1].Name != "zs-rag_ask" {
+		t.Fatalf("unexpected endpoint catalog: %+v", response.Data)
+	}
+}
 
 func TestStandaloneMCPIdentityAndRevocation(t *testing.T) {
 	for _, mode := range []string{"self-host", "host"} {

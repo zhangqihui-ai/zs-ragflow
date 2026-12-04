@@ -1202,6 +1202,7 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       conversations: 'Conversations',
       chatApps: 'Chat apps',
       newConversation: 'New conversation',
+      externalMcpSession: 'External MCP',
       createAssistant: 'Create an assistant',
       assistantSetting: 'Assistant settings',
       promptEngine: 'Prompt engine',
@@ -1224,6 +1225,11 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       emptyResponsePlaceholder:
         'The answer you are looking for is not found in the dataset!',
       setAnOpener: 'Opening greeting',
+      generateChatDescription: 'Generate description with AI',
+      generatingDescription: 'Generating description',
+      generateDescriptionChooseDatasets: 'Select a knowledge base first',
+      generateDescriptionDraftChanged:
+        'The settings or description changed. Generate it again.',
       setAnOpenerInitial: `Hi! I'm your assistant. What can I do for you?`,
       setAnOpenerTip: 'Set an opening greeting for users.',
       knowledgeBases: 'Datasets',
@@ -4133,6 +4139,33 @@ Important structured information may include: names, dates, locations, events, k
       mcpServers: 'MCP servers',
       mcpServer: 'MCP server',
       customizeTheListOfMcpServers: 'Customize the list of MCP servers',
+      publishedServer: 'Published MCP server',
+      publishTab: 'MCP publishing',
+      publishChat: 'Publish as MCP',
+      publishChatHelp:
+        'Publish this chat assistant for external agents. External calls use separate sessions.',
+      loadingPublication: 'Loading MCP publication status…',
+      publicationUnavailable:
+        'Could not load publication status. Check that you can manage this assistant.',
+      publicationUpdateFailed:
+        'Could not update publication status. Try again.',
+      copyChatAddress: 'Copy assistant MCP address',
+      publishedAskHelp:
+        'Send question to ask the assistant. To continue, pass the session_id returned by the previous call.',
+      revokePublication: 'Revoke publication',
+      revokePublicationHelp:
+        'Revoking stops new requests at this MCP address. Publishing again reuses the address and requires a new external session.',
+      connectionConfig: 'MCP connection JSON',
+      copyConnectionConfig: 'Copy MCP connection configuration',
+      connectionConfigHelp:
+        'Copy this configuration into your MCP client and replace the placeholder with your RAGFlow API key.',
+      publishedTools: 'Published tools',
+      loadingPublishedEndpoints: 'Loading published endpoints…',
+      publishedEndpointsUnavailable: 'Could not load the published endpoints.',
+      publishedEndpoint: {
+        'zs-rag': 'General MCP',
+        'zs-rag-chat': 'Question answering MCP',
+      },
       cachedTools: 'cached tools',
       bulkManage: 'Bulk manage',
       exitBulkManage: 'Exit bulk manage',

@@ -15,8 +15,23 @@
  */
 
 import { IMcpServerListRequestBody } from '@/interfaces/request/mcp';
-import api from '@/utils/api';
+import type { PublishedMcpEndpoint } from '@/interfaces/database/mcp-server';
+import api, { restAPIv1 } from '@/utils/api';
+import nextRequest from '@/utils/next-request';
 import request from '@/utils/request';
+
+export async function listPublishedMcpEndpoints(signal: AbortSignal) {
+  const options = { signal, skipGlobalErrorNotification: true };
+  const { data } = await nextRequest.get<{
+    code: number;
+    data?: PublishedMcpEndpoint[];
+    message?: string;
+  }>(`${restAPIv1}/mcp/published`, options);
+  if (data?.code !== 0 || !Array.isArray(data.data)) {
+    throw new Error(data?.message);
+  }
+  return data.data;
+}
 
 const mcpServerService = {
   get: (params: { mcp_id: string }) =>

@@ -154,6 +154,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 	openAIAuth := r.authHandler.OpenAIKeyAuth()
 	engine.GET("/api/v1/openai/models", openAIAuth, ToggleChat(), r.openaiChatHandler.ListChatModels)
 	engine.POST(openAIChatCompletionRoute, openAIAuth, ToggleChat(), r.openaiChatHandler.CompleteChatByName)
+	engine.POST("/api/v1/mcp/chat/:chat_id", r.authHandler.PublishedMCPKeyAuth, ToggleChat(), r.mcpServerHandler.HandlePublishedChatMCP)
 
 	apiNoAuth := engine.Group("/api/v1")
 	{
@@ -224,6 +225,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 		// Uses BetaAuthMiddleware to resolve the user from the
 		// Authorization header.
 		apiBetaAuth.POST("/mcp", r.mcpServerHandler.HandleMCP)
+		apiBetaAuth.POST("/mcp/chat", r.mcpServerHandler.HandleQuestionAnsweringMCP)
 	}
 
 	// Protected routes
@@ -302,6 +304,10 @@ func (r *Router) Setup(engine *gin.Engine) {
 				chats.DELETE("/:chat_id", r.chatHandler.DeleteChat)
 				chats.GET("/:chat_id", r.chatHandler.GetChat)
 				chats.GET("/:chat_id/agentic-rag", r.chatHandler.GetAgenticRAGConfig)
+				chats.GET("/:chat_id/mcp", r.mcpServerHandler.ChatMCPPublication)
+				chats.PUT("/:chat_id/mcp", r.mcpServerHandler.ChatMCPPublication)
+				chats.DELETE("/:chat_id/mcp", r.mcpServerHandler.ChatMCPPublication)
+				chats.POST("/:chat_id/description/generate", r.chatHandler.GenerateDescription)
 				chats.PUT("/:chat_id", r.chatHandler.UpdateChat)
 				chats.PATCH("/:chat_id", r.chatHandler.PatchChat)
 				chats.GET("/:chat_id/sessions", r.chatSessionHandler.ListChatSessions)
@@ -644,6 +650,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 			// MCP server routes.
 			mcp := v1.Group("/mcp")
 			{
+				mcp.GET("/published", r.mcpServerHandler.ListPublishedEndpoints)
 				mcp.POST("/servers", r.mcpHandler.CreateMCPServer)
 				mcp.GET("/servers", r.mcpHandler.ListMCPServers)
 				mcp.GET("/servers/:mcp_id", r.mcpHandler.GetMCPServer)

@@ -62,6 +62,21 @@ func sessionHistoryQuery(c *gin.Context) (dao.ConversationHistoryOptions, error)
 	return options, nil
 }
 
+func chatSessionHistoryQuery(c *gin.Context) (dao.ConversationHistoryOptions, error) {
+	options, err := sessionHistoryQuery(c)
+	if err != nil {
+		return options, err
+	}
+	includeMCP, err := strconv.ParseBool(c.DefaultQuery("include_mcp_sessions", "false"))
+	if err != nil {
+		return options, errors.New("include_mcp_sessions must be a boolean")
+	}
+	authMethod, _ := c.Get("auth_via_api_token")
+	viaAPIKey, authenticated := authMethod.(bool)
+	options.IncludeOwnMCPSessions = includeMCP && authenticated && !viaAPIKey
+	return options, nil
+}
+
 // ListChatSessions list chat sessions for a dialog
 // @Summary List Chat Sessions
 // @Description Get list of chat sessions for a specific dialog
@@ -110,7 +125,7 @@ func (h *ChatSessionHandler) ListChatSessions(c *gin.Context) {
 	// Call service to list chat sessions
 	ctx := c.Request.Context()
 	includeHistory := c.DefaultQuery("include_history", "true")
-	options, err := sessionHistoryQuery(c)
+	options, err := chatSessionHistoryQuery(c)
 	if err != nil {
 		common.RespondError(c, common.CodeArgumentError, err.Error())
 		return
@@ -312,7 +327,7 @@ func (h *ChatSessionHandler) GetSession(c *gin.Context) {
 	chatID, sessionID := c.Param("chat_id"), c.Param("session_id")
 
 	ctx := c.Request.Context()
-	options, err := sessionHistoryQuery(c)
+	options, err := chatSessionHistoryQuery(c)
 	if err != nil {
 		common.RespondError(c, common.CodeArgumentError, err.Error())
 		return

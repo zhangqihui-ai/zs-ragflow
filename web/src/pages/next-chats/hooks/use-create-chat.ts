@@ -32,7 +32,7 @@ export const useCreateChatDialog = () => {
         system: t('chat.systemInitialValue'),
         refine_multiturn: false,
         use_kg: false,
-        reasoning: ChatReasoningLevel.Naive,
+        reasoning: ChatReasoningLevel.Agentic,
         parameters: [
           { key: 'knowledge', optional: false },
           { key: 'date', optional: true },

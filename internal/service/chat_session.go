@@ -120,16 +120,17 @@ type ListChatSessionsResponse struct {
 }
 
 type ChatSessionPayload struct {
-	ID         string                   `json:"id"`
-	ChatID     string                   `json:"chat_id"`
-	Name       *string                  `json:"name,omitempty"`
-	Messages   []map[string]interface{} `json:"messages"`
-	UserID     *string                  `json:"user_id,omitempty"`
-	Avatar     *string                  `json:"avatar,omitempty"`
-	CreateDate *time.Time               `json:"create_date,omitempty"`
-	UpdateDate *time.Time               `json:"update_date,omitempty"`
-	CreateTime *int64                   `json:"create_time,omitempty"`
-	UpdateTime *int64                   `json:"update_time,omitempty"`
+	ID          string                   `json:"id"`
+	ChatID      string                   `json:"chat_id"`
+	Name        *string                  `json:"name,omitempty"`
+	Messages    []map[string]interface{} `json:"messages"`
+	UserID      *string                  `json:"user_id,omitempty"`
+	ExternalMCP bool                     `json:"external_mcp,omitempty"`
+	Avatar      *string                  `json:"avatar,omitempty"`
+	CreateDate  *time.Time               `json:"create_date,omitempty"`
+	UpdateDate  *time.Time               `json:"update_date,omitempty"`
+	CreateTime  *int64                   `json:"create_time,omitempty"`
+	UpdateTime  *int64                   `json:"update_time,omitempty"`
 }
 
 // ListChatSessions lists chat sessions for a dialog
@@ -232,10 +233,7 @@ func (s *ChatSessionService) CreateSession(ctx context.Context, chatID string, r
 		}
 		name = strings.TrimSpace(nameStr)
 	}
-	nameRunes := []rune(name)
-	if len(nameRunes) > 255 {
-		name = string(nameRunes[:255])
-	}
+	name = utility.TruncateRunes(name, chatSessionNameMaxRunes)
 
 	prologue := ""
 	if dialog.PromptConfig != nil {
@@ -1027,16 +1025,17 @@ func (s *ChatSessionService) buildSessionPayload(session *entity.ChatSession, di
 	}
 
 	return &ChatSessionPayload{
-		ID:         session.ID,
-		ChatID:     session.DialogID,
-		Name:       session.Name,
-		Messages:   messages,
-		UserID:     session.UserID,
-		Avatar:     avatar,
-		CreateDate: session.CreateDate,
-		UpdateDate: session.UpdateDate,
-		CreateTime: session.CreateTime,
-		UpdateTime: session.UpdateTime,
+		ID:          session.ID,
+		ChatID:      session.DialogID,
+		Name:        session.Name,
+		Messages:    messages,
+		UserID:      session.UserID,
+		ExternalMCP: session.MCPScope != nil,
+		Avatar:      avatar,
+		CreateDate:  session.CreateDate,
+		UpdateDate:  session.UpdateDate,
+		CreateTime:  session.CreateTime,
+		UpdateTime:  session.UpdateTime,
 	}
 }
 
@@ -1127,7 +1126,16 @@ func (s *ChatSessionService) ChatCompletions(
 	legacy bool,
 	stream bool, streamChan chan<- string,
 ) (map[string]interface{}, error) {
+	return s.chatCompletions(ctx, chatID, sessionID, messages, question, files, llmID, genConfig, kwargs, legacy, stream, streamChan, false)
+}
 
+func (s *ChatSessionService) chatCompletions(
+	ctx context.Context,
+	chatID, sessionID string,
+	messages []map[string]interface{}, question string, files []interface{},
+	llmID string, genConfig, kwargs map[string]interface{},
+	legacy, stream bool, streamChan chan<- string, agenticAsk bool,
+) (map[string]interface{}, error) {
 	receivedAt := float64(time.Now().UnixNano()) / 1e9
 	fail := func(err error) (map[string]interface{}, error) {
 		if stream && streamChan != nil {
@@ -1176,6 +1184,8 @@ func (s *ChatSessionService) ChatCompletions(
 	// --- 3. Resolve dialog and session ---
 	var dialog *entity.Chat
 	var session *entity.ChatSession
+	var newAskSession bool
+	mcpScope := dao.MCPSessionScope(ctx)
 	if chatID != "" {
 		if err = s.permissionChecker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chatID}, permission.OperationRun); err != nil {
 			code, normalizedErr := permissionresponse.NormalizeHidden(err)
@@ -1185,6 +1195,11 @@ func (s *ChatSessionService) ChatCompletions(
 		if err != nil {
 			return fail(common.NewCodedError(common.CodeDataError, "Chat not found!"))
 		}
+		if agenticAsk && (mcpScope == "" || resolveReasoningLevel(kwargs, dialog.PromptConfig) == reasoningLevelAgentic) {
+			if err = validateAgenticAsk(ctx, dialog); err != nil {
+				return fail(err)
+			}
+		}
 		if sessionID != "" {
 			session, err = s.chatSessionDAO.GetByID(ctx, dao.DB, sessionID)
 			if err != nil {
@@ -1193,12 +1208,37 @@ func (s *ChatSessionService) ChatCompletions(
 			if session.DialogID != chatID {
 				return fail(common.NewCodedError(common.CodeDataError, "Session does not belong to this chat!"))
 			}
+			if agenticAsk && (session.UserID == nil || *session.UserID != userID) {
+				return fail(common.NewCodedError(common.CodeDataError, "Session not found!"))
+			}
 			if err = s.permissionChecker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindChatSession, ID: sessionID}, permission.OperationRun); err != nil {
 				code, normalizedErr := permissionresponse.NormalizeHidden(err)
 				return fail(common.NewCodedError(code, normalizedErr.Error()))
 			}
+			if agenticAsk {
+				release, err := lockAgenticAskSession(ctx, sessionID)
+				if err != nil {
+					return fail(err)
+				}
+				defer release()
+				// Read history again under the lease so a just-finished call is visible.
+				session, err = s.chatSessionDAO.GetBySessionIDAndChatID(ctx, dao.DB, sessionID, chatID)
+				if err != nil || session.UserID == nil || *session.UserID != userID {
+					return fail(common.NewCodedError(common.CodeDataError, "Session not found!"))
+				}
+			}
 		} else if storeHistoryMessages {
-			session, err = s.createSessionForCompletion(ctx, chatID, dialog)
+			if agenticAsk {
+				// Ask has already trimmed and validated the first question.
+				name := utility.TruncateRunes(question, chatSessionNameMaxRunes)
+				session = newCompletionSession(chatID, dialog, userID, name)
+				if mcpScope != "" {
+					session.MCPScope = &mcpScope
+				}
+				newAskSession = true
+			} else {
+				session, err = s.createSessionForCompletion(ctx, chatID, dialog)
+			}
 			if err != nil {
 				return fail(err)
 			}
@@ -1275,8 +1315,9 @@ func (s *ChatSessionService) ChatCompletions(
 	}
 
 	// --- 6. Run pipeline ---
-	if session != nil {
-		updates := map[string]interface{}{"history_update": dao.ConversationHistoryUpdate{Message: requestMsg[len(requestMsg)-1]}}
+	questionMessage := requestMsg[len(requestMsg)-1]
+	if session != nil && !agenticAsk {
+		updates := map[string]interface{}{"history_update": dao.ConversationHistoryUpdate{Message: questionMessage}}
 		if err := s.chatSessionDAO.UpdateByID(ctx, dao.DB, session.ID, updates); err != nil {
 			return fail(err)
 		}
@@ -1478,13 +1519,42 @@ func (s *ChatSessionService) ChatCompletions(
 			sendOrCancel(fmt.Sprintf("data:%s\n\n", marshalJSONWithSpaces(wrapper)))
 		}
 	} else {
-		ans := accumulateNonStreamAnswer(resultChan)
+		ans, final := accumulateNonStreamAnswer(resultChan)
+		if agenticAsk {
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
+			answer := strings.TrimSpace(ExtractVisibleAnswer(stringValue(ans["answer"])))
+			if !final || answer == "" || strings.HasPrefix(answer, "**ERROR**") {
+				return fail(errors.New("Agentic RAG did not produce a final answer"))
+			}
+		}
 		if session != nil {
 			result := s.structureAnswerWithConv(session, ans, messageID, sessionID, reference)
 			if chatID != "" {
 				result["chat_id"] = chatID
 			}
-			if ctx.Err() == nil && !strings.Contains(stringValue(ans["answer"]), "**ERROR**") {
+			if agenticAsk {
+				turn := s.getSessionMessagesAsSlice(session)
+				reply := turn[len(turn)-1]
+				reply["reference"] = reference[len(reference)-1]
+				if newAskSession {
+					// Create the session and its first complete turn in one transaction.
+					session.Message, err = json.Marshal(turn)
+					if err == nil {
+						err = s.chatSessionDAO.Create(ctx, dao.DB, session)
+					}
+				} else {
+					updates := map[string]interface{}{"history_update": dao.ConversationHistoryUpdate{
+						Question: questionMessage, Message: reply, QuestionID: messageID,
+					}}
+					err = s.chatSessionDAO.UpdateByID(ctx, dao.DB, session.ID, updates)
+				}
+				if err != nil {
+					common.WarnCtx(ctx, "Failed to save MCP question and answer", zap.Error(err))
+					return fail(errors.New("Could not save the conversation turn"))
+				}
+			} else if ctx.Err() == nil && !strings.Contains(stringValue(ans["answer"]), "**ERROR**") {
 				saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				s.updateSessionMessages(saveCtx, session, s.getSessionMessagesAsSlice(session), reference)
 				saveCancel()
@@ -1512,7 +1582,7 @@ func (s *ChatSessionService) ChatCompletions(
 // or placeholder metadata; accepting it would mix values from different events
 // into one response. This mirrors the stream path, which reads these fields
 // from result.Final.
-func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]interface{} {
+func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) (map[string]interface{}, bool) {
 	var answer strings.Builder
 	var finalRef map[string]interface{}
 	var audioBinary interface{}
@@ -1520,8 +1590,10 @@ func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]int
 	var createdAt float64
 	var usage *ChatTurnUsage
 	var elapsedMs float64
+	var final bool
 	for result := range resultChan {
 		if result.Final {
+			final = true
 			// The final event carries the complete (decorated) answer;
 			// it replaces any accumulated deltas rather than appending.
 			if result.Answer != "" {
@@ -1560,7 +1632,7 @@ func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]int
 	if elapsedMs > 0 {
 		ans["elapsed_ms"] = elapsedMs
 	}
-	return ans
+	return ans, final
 }
 
 // normalizeCompletionMessages uses the full payload only for non-storing model tests.
@@ -1631,8 +1703,14 @@ func (s *ChatSessionService) createSessionForCompletion(ctx context.Context, cha
 	if userID == "" {
 		return nil, permission.ErrUnauthenticated
 	}
-	name := "New session"
+	session := newCompletionSession(chatID, dialog, userID, "New session")
+	if err := s.chatSessionDAO.Create(ctx, dao.DB, session); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
 
+func newCompletionSession(chatID string, dialog *entity.Chat, userID, name string) *entity.ChatSession {
 	prologue := "Hi! I'm your assistant. What can I do for you?"
 	if dialog.PromptConfig != nil {
 		if p, ok := dialog.PromptConfig["prologue"].(string); ok && p != "" {
@@ -1645,17 +1723,13 @@ func (s *ChatSessionService) createSessionForCompletion(ctx context.Context, cha
 	}
 	msgJSON, _ := json.Marshal(msg)
 
-	session := &entity.ChatSession{
+	return &entity.ChatSession{
+		ID:       common.GenerateUUID(),
 		DialogID: chatID,
 		Name:     &name,
 		Message:  msgJSON,
 		UserID:   &userID,
 	}
-	session.ID = common.GenerateUUID()
-	if err := s.chatSessionDAO.Create(ctx, dao.DB, session); err != nil {
-		return nil, err
-	}
-	return session, nil
 }
 
 // GetOrCreateForChannel finds or creates the deterministic conversation for one external chat.
@@ -1698,8 +1772,8 @@ func channelSessionID(dialogID, channelID, chatID string) string {
 	return fmt.Sprintf("%x", sum[:])[:32]
 }
 
-// channelSessionNameMaxRunes matches the conversation.name column width.
-const channelSessionNameMaxRunes = 255
+// chatSessionNameMaxRunes matches the conversation.name column width.
+const chatSessionNameMaxRunes = 255
 
 // channelMentionMarkup matches platform mention markup that carries an opaque
 // ID instead of readable text, such as Discord's <@123>, <@!123>, <@&123>, and
@@ -1716,18 +1790,18 @@ func channelSessionName(firstQuery, channelName string) string {
 	query := normalizeChannelSessionNameText(channelMentionMarkup.ReplaceAllString(firstQuery, " "))
 	channel := normalizeChannelSessionNameText(channelName)
 	if channel == "" {
-		return utility.TruncateRunes(query, channelSessionNameMaxRunes)
+		return utility.TruncateRunes(query, chatSessionNameMaxRunes)
 	}
 
 	prefix := "(channel: " + channel + ") "
 	if query == "" {
-		return utility.TruncateRunes(strings.TrimSpace(prefix), channelSessionNameMaxRunes)
+		return utility.TruncateRunes(strings.TrimSpace(prefix), chatSessionNameMaxRunes)
 	}
 	prefixRunes := []rune(prefix)
-	if len(prefixRunes) >= channelSessionNameMaxRunes {
-		return string(prefixRunes[:channelSessionNameMaxRunes])
+	if len(prefixRunes) >= chatSessionNameMaxRunes {
+		return string(prefixRunes[:chatSessionNameMaxRunes])
 	}
-	if room := channelSessionNameMaxRunes - len(prefixRunes); len([]rune(query)) > room {
+	if room := chatSessionNameMaxRunes - len(prefixRunes); len([]rune(query)) > room {
 		query = utility.TruncateRunes(query, room)
 	}
 	return prefix + query

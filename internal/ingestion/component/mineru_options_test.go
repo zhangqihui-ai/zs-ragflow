@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"ragflow/internal/agent/runtime"
 )
 
 // TestMinerUExtractionSwitches exercises construction, tenant-model resolution
@@ -93,7 +95,13 @@ func TestMinerUExtractionSwitches(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					out, err := component.Invoke(t.Context(), db, map[string]any{
+					var progress []string
+					ctx := runtime.WithProgressMessageCallback(t.Context(), func(_, message string) {
+						if strings.HasPrefix(message, "MinerU: ") {
+							progress = append(progress, message)
+						}
+					})
+					out, err := component.Invoke(ctx, db, map[string]any{
 						"binary": []byte("%PDF-1.4"), "name": "sample.pdf",
 						"file_type": "pdf", "tenant_id": "test-tenant",
 					})
@@ -101,6 +109,21 @@ func TestMinerUExtractionSwitches(t *testing.T) {
 						t.Fatal(err)
 					}
 					requireJSONText(t, out, "Extraction switches reached the selected model.")
+					log := strings.Join(progress, "\n")
+					for _, want := range []string{
+						"backend=" + backend,
+						"waiting for /file_parse response",
+						"/file_parse responded HTTP 200",
+						"received ZIP result, bytes=",
+						"extracted 1 structured item(s)",
+					} {
+						if !strings.Contains(log, want) {
+							t.Errorf("missing %q in MinerU progress log:\n%s", want, log)
+						}
+					}
+					if strings.Contains(log, "mineru-secret") || strings.Contains(log, "Extraction switches reached") {
+						t.Errorf("MinerU progress log includes credentials or document contents")
+					}
 					select {
 					case got := <-requests:
 						want := [2]string{strconv.FormatBool(formula.want), strconv.FormatBool(table.want)}

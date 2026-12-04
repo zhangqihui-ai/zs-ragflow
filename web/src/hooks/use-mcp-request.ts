@@ -30,6 +30,7 @@ import {
 import i18n from '@/locales/config';
 import mcpServerService, {
   listMcpServers,
+  listPublishedMcpEndpoints,
 } from '@/services/mcp-server-service';
 import { markListItemsDeleted } from '@/utils/list-deletion-util';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -50,6 +51,19 @@ export const enum McpApiAction {
   ListMcpServerTools = 'listMcpServerTools',
   TestMcpServerTool = 'testMcpServerTool',
   TestMcpServer = 'testMcpServer',
+}
+
+const McpKeys = {
+  publishedEndpoints: () => ['mcp', 'publishedEndpoints'] as const,
+};
+
+export function usePublishedMcpEndpoints() {
+  return useQuery({
+    queryKey: McpKeys.publishedEndpoints(),
+    queryFn: ({ signal }) => listPublishedMcpEndpoints(signal),
+    staleTime: 60_000,
+    retry: false,
+  });
 }
 
 export const useListMcpServer = (tenantId?: string, enabled = true) => {

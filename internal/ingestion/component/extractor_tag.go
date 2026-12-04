@@ -25,7 +25,6 @@ import (
 	"ragflow/internal/ingestion/component/progress"
 	"ragflow/internal/ingestion/component/schema"
 	"ragflow/internal/tokenizer"
-	"ragflow/internal/utility"
 )
 
 const (
@@ -439,18 +438,14 @@ func (c *ExtractorComponent) runLLMTags(ctx context.Context, db *gorm.DB, in ext
 	}
 	inv := getExtractorChatInvoker()
 	topN := c.Param.Tags.TopN
-	futs := make([]utility.WorkerPoolFuture[extractorJob, struct{}], 0, len(chunks))
+	jobs := make([]extractorJob, 0, len(chunks))
 	for _, chunk := range chunks {
-		f, err := extractorPool.Submit(ctx, func() error {
+		jobs = append(jobs, func() error {
 			llmTagChunk(ctx, db, inv, chunk, indexed.allTags, examples, in.cache, in.llmID, in.modelID, driver, model, apiKey, baseURL, topN, indexed)
 			return nil
 		})
-		if err != nil {
-			return err
-		}
-		futs = append(futs, f)
 	}
-	return awaitFutures(ctx, futs, w)
+	return runExtractorJobs(ctx, extractorPool, jobs, "Automatic tags (model)", w, nil)
 }
 
 func (c *ExtractorComponent) resolveTagSource(ctx context.Context, db *gorm.DB, lang string) (*MemoryTagIndex, bool) {

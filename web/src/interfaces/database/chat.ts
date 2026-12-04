@@ -141,6 +141,7 @@ export interface IConversation {
   update_date: string;
   update_time: number;
   is_new: true;
+  external_mcp?: boolean;
 }
 
 export interface Message {

@@ -20,7 +20,10 @@ External MCP client → Go MCP endpoint → RAGFlow services
 | Endpoint | Availability | Transport | Authentication |
 | --- | --- | --- | --- |
 | `POST /api/v1/mcp` on the Go API port | Available while the Go API runs | Streamable HTTP with JSON responses | Each client sends its RAGFlow credential in `Authorization`. |
+| `POST /api/v1/mcp/chat` on the Go API port | Available while the Go API runs | Streamable HTTP with JSON responses | Each client sends its RAGFlow credential in `Authorization`. |
 | `/mcp` on the optional MCP listener | Enable `mcp.enabled` or `RAGFLOW_MCP_ENABLED` | Streamable HTTP; legacy SSE at `/sse` and `/messages/` when enabled | `host` mode authenticates each request; `self-host` mode uses one configured key for all clients. |
+
+Use `/api/v1/mcp/chat` for clients that want complete answers from RAGFlow. It exposes only `zs-rag_list_chats` and `zs-rag_ask`. The client can discover available chat assistants, then send the selected `chat_id` and a question to `zs-rag_ask`. To continue the conversation, include the returned `session_id`. The general endpoint exposes all four tools.
 
 For a local binary, start the API with `bin/ragflow_server --api --config conf/service_conf.yaml`. The target Go API port is `9380`, so its direct endpoint is `http://127.0.0.1:9380/api/v1/mcp`. Use the configured address if your port or reverse proxy differs. This API route accepts POST requests; it does not provide the legacy SSE paths.
 

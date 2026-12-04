@@ -46,7 +46,7 @@ async def main() -> None:
             print([tool.name for tool in tools.tools])
 
             result = await client.call_tool(
-                "ragflow_retrieval",
+                "zs-rag_retrieval",
                 {"question": "How do I install Neovim?"},
             )
             print(result.content)
@@ -83,7 +83,7 @@ curl -sS http://127.0.0.1:9380/api/v1/mcp \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 ```
 
-The response lists `ragflow_retrieval`, `ragflow_list_datasets`, and `ragflow_list_chats`. A normal MCP SDK client performs initialization and sends the initialized notification automatically; raw stateless smoke checks do not need to reuse that state.
+The response lists `zs-rag_retrieval`, `zs-rag_list_datasets`, `zs-rag_list_chats`, and `zs-rag_ask`. A normal MCP SDK client performs initialization and sends the initialized notification automatically; raw stateless smoke checks do not need to reuse that state.
 
 ### Call a tool
 
@@ -92,7 +92,7 @@ curl -sS http://127.0.0.1:9380/api/v1/mcp \
   -H 'Authorization: Bearer <RAGFLOW_API_KEY>' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ragflow_retrieval","arguments":{"question":"How do I install Neovim?"}}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"zs-rag_retrieval","arguments":{"question":"How do I install Neovim?"}}}'
 ```
 
 The MCP result contains a text content item whose text is the JSON retrieval result. Add `dataset_ids` or other supported arguments under `arguments` when needed. See [RAGFlow MCP Tools](./mcp_tools.md) for the complete schemas.

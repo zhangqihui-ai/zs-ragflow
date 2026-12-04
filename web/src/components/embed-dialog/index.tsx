@@ -34,6 +34,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ChatMcpAccess } from './chat-mcp-access';
 import { SharedFrom } from '@/constants/chat';
 import {
   LanguageAbbreviation,
@@ -148,7 +149,7 @@ function EmbedDialog({
 
   const values = useWatch({ control: form.control });
   const [activeTab, setActiveTab] = useState('embed');
-  const isOpenAI = activeTab === 'openai';
+  const isEmbedTab = activeTab === 'embed' || activeTab === 'widget';
 
   const languageOptions = useMemo(() => {
     return Object.values(LanguageAbbreviation).map((x) => ({
@@ -315,15 +316,20 @@ window.addEventListener('message',e=>{
                   className={
                     isAgent
                       ? 'grid w-full grid-cols-2'
-                      : 'grid h-auto w-full grid-cols-1 sm:grid-cols-3'
+                      : 'grid h-auto w-full grid-cols-1 sm:grid-cols-4'
                   }
                 >
                   <TabsTrigger value="embed">Embed Setup</TabsTrigger>
                   <TabsTrigger value="widget">Widget Customization</TabsTrigger>
                   {!isAgent && (
-                    <TabsTrigger value="openai">
-                      {t('chat.openAIEmbedType')}
-                    </TabsTrigger>
+                    <>
+                      <TabsTrigger value="openai">
+                        {t('chat.openAIEmbedType')}
+                      </TabsTrigger>
+                      <TabsTrigger value="mcp">
+                        {t('mcp.publishTab')}
+                      </TabsTrigger>
+                    </>
                   )}
                 </TabsList>
                 <TabsContent value="embed" className="space-y-5">
@@ -585,15 +591,20 @@ window.addEventListener('message',e=>{
                   </div>
                 </TabsContent>
                 {!isAgent && (
-                  <TabsContent value="openai">
-                    <OpenAIChatAccess chatId={token} />
-                  </TabsContent>
+                  <>
+                    <TabsContent value="openai">
+                      <OpenAIChatAccess chatId={token} />
+                    </TabsContent>
+                    <TabsContent value="mcp">
+                      <ChatMcpAccess chatId={token} />
+                    </TabsContent>
+                  </>
                 )}
               </Tabs>
             </form>
           </Form>
-          {!isOpenAI && !beta && <p role="status">{t('chat.betaError')}</p>}
-          {!isOpenAI && !!beta && (
+          {isEmbedTab && !beta && <p role="status">{t('chat.betaError')}</p>}
+          {isEmbedTab && !!beta && (
             <>
               <div>
                 <span>{t('search.embedCode')}</span>

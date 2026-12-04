@@ -66,6 +66,11 @@ func TestSDKTransportsAndTools(t *testing.T) {
 					func(ctx context.Context, req RetrievalRequest) (string, error) {
 						retrieval = req
 						return `{"chunks":[],"query_info":{"question":"hello"}}`, nil
+					}, func(ctx context.Context, req AskRequest) (json.RawMessage, error) {
+						if permission.UserIDFromContext(ctx) != "alice" || req.ChatID != "chat" || req.SessionID != "session" || req.Question != "follow-up" {
+							return nil, fmt.Errorf("unexpected ask request: %+v", req)
+						}
+						return json.RawMessage(`{"answer":"grounded [1]","session_id":"session","citations":[{"number":1}]}`), nil
 					})
 			}
 			h := NewHandler(func(_ context.Context, key string) (string, error) {
@@ -73,13 +78,13 @@ func TestSDKTransportsAndTools(t *testing.T) {
 					return "", fmt.Errorf("denied")
 				}
 				return key, nil
-			}, factory, Options{true, true, mode == "json"})
+			}, factory, Options{SSE: true, StreamableHTTP: true, JSONResponse: mode == "json"})
 			hs := httptest.NewServer(h)
 			defer hs.Close()
 			defer h.Close()
 			ss := clientSession(t, hs.URL, mode, "alice")
 			tools, err := ss.ListTools(t.Context(), nil)
-			if err != nil || len(tools.Tools) != 3 {
+			if err != nil || len(tools.Tools) != 4 {
 				t.Fatalf("tools=%v err=%v", tools, err)
 			}
 			if tools.CacheScope != "private" {
@@ -95,7 +100,7 @@ func TestSDKTransportsAndTools(t *testing.T) {
 				if string(got) != string(want) {
 					t.Fatalf("schema mismatch: %s vs %s", got, want)
 				}
-				if tool.Name == "ragflow_retrieval" {
+				if tool.Name == "zs-rag_retrieval" {
 					var schema struct {
 						Properties map[string]json.RawMessage `json:"properties"`
 					}
@@ -107,19 +112,33 @@ func TestSDKTransportsAndTools(t *testing.T) {
 					}
 				}
 			}
-			result, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "ragflow_retrieval", Arguments: map[string]any{"question": "hello"}})
+			result, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_retrieval", Arguments: map[string]any{"question": "hello"}})
 			if err != nil || result.IsError {
 				t.Fatalf("retrieval: %v %v", result, err)
 			}
 			if retrieval.Page != 1 || retrieval.PageSize != 10 || retrieval.TopK != 1024 || retrieval.SimilarityThreshold != .2 || retrieval.VectorSimilarityWeight != .3 {
 				t.Fatalf("defaults: %+v", retrieval)
 			}
-			for _, name := range []string{"ragflow_list_datasets", "ragflow_list_chats"} {
+			result, err = ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
+				"chat_id": "chat", "session_id": "session", "question": "follow-up",
+			}})
+			if err != nil || result.IsError {
+				t.Fatalf("ask: %+v %v", result, err)
+			}
+			const askJSON = `{"answer":"grounded [1]","session_id":"session","citations":[{"number":1}]}`
+			if result.Content[0].(*sdk.TextContent).Text != askJSON || result.StructuredContent.(map[string]any)["session_id"] != "session" {
+				t.Fatalf("ask response: %+v", result)
+			}
+			result, err = ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{"question": "missing chat"}})
+			if err != nil || !result.IsError {
+				t.Fatalf("accepted ask without chat_id: %+v %v", result, err)
+			}
+			for _, name := range []string{"zs-rag_list_datasets", "zs-rag_list_chats"} {
 				result, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: name})
 				if err != nil || result.IsError {
 					t.Fatalf("%s: %v %v", name, result, err)
 				}
-				if name == "ragflow_list_chats" {
+				if name == "zs-rag_list_chats" {
 					b, _ := json.Marshal(result)
 					if !strings.Contains(string(b), `"text":""`) {
 						t.Fatalf("empty text missing: %s", b)
@@ -127,7 +146,7 @@ func TestSDKTransportsAndTools(t *testing.T) {
 				}
 			}
 			for _, args := range []map[string]any{{}, {"question": 3}, {"question": "x", "page": 0}, {"question": "x", "page": 1.5}, {"question": "x", "page_size": 101}, {"question": "x", "top_k": 1025}, {"question": "x", "keyword": "true"}, {"question": "x", "dataset_ids": []any{3}}, {"question": "x", "similarity_threshold": -1}, {"question": "x", "force_refresh": true}, {"question": "x", "force_refresh": false}} {
-				result, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "ragflow_retrieval", Arguments: args})
+				result, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_retrieval", Arguments: args})
 				if err != nil || !result.IsError {
 					t.Fatalf("invalid input accepted: %v result=%v err=%v", args, result, err)
 				}
@@ -136,13 +155,145 @@ func TestSDKTransportsAndTools(t *testing.T) {
 				t.Fatalf("invalid input reached retrieval: %+v", retrieval)
 			}
 			empty := clientSession(t, hs.URL, mode, "empty")
-			result, err = empty.CallTool(t.Context(), &sdk.CallToolParams{Name: "ragflow_list_datasets"})
+			result, err = empty.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_list_datasets"})
 			if err != nil || result.IsError || result.Content[0].(*sdk.TextContent).Text != "" {
 				t.Fatalf("empty: %v %v", result, err)
 			}
 		})
 	}
 }
+func TestQuestionAnsweringEndpointExposesOnlyChatTools(t *testing.T) {
+	var asked AskRequest
+	h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil }, func() Connector {
+		return NewServiceConnector(nil, func(context.Context, int, int, string, bool) ([]map[string]any, int64, error) {
+			return []map[string]any{{"id": "chosen-chat", "name": "Example"}}, 1, nil
+		}, nil, func(_ context.Context, req AskRequest) (json.RawMessage, error) {
+			asked = req
+			return json.RawMessage(`{"answer":"example","session_id":"session"}`), nil
+		})
+	}, Options{StreamableHTTP: true, JSONResponse: true, QuestionAnsweringOnly: true})
+	hs := httptest.NewServer(h)
+	defer hs.Close()
+	defer h.Close()
+	client := clientSession(t, hs.URL, "json", "alice")
+
+	tools, err := client.ListTools(t.Context(), nil)
+	if err != nil || len(tools.Tools) != 2 || tools.Tools[0].Name != "zs-rag_list_chats" || tools.Tools[1].Name != "zs-rag_ask" {
+		t.Fatalf("tools=%+v err=%v", tools, err)
+	}
+	published := PublishedTools(true)
+	if len(published) != len(tools.Tools) {
+		t.Fatalf("published tool count = %d, want %d", len(published), len(tools.Tools))
+	}
+	for i, tool := range published {
+		if tool.Name != tools.Tools[i].Name || strings.Contains(tool.Description, "chosen-chat") {
+			t.Fatalf("published tool %d = %+v", i, tool)
+		}
+	}
+	chats, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_list_chats"})
+	if err != nil || chats.IsError || !strings.Contains(chats.Content[0].(*sdk.TextContent).Text, "chosen-chat") {
+		t.Fatalf("chats=%+v err=%v", chats, err)
+	}
+	for _, name := range []string{"zs-rag_retrieval", "zs-rag_list_datasets"} {
+		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: map[string]any{"question": "example"}})
+		if err != nil || !result.IsError || result.Content[0].(*sdk.TextContent).Text != "Tool not found: "+name {
+			t.Fatalf("%s result=%+v err=%v", name, result, err)
+		}
+	}
+	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
+		"chat_id": "chosen-chat", "question": "example",
+	}})
+	if err != nil || result.IsError || asked.ChatID != "chosen-chat" {
+		t.Fatalf("result=%+v request=%+v err=%v", result, asked, err)
+	}
+}
+
+func TestPublishedMCPExposesOnlyBoundAsk(t *testing.T) {
+	var calls int
+	h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil },
+		func() Connector { return nil }, Options{
+			StreamableHTTP: true, JSONResponse: true,
+			PublishedAssistant: &PublishedAssistant{
+				Name:        "三国演义",
+				Description: "覆盖三国演义中的人物与情节。",
+				Ask: func(_ context.Context, input PublishedAskRequest) (json.RawMessage, error) {
+					calls++
+					if input.Question != "example" || input.SessionID != "session" {
+						return nil, fmt.Errorf("unexpected ask input: %+v", input)
+					}
+					return json.RawMessage(`{"answer":"example"}`), nil
+				},
+			},
+		})
+	defer h.Close()
+	server := httptest.NewServer(h)
+	defer server.Close()
+	client := clientSession(t, server.URL, "json", "alice")
+	tools, err := client.ListTools(t.Context(), nil)
+	if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "zs-rag_ask" {
+		t.Fatalf("tools=%+v err=%v", tools, err)
+	}
+	if tool := tools.Tools[0]; tool.Title != "Ask 三国演义" ||
+		!strings.Contains(tool.Description, "三国演义") ||
+		!strings.Contains(tool.Description, "覆盖三国演义中的人物与情节。") ||
+		!strings.Contains(tool.Description, "session_id") {
+		t.Fatalf("unexpected tool metadata: %+v", tool)
+	}
+	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
+		"question": "example", "session_id": "session",
+	}})
+	if err != nil || result.IsError || calls != 1 {
+		t.Fatalf("valid ask result=%+v calls=%d err=%v", result, calls, err)
+	}
+	result, err = client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
+		"question": "example", "session_id": "session", "chat_id": "other",
+	}})
+	if (err == nil && !result.IsError) || calls != 1 {
+		t.Fatalf("ask accepted a foreign chat_id: result=%+v calls=%d err=%v", result, calls, err)
+	}
+}
+
+func TestPublishedMCPToolDescriptionUsesCurrentAssistant(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		description string
+	}{
+		{name: "with description", description: "覆盖梁山人物及原文"},
+		{name: "without description", description: "  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil },
+				func() Connector { return nil }, Options{
+					StreamableHTTP: true,
+					JSONResponse:   true,
+					PublishedAssistant: &PublishedAssistant{
+						Name:        "水浒传",
+						Description: tc.description,
+						Ask: func(context.Context, PublishedAskRequest) (json.RawMessage, error) {
+							return nil, fmt.Errorf("unexpected ask")
+						},
+					},
+				})
+			defer h.Close()
+			server := httptest.NewServer(h)
+			defer server.Close()
+			client := clientSession(t, server.URL, "json", "alice")
+			tools, err := client.ListTools(t.Context(), nil)
+			if err != nil || len(tools.Tools) != 1 {
+				t.Fatalf("tools=%+v err=%v", tools, err)
+			}
+			description := "Ask the published chat assistant \"水浒传\" and return the answer with citations when available."
+			if scope := strings.TrimSpace(tc.description); scope != "" {
+				description += "\n\nAssistant description: " + scope
+			}
+			description += "\n\nSend question to ask. Reuse the returned session_id to continue the conversation."
+			if tool := tools.Tools[0]; tool.Title != "Ask 水浒传" || tool.Description != description {
+				t.Fatalf("unexpected tool metadata: %+v", tool)
+			}
+		})
+	}
+}
+
 func TestCredential(t *testing.T) {
 	for _, header := range []string{"Authorization", "api_key", "X-API-Key", "Api-Key"} {
 		h := http.Header{}
@@ -165,7 +316,7 @@ func TestConnectorPaginationAndNulls(t *testing.T) {
 		pages = append(pages, page)
 		sizes = append(sizes, size)
 		return []map[string]any{{"id": fmt.Sprint(page)}}, 2, nil
-	}, nil, nil)
+	}, nil, nil, nil)
 	text, err := c.ListDatasets(t.Context(), 1, -1, "create_time", true)
 	if err != nil || !reflect.DeepEqual(pages, []int{1, 2}) || !strings.Contains(text, `"description":null`) {
 		t.Fatalf("pages=%v text=%s err=%v", pages, text, err)
@@ -188,8 +339,8 @@ func TestConcurrentTenantsAndSSEOwnership(t *testing.T) {
 			return []map[string]any{{"id": user}}, 1, nil
 		}, func(context.Context, int, int, string, bool) ([]map[string]any, int64, error) {
 			return nil, 0, nil
-		}, nil)
-	}, Options{true, true, true})
+		}, nil, nil)
+	}, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
 	hs := httptest.NewServer(h)
 	defer hs.Close()
 	defer h.Close()
@@ -201,7 +352,7 @@ func TestConcurrentTenantsAndSSEOwnership(t *testing.T) {
 			go func() {
 				expected := []string{"alice", "bob"}[i]
 				for range 5 {
-					res, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "ragflow_list_datasets"})
+					res, err := ss.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_list_datasets"})
 					if err != nil {
 						errs <- err
 						return
@@ -277,8 +428,8 @@ func TestProtocolErrorsAndCancellation(t *testing.T) {
 			started <- ctx
 			<-ctx.Done()
 			return "", ctx.Err()
-		})
-	}, Options{true, true, true})
+		}, nil)
+	}, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
 	hs := httptest.NewServer(h)
 	defer hs.Close()
 	defer h.Close()
@@ -311,7 +462,7 @@ func TestProtocolErrorsAndCancellation(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ss.CallTool(ctx, &sdk.CallToolParams{Name: "ragflow_retrieval", Arguments: map[string]any{"question": "x"}})
+		ss.CallTool(ctx, &sdk.CallToolParams{Name: "zs-rag_retrieval", Arguments: map[string]any{"question": "x"}})
 	}()
 	var callctx context.Context
 	select {
@@ -343,7 +494,7 @@ func TestTransportsRejectLoopbackDNSRebinding(t *testing.T) {
 		} {
 			t.Run(path+tc.local+tc.host, func(t *testing.T) {
 				called := false
-				h := NewHandler(func(context.Context, string) (string, error) { called = true; return "", fmt.Errorf("no credentials") }, nil, Options{true, true, true})
+				h := NewHandler(func(context.Context, string) (string, error) { called = true; return "", fmt.Errorf("no credentials") }, nil, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
 				defer h.Close()
 				r := httptest.NewRequest(http.MethodGet, "http://"+tc.host+path, nil)
 				r.Header.Set("Origin", "http://"+tc.host)
@@ -363,7 +514,7 @@ func TestTransportsRejectLoopbackDNSRebinding(t *testing.T) {
 }
 
 func BenchmarkMCPLoopbackRequest(b *testing.B) {
-	h := NewHandler(func(context.Context, string) (string, error) { return "user", nil }, nil, Options{true, true, true})
+	h := NewHandler(func(context.Context, string) (string, error) { return "user", nil }, nil, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
 	defer h.Close()
 	r := httptest.NewRequest(http.MethodGet, "http://localhost/unknown", nil)
 	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9382}))

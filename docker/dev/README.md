@@ -60,6 +60,10 @@ API、Admin、Ingestor、Syncer。后端编译期间原服务继续运行，编�
 任一前端的 `package-lock.json` 更新后，重启对应的容器以重新安装依赖。
 修改 `docker/dev/Dockerfile` 后需要再次执行 `up --build`。
 
+开发容器通过只读挂载 `/etc/localtime` 使用 Docker 宿主机时区，时钟由宿主机内核提供。
+如果 Docker 宿主机的时区文件在其他位置，可设置 `DEV_HOST_LOCALTIME` 为该文件的绝对路径。
+修改时区挂载后需重新创建容器。若有文档正在解析，等解析完成再更新 Compose 服务。
+
 后端只使用 `infiniflow/github_action_runner:latest` 提供 Go/C++ 编译工具，资源来自本机。
 中间件版本与 `docker/docker-compose-base.yml` 保持一致。
 默认编译镜像适用于 amd64。ARM64 主机启动时设置
@@ -96,3 +100,8 @@ docker compose -f docker-compose-dev.yml restart frontend
 把它设置为业务方浏览器可访问的新版工作台地址，例如
 `RAGFLOW_PUBLIC_BASE_URL=https://rag.example.com`，然后运行上述 Compose 更新命令。
 未配置时，API 仍会返回引文和原文附录。
+
+文档解析并发通过 `RAGFLOW_INGESTOR_CONCURRENT_WORKERS` 配置，Compose 默认值为 `4`。
+开发环境在仓库根目录的 `.env` 设置，`docker/` 下的部署使用对应的环境文件
+（通常为 `docker/.env`）。并发名额由同一解析进程里的所有知识库共享。
+修改后重新创建对应的后端容器，使进程读取新值。

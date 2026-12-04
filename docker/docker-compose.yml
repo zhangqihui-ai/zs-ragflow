@@ -47,6 +47,7 @@ services:
     # host-published port is KVROCKS_PORT (see docker-compose-base.yml), which CI
     # offsets per job and keeps distinct from REDIS_PORT.
     environment:
+      - RAGFLOW_INGESTOR_CONCURRENT_WORKERS=${RAGFLOW_INGESTOR_CONCURRENT_WORKERS:-4}
       - KVROCKS_HOST=kvrocks
       - KVROCKS_PORT=6379
     networks:

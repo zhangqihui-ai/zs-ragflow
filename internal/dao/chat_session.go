@@ -27,6 +27,7 @@ import (
 
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 )
 
 // ChatSessionDAO chat session data access object
@@ -55,6 +56,29 @@ func NewChatSessionDAO() *ChatSessionDAO {
 	return &ChatSessionDAO{}
 }
 
+type mcpSessionScopeKey struct{}
+
+// WithMCPSessionScope limits conversation lookups to a published MCP caller.
+func WithMCPSessionScope(ctx context.Context, scope string) context.Context {
+	return context.WithValue(ctx, mcpSessionScopeKey{}, scope)
+}
+
+// MCPSessionScope returns the isolated conversation scope for a published MCP request.
+func MCPSessionScope(ctx context.Context) string {
+	scope, _ := ctx.Value(mcpSessionScopeKey{}).(string)
+	return scope
+}
+
+func mcpSessionScope(ctx context.Context, query *gorm.DB, includeOwnMCP bool) *gorm.DB {
+	if scope := MCPSessionScope(ctx); scope != "" {
+		return query.Where("mcp_scope = ?", scope)
+	}
+	if userID := permission.UserIDFromContext(ctx); includeOwnMCP && userID != "" {
+		return query.Where("(mcp_scope IS NULL OR user_id = ?)", userID)
+	}
+	return query.Where("mcp_scope IS NULL")
+}
+
 // GetByID gets chat session by ID
 func (dao *ChatSessionDAO) GetByID(ctx context.Context, db *gorm.DB, id string, options ...ConversationHistoryOptions) (*entity.ChatSession, error) {
 	historyOptions := ConversationHistoryOptions{}
@@ -62,7 +86,8 @@ func (dao *ChatSessionDAO) GetByID(ctx context.Context, db *gorm.DB, id string, 
 		historyOptions = options[0]
 	}
 	var conv entity.ChatSession
-	err := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true}).Take(&conv, "id = ?", id).Error
+	query := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true})
+	err := mcpSessionScope(ctx, query, historyOptions.IncludeOwnMCPSessions).Take(&conv, "id = ?", id).Error
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +104,8 @@ func (dao *ChatSessionDAO) GetBySessionIDAndChatID(ctx context.Context, db *gorm
 		historyOptions = options[0]
 	}
 	var conv entity.ChatSession
-	err := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true}).Where("id = ? AND dialog_id = ?", sessionID, chatID).First(&conv).Error
+	query := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true}).Where("id = ? AND dialog_id = ?", sessionID, chatID)
+	err := mcpSessionScope(ctx, query, false).First(&conv).Error
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +185,12 @@ func (dao *ChatSessionDAO) ListByResourceIDs(ctx context.Context, db *gorm.DB, c
 		return []*entity.ChatSession{}, 0, nil
 	}
 	var chatSessions []*entity.ChatSession
+	historyOptions := ConversationHistoryOptions{}
+	if len(options) > 0 {
+		historyOptions = options[0]
+	}
 	query := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true}).Model(&entity.ChatSession{}).Where("dialog_id = ?", chatID)
+	query = mcpSessionScope(ctx, query, historyOptions.IncludeOwnMCPSessions)
 	if sessionIDs != nil {
 		query = query.Where("id IN ?", sessionIDs)
 	}
@@ -189,10 +220,6 @@ func (dao *ChatSessionDAO) ListByResourceIDs(ctx context.Context, db *gorm.DB, c
 	err := query.Find(&chatSessions).Error
 	if err != nil {
 		return nil, 0, err
-	}
-	historyOptions := ConversationHistoryOptions{}
-	if len(options) > 0 {
-		historyOptions = options[0]
 	}
 	if !historyOptions.NoHistory {
 		if err = hydrateChatSessions(ctx, db, chatSessions, historyOptions); err != nil {

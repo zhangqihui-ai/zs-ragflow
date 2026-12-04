@@ -774,6 +774,7 @@ func (c *ExtractorComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map
 		zap.Int("input_chunks", len(in.chunks)),
 	)
 	if len(in.chunks) == 0 {
+		runtime.ReportProgressMessage(ctx, componentNameExtractor, "No chunks received; extraction skipped")
 		return map[string]any{
 			"chunks":        []map[string]any{},
 			"output_format": "chunks",
@@ -782,7 +783,33 @@ func (c *ExtractorComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map
 
 	keywordsOn := c.Param.Keywords.Enabled
 	tagsOn := c.Param.Tags.Enabled
-	remainingOn := c.Param.Questions.Enabled || c.Param.Summary.Enabled || c.Param.Metadata.Enabled
+	var remaining []string
+	if c.Param.Questions.Enabled {
+		remaining = append(remaining, fmt.Sprintf("automatic questions (up to %d per chunk)", c.Param.Questions.TopN))
+	}
+	if c.Param.Summary.Enabled {
+		remaining = append(remaining, "automatic summaries")
+	}
+	if c.Param.Metadata.Enabled && len(c.Param.Metadata.Metadata) > 0 {
+		remaining = append(remaining, "automatic metadata")
+	}
+	var stages []string
+	if keywordsOn {
+		stages = append(stages, fmt.Sprintf("automatic keywords (up to %d per chunk)", c.Param.Keywords.TopN))
+	}
+	if tagsOn {
+		stages = append(stages, "automatic tags")
+	}
+	stages = append(stages, remaining...)
+	if len(stages) == 0 {
+		runtime.ReportProgressMessage(ctx, componentNameExtractor, fmt.Sprintf("No automatic extraction configured for %d chunks", len(in.chunks)))
+	} else {
+		runtime.ReportProgressMessage(ctx, componentNameExtractor, fmt.Sprintf(
+			"Received %d chunks. Processing order: %s. Each enabled extraction may call the model separately for each chunk; cached results are reused when available.",
+			len(in.chunks), strings.Join(stages, " → "),
+		))
+	}
+	remainingOn := len(remaining) > 0
 	phaseWindows := progress.NewSplit(keywordsOn, tagsOn, remainingOn)
 
 	// No node-level wall-clock budget (see the package doc): each LLM call
@@ -802,8 +829,10 @@ func (c *ExtractorComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map
 	}
 
 	// Phase 3: Remaining extractions (Questions, Summary, Metadata) via extractorPool.
-	if err := c.runRemainingExtractions(ctx, db, in, phaseWindows.Take(remainingOn)); err != nil {
-		return nil, fmt.Errorf("extractor: %w", err)
+	if remainingOn {
+		if err := c.runRemainingExtractions(ctx, db, in, strings.Join(remaining, ", "), phaseWindows.Take(true)); err != nil {
+			return nil, fmt.Errorf("extractor: %w", err)
+		}
 	}
 	// The tag phase swallows per-chunk failures, so a task stopped mid-run
 	// could otherwise report success. This mirrors the old node-level
@@ -1065,7 +1094,7 @@ func (c *ExtractorComponent) runAutoKeywordsPool(ctx context.Context, db *gorm.D
 		return nil
 	}
 	var skipped atomic.Int64
-	futs := make([]utility.WorkerPoolFuture[extractorJob, struct{}], 0, len(in.chunks))
+	jobs := make([]extractorJob, 0, len(in.chunks))
 	for i, ck := range in.chunks {
 		i, ck := i, ck
 		text := extractorChunkText(ck)
@@ -1080,43 +1109,31 @@ func (c *ExtractorComponent) runAutoKeywordsPool(ctx context.Context, db *gorm.D
 			}
 			return resolveChunkCallError(ctx, i, "keywords", err, completed, &skipped)
 		}
-		f, err := extractorPool.Submit(ctx, fn)
-		if err != nil {
-			return err
-		}
-		futs = append(futs, f)
+		jobs = append(jobs, fn)
 	}
-	if err := awaitFutures(ctx, futs, w); err != nil {
+	if err := runExtractorJobs(ctx, extractorPool, jobs, "Automatic keywords", w, &skipped); err != nil {
 		return err
 	}
-	return checkAllChunksSkipped("keywords", len(futs), skipped.Load())
+	return checkAllChunksSkipped("keywords", len(jobs), skipped.Load())
 }
 
 // runRemainingExtractions dispatches auto questions / summary / metadata
 // extractions across all chunks concurrently using extractorPool.
-func (c *ExtractorComponent) runRemainingExtractions(ctx context.Context, db *gorm.DB, in extractorInputs, w progress.Window) error {
-	if !c.Param.Questions.Enabled && !c.Param.Summary.Enabled && !c.Param.Metadata.Enabled {
-		return nil
-	}
+func (c *ExtractorComponent) runRemainingExtractions(ctx context.Context, db *gorm.DB, in extractorInputs, phase string, w progress.Window) error {
 	var skipped atomic.Int64
-	futs := make([]utility.WorkerPoolFuture[extractorJob, struct{}], 0, len(in.chunks))
+	jobs := make([]extractorJob, 0, len(in.chunks))
 	for i, ck := range in.chunks {
 		i, ck := i, ck
 		text := extractorChunkText(ck)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		fn := c.remainingExtractionJob(ctx, db, in, i, ck, text, &skipped)
-		f, err := extractorPool.Submit(ctx, fn)
-		if err != nil {
-			return err
-		}
-		futs = append(futs, f)
+		jobs = append(jobs, c.remainingExtractionJob(ctx, db, in, i, ck, text, &skipped))
 	}
-	if err := awaitFutures(ctx, futs, w); err != nil {
+	if err := runExtractorJobs(ctx, extractorPool, jobs, phase, w, &skipped); err != nil {
 		return err
 	}
-	return checkAllChunksSkipped("remaining", len(futs), skipped.Load())
+	return checkAllChunksSkipped("remaining", len(jobs), skipped.Load())
 }
 
 func (c *ExtractorComponent) remainingExtractionJob(ctx context.Context, db *gorm.DB, in extractorInputs, idx int, ck map[string]any, chunkText string, skipped *atomic.Int64) extractorJob {
@@ -1148,43 +1165,64 @@ func (c *ExtractorComponent) remainingExtractionJob(ctx context.Context, db *gor
 	}
 }
 
-// awaitFutures waits for every submitted job and returns the first failure.
-// Each settled future advances the phase's fraction window, so a chunk-heavy
-// LLM extraction reports in-flight progress instead of going quiet until the
-// whole phase is done.
-func awaitFutures(ctx context.Context, futs []utility.WorkerPoolFuture[extractorJob, struct{}], w progress.Window) error {
-	if len(futs) == 0 {
+// runExtractorJobs consumes results as work is submitted to the bounded pool.
+func runExtractorJobs(ctx context.Context, pool *utility.WorkerPool[extractorJob, struct{}], jobs []extractorJob, phase string, w progress.Window, skipped *atomic.Int64) error {
+	if len(jobs) == 0 {
+		runtime.ReportProgressMessage(ctx, componentNameExtractor, phase+": no eligible chunks")
 		return nil
 	}
-	var firstErr error
-	var emu sync.Mutex
-	var wg sync.WaitGroup
-	var done atomic.Int64
-	total := int64(len(futs))
-	for _, f := range futs {
-		wg.Add(1)
-		go func(f utility.WorkerPoolFuture[extractorJob, struct{}]) {
-			defer wg.Done()
-			defer func() { w.Report(ctx, float64(done.Add(1))/float64(total)) }()
-			res, werr := f.Wait(ctx)
-			if werr != nil {
-				emu.Lock()
-				if firstErr == nil {
-					firstErr = werr
-				}
-				emu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	total := len(jobs)
+	runtime.ReportProgressMessage(ctx, componentNameExtractor, fmt.Sprintf("%s started: %d chunks", phase, total))
+	started := time.Now()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	// A canceled caller can leave before queued workers settle. Keep room for
+	// their results so they can finish and release the shared pool.
+	results := make(chan utility.WorkerPoolResult[extractorJob, struct{}], total)
+	submitError := make(chan error, 1)
+	go func() {
+		for _, job := range jobs {
+			if err := pool.SubmitTo(ctx, job, results); err != nil {
+				submitError <- err
 				return
 			}
-			if res.Err != nil {
-				emu.Lock()
-				if firstErr == nil {
-					firstErr = res.Err
-				}
-				emu.Unlock()
-			}
-		}(f)
+		}
+	}()
+	var processed, failed int
+	var firstErr error
+	report := func(status string) {
+		message := fmt.Sprintf("%s %s: %d/%d chunks processed, elapsed=%s",
+			phase, status, processed, total, time.Since(started).Round(time.Second))
+		if skipped != nil {
+			message += fmt.Sprintf(", %d skipped after timeout, %d failed", skipped.Load(), failed)
+		}
+		runtime.ReportProgressMessage(ctx, componentNameExtractor, message)
 	}
-	wg.Wait()
+	for processed < total {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-submitError:
+			return err
+		case result := <-results:
+			processed++
+			if result.Err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = result.Err
+				}
+			}
+			w.Report(ctx, float64(processed)/float64(total))
+		case <-ticker.C:
+			report("in progress")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	report("finished")
 	return firstErr
 }
 

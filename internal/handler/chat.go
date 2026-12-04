@@ -18,6 +18,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"ragflow/internal/common"
@@ -158,6 +159,29 @@ func (h *ChatHandler) Create(c *gin.Context) {
 	}
 
 	common.RespondSuccess(c, result, "success")
+}
+
+// GenerateDescription drafts a catalog description for a chat assistant.
+func (h *ChatHandler) GenerateDescription(c *gin.Context) {
+	var req service.ChatDescriptionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.RespondError(c, common.CodeArgumentError, "Select between 1 and 50 valid knowledge bases")
+		return
+	}
+	description, err := h.chatService.GenerateDescription(c.Request.Context(), c.Param("chat_id"), req)
+	if err != nil {
+		if respondPermissionErrorIf(c, err, true) {
+			return
+		}
+		var coded *common.CodedError
+		if errors.As(err, &coded) {
+			common.RespondError(c, coded.Code, coded.Message)
+			return
+		}
+		common.RespondError(c, common.CodeServerError, "Could not generate a description")
+		return
+	}
+	common.RespondSuccess(c, gin.H{"description": description}, "success")
 }
 
 // MindMap generates a query mind map for chat search results.

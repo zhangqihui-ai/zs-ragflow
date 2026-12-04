@@ -55,6 +55,31 @@ describe('Azure OpenAI provider configuration', () => {
 describe('MinerU provider configuration', () => {
   const config = ProviderConfigMap[LLMFactory.MinerU];
 
+  it('excludes model metadata from the local instance credentials', () => {
+    const values = {
+      instance_name: 'mineru_local',
+      mineru_apiserver: 'http://mineru:8002',
+      mineru_api_token: '',
+      mineru_backend: 'vlm-auto-engine',
+      mineru_output_dir: '',
+      mineru_delete_output: true,
+      mineru_server_url: 'http://vlm:30000',
+      model_info: [
+        { model_name: 'MinerU-model', description: 'x'.repeat(512) },
+      ],
+    };
+    const expected = {
+      mineru_apiserver: 'http://mineru:8002',
+      mineru_api_token: '',
+      mineru_backend: 'vlm-auto-engine',
+      mineru_output_dir: '',
+      mineru_delete_output: '1',
+    };
+
+    expect(config.submitTransform?.(values).api_key).toEqual(expected);
+    expect(config.verifyTransform?.(values).apiKey).toEqual(expected);
+  });
+
   it('stores the mineru.net token inside api_key', () => {
     const values = {
       instance_name: 'mineru',

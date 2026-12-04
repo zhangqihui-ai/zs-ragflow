@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 
 import { MessageType } from '@/constants/chat';
 import { SingleChatBox } from './single-chat-box';
@@ -7,7 +7,10 @@ const mockHydrateFromServer = jest.fn();
 const mockUseGetChatSearchParams = jest.fn();
 
 jest.mock('@/components/message-input/next', () => ({
-  NextMessageInput: () => null,
+  NextMessageInput: () => <textarea aria-label="Message" />,
+}));
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
 }));
 jest.mock('@/components/message-item', () => () => null);
 jest.mock('@/components/virtual-message-list', () => ({
@@ -120,5 +123,22 @@ describe('SingleChatBox conversation hydration', () => {
         conversation.messages,
       );
     });
+  });
+
+  it('loads external MCP history without a message input', () => {
+    const conversation = buildConversation('mcp-conversation');
+    mockUseGetChatSearchParams.mockReturnValue({
+      conversationId: conversation.id,
+    });
+
+    render(<SingleChatBox conversation={conversation} readOnly />);
+
+    expect(mockHydrateFromServer).toHaveBeenCalledWith(
+      conversation.id,
+      conversation.messages,
+    );
+    expect(
+      screen.queryByRole('textbox', { name: 'Message' }),
+    ).not.toBeInTheDocument();
   });
 });

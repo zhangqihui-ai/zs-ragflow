@@ -50,6 +50,7 @@ import { ProfileSettingWrapperCard } from '../components/user-setting-header';
 import { EditMcpDialog } from './edit-mcp-dialog';
 import { ImportMcpDialog } from './import-mcp-dialog';
 import { McpCard } from './mcp-card';
+import { PublishedMcpSection } from './published-mcp-section';
 import { useBulkOperateMCP } from './use-bulk-operate-mcp';
 import { useEditMcp } from './use-edit-mcp';
 import { useImportMcp } from './use-import-mcp';
@@ -130,6 +131,7 @@ export default function McpServer() {
 
   return (
     <ProfileSettingWrapperCard
+      className="h-full min-h-0"
       header={
         <header className="flex flex-row gap-1.5 justify-between items-end">
           <div>
@@ -263,6 +265,7 @@ export default function McpServer() {
             </div>
           </McpEmptyStateGuard>
         )}
+        <PublishedMcpSection />
       </div>
 
       {editVisible && (

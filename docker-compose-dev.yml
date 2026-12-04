@@ -2,6 +2,14 @@
 # Then: docker compose -f docker-compose-dev.yml up --build
 name: ragflow-dev
 
+x-host-localtime: &host-localtime
+  type: bind
+  source: ${DEV_HOST_LOCALTIME:-/etc/localtime}
+  target: /etc/localtime
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   backend:
     build:
@@ -12,13 +20,14 @@ services:
     init: true
     working_dir: /ragflow
     environment:
-      TZ: Asia/Shanghai
       DB_TYPE: mysql
       DOC_ENGINE: elasticsearch
       ADMIN_DEFAULT_PASSWORD: admin
       ENABLE_REGISTER: "1"
       REGISTER_ENABLED: "1"
+      ALLOW_ANY_HOST: "1"
       MAX_DOCUMENT_UPLOAD_SIZE: "536870912"
+      RAGFLOW_INGESTOR_CONCURRENT_WORKERS: "${RAGFLOW_INGESTOR_CONCURRENT_WORKERS:-4}"
       TOKENIZER_EMBEDDING_BATCH_SIZE: "10"
       RAGFLOW_PUBLIC_BASE_URL: ${RAGFLOW_PUBLIC_BASE_URL:-}
       GOPROXY: ${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}
@@ -26,6 +35,7 @@ services:
       - "${DEV_API_PORT:-9380}:9380"
       - "${DEV_ADMIN_PORT:-9381}:9381"
     volumes:
+      - *host-localtime
       - .:/ragflow
       - ./deps:/ragflow/deps:ro
       - type: bind
@@ -90,6 +100,7 @@ services:
     ports:
       - "${DEV_WEB_PORT:-9222}:9222"
     volumes:
+      - *host-localtime
       - .:/ragflow
       - node_modules:/ragflow/web/node_modules
       - npm_cache:/root/.npm
@@ -121,6 +132,7 @@ services:
     ports:
       - "${DEV_NEW_WEB_PORT:-9223}:9223"
     volumes:
+      - *host-localtime
       - ./zs-rag-web:/ragflow/zs-rag-web
       - ./web:/ragflow/web:ro
       - node_modules:/ragflow/web/node_modules:ro
@@ -149,6 +161,7 @@ services:
       - --collation-server=utf8mb4_unicode_ci
       - --max-allowed-packet=1073741824
     volumes:
+      - *host-localtime
       - mysql_data:/var/lib/mysql
     healthcheck:
       test: [CMD-SHELL, "mysql -h127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD -e 'SELECT 1'"]
@@ -172,6 +185,7 @@ services:
     tmpfs:
       - /tmp:mode=1777,size=512m
     volumes:
+      - *host-localtime
       - es_data:/usr/share/elasticsearch/data
     healthcheck:
       test: [CMD-SHELL, "curl -fsS -u elastic:$$ELASTIC_PASSWORD 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s'"]
@@ -188,6 +202,7 @@ services:
     ports:
       - "${DEV_MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
+      - *host-localtime
       - minio_data:/data
     healthcheck:
       test: [CMD, curl, -fsS, http://localhost:9000/minio/health/live]
@@ -202,6 +217,7 @@ services:
     environment:
       REDIS_PASSWORD: infini_rag_flow
     volumes:
+      - *host-localtime
       - kvrocks_data:/var/lib/kvrocks
       - ./docker/kvrocks-entrypoint.sh:/etc/kvrocks/entrypoint.sh:ro
     healthcheck:
@@ -214,6 +230,7 @@ services:
     image: nats:2.14.2
     command: [-js, -sd, /data, --http_port, "8222"]
     volumes:
+      - *host-localtime
       - nats_data:/data
 volumes:
   go_modules:

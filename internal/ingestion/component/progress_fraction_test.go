@@ -1,14 +1,16 @@
 // Fraction instrumentation tests pin the component-side progress signal:
 // the extractor's phase windows stay monotonic across sequential phases,
-// awaitFutures reports every settled job, and the tokenizer's embedding
+// extractor jobs report while the queue fills, and the tokenizer's embedding
 // batches advance the fraction (cache hits counted as finished work).
 
 package component
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"ragflow/internal/agent/runtime"
 	"ragflow/internal/ingestion/component/progress"
@@ -92,48 +94,67 @@ func TestFractionWindow_ClampsRatio(t *testing.T) {
 	}
 }
 
-func TestAwaitFutures_ReportsEverySettledJob(t *testing.T) {
-	rec := &fractionRecorder{}
-	ctx := rec.context(t, "Extractor:abc")
-
-	futs := make([]utility.WorkerPoolFuture[extractorJob, struct{}], 0, 4)
-	for i := 0; i < 4; i++ {
-		f, err := extractorPool.Submit(ctx, func() error { return nil })
-		if err != nil {
-			t.Fatalf("submit: %v", err)
+func TestExtractorJobsReportBeforeAllJobsCanBeQueued(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	pool := utility.NewWorkerPool[extractorJob, struct{}](1, 1,
+		func(_ context.Context, job extractorJob) (struct{}, error) { return struct{}{}, job() })
+	defer pool.StopWait()
+	gate := make(chan struct{})
+	blocked := func() error {
+		select {
+		case <-gate:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		futs = append(futs, f)
 	}
-
-	w := progress.Window{Base: 0.5, Span: 0.5}
-	if err := awaitFutures(ctx, futs, w); err != nil {
-		t.Fatalf("awaitFutures: %v", err)
-	}
-
-	got := rec.fractions()
-	if len(got) != 4 {
-		t.Fatalf("expected 4 reports, got %d: %v", len(got), got)
-	}
-	highest := got[0]
-	for i, f := range got {
-		if f < w.Base || f > w.Base+w.Span {
-			t.Errorf("report %d = %v, outside window [%v %v]", i, f, w.Base, w.Base+w.Span)
+	fractions := make(chan float64, 4)
+	ctx = runtime.WithProgressFractionCallback(ctx, func(_ string, fraction float64) {
+		fractions <- fraction
+	})
+	ctx = runtime.BindComponentFraction(ctx, "Extractor:abc")
+	var messages []string
+	ctx = runtime.WithProgressMessageCallback(ctx, func(_ string, message string) {
+		messages = append(messages, message)
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- runExtractorJobs(ctx, pool, []extractorJob{func() error { return nil }, blocked, blocked, blocked},
+			"Automatic keywords", progress.Window{Base: 0.5, Span: 0.5}, nil)
+	}()
+	select {
+	case fraction := <-fractions:
+		if fraction != 0.625 {
+			t.Errorf("first fraction = %v, want 0.625", fraction)
 		}
-		highest = max(highest, f)
+	case <-ctx.Done():
+		t.Fatal("no progress while the queue was still full")
 	}
-	// Goroutines report concurrently, so only the highest value proves the
-	// phase reached the end of its window.
-	if highest != w.Base+w.Span {
-		t.Errorf("highest report = %v, want %v", highest, w.Base+w.Span)
+	close(gate)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(fractions) != 3 {
+		t.Fatalf("expected 3 remaining fractions, got %d", len(fractions))
+	}
+	for len(fractions) > 1 {
+		<-fractions
+	}
+	if final := <-fractions; final != 1 {
+		t.Errorf("final fraction = %v, want 1", final)
+	}
+	if len(messages) != 2 || !strings.Contains(messages[0], "4 chunks") || !strings.Contains(messages[1], "4/4 chunks processed") {
+		t.Errorf("messages = %v", messages)
 	}
 }
 
-func TestAwaitFutures_NoJobsNoReports(t *testing.T) {
+func TestExtractorJobsNoJobsNoFractions(t *testing.T) {
 	rec := &fractionRecorder{}
 	ctx := rec.context(t, "Extractor:abc")
 
-	if err := awaitFutures(ctx, nil, progress.Window{Span: 1}); err != nil {
-		t.Fatalf("awaitFutures: %v", err)
+	if err := runExtractorJobs(ctx, extractorPool, nil, "Automatic keywords", progress.Window{Span: 1}, nil); err != nil {
+		t.Fatalf("runExtractorJobs: %v", err)
 	}
 	if got := rec.fractions(); len(got) != 0 {
 		t.Errorf("expected no reports for an empty phase, got %v", got)

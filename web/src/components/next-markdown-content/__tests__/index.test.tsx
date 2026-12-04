@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 
 import MarkdownContent from '..';
 
@@ -167,6 +173,27 @@ const popoverTexts = () =>
   screen.getAllByTestId('popover').map((popover) => popover.textContent);
 
 describe('MarkdownContent citations', () => {
+  it('isolates reasoning link definitions from answer citations', () => {
+    render(
+      <MarkdownContent
+        content={
+          '<think>Sources:\n\n[ID:0]: 摘录\n[ID:1]: 另一条摘录\n\n</think>\n\nAnswer [ID:1]; detail [ID:0]; again [ID:1].'
+        }
+        loading={false}
+        reference={buildReference()}
+      />,
+    );
+
+    const reasoning = screen.getByText('chat.thought').closest('details')!;
+    expect(within(reasoning).getByText(/另一条摘录/)).toBeInTheDocument();
+    expect(within(reasoning).queryByTestId('chip')).toBeNull();
+    expect(chipTexts()).toEqual(['[1]', '[2]', '[1]']);
+    const popovers = popoverTexts();
+    expect(popovers[0]).toContain('NIGHTINGALE_CHUNK_CONTENT');
+    expect(popovers[1]).toContain('HAPPY_PRINCE_CHUNK_CONTENT');
+    expect(popovers[2]).toContain('NIGHTINGALE_CHUNK_CONTENT');
+  });
+
   it('links a workflow document ID to a retrieved passage from that document', () => {
     const documentId = '890405543ef84e2dbe4bf88061f804a1';
     const unmatchedId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

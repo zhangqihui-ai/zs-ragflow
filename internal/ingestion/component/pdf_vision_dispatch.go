@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"ragflow/internal/agent/runtime"
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	modelModule "ragflow/internal/entity/models"
@@ -602,7 +603,7 @@ func dispatchMinerUPDF(
 	if err != nil {
 		return parser.ParseResult{}, err
 	}
-	driver, _, apiConfig, err := resolveMinerUModelForDispatch(ctx, db, tenantID, modelID)
+	driver, modelName, apiConfig, err := resolveMinerUModelForDispatch(ctx, db, tenantID, modelID)
 	if err != nil {
 		return parser.ParseResult{}, fmt.Errorf("parser: MinerU model: %w", err)
 	}
@@ -638,6 +639,9 @@ func dispatchMinerUPDF(
 	backend := modelModule.ResolveMinerUBackend(getStringOr(setup, "mineru_backend", ""), apiKeyRaw)
 	serverURL := modelModule.ResolveMinerUServerURL(getStringOr(setup, "mineru_server_url", ""), apiKeyRaw)
 	timeout := mineruRequestTimeout(setup, apiConfig)
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf(
+		"MinerU: selected model=%s, backend=%s, method=%s, language=%s, timeout=%s",
+		modelName, backend, parseMethod, mineruLang, timeout))
 
 	if modelModule.IsMinerUCloudBase(baseURL) {
 		if !extraction.formulaEnable || !extraction.tableEnable {
@@ -648,6 +652,7 @@ func dispatchMinerUPDF(
 		}
 		cloudCtx, cloudCancel := context.WithTimeout(ctx, timeout)
 		defer cloudCancel()
+		runtime.ReportProgressMessage(ctx, ComponentNameParser, "MinerU: submitting PDF to cloud API")
 		result, err := modelModule.ParseMinerUCloud(cloudCtx, baseURL, apiKeyRaw, filename, binary, backend, parseMethod, mineruLang)
 		if err != nil {
 			return parser.ParseResult{}, fmt.Errorf("parser: MinerU cloud: %w", err)
@@ -669,6 +674,7 @@ func dispatchMinerUPDF(
 		if !extraction.formulaEnable || !extraction.tableEnable {
 			return parser.ParseResult{}, fmt.Errorf("parser: MinerU V1 does not support disabling formula or table extraction; use a /file_parse server to configure these switches")
 		}
+		runtime.ReportProgressMessage(ctx, ComponentNameParser, "MinerU: submitting PDF to V1 API")
 		result, err := modelModule.ParseMinerUV1(ctx, baseURL, apiKeyRaw, filename, binary, backend, parseMethod, timeout)
 		if err != nil {
 			return parser.ParseResult{}, fmt.Errorf("parser: MinerU V1: %w", err)
@@ -687,6 +693,7 @@ func dispatchMinerUPDF(
 	if err != nil {
 		return parser.ParseResult{}, fmt.Errorf("parser: MinerU extract: %w", err)
 	}
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf("MinerU: extracted %d structured item(s) from the response", len(items)))
 
 	res := mineruJSONParseResult(filename, items)
 	appendMineruGeometryWarning(&res, geometryErr)
@@ -701,6 +708,8 @@ func finishMinerURemoteResult(ctx context.Context, filename string, binary []byt
 		markdown = strings.TrimSpace(result.Markdown)
 		zipBytes = result.Zip
 	}
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf(
+		"MinerU: received result, ZIP bytes=%d, Markdown bytes=%d", len(zipBytes), len(markdown)))
 	var sizes map[int][2]float64
 	var geometryErr error
 	if len(zipBytes) > 0 {
@@ -708,6 +717,7 @@ func finishMinerURemoteResult(ctx context.Context, filename string, binary []byt
 	}
 	items, mediaWarnings, extractErr := mineruExtractJSONItems(zipBytes, sizes)
 	if extractErr == nil && len(items) > 0 {
+		runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf("MinerU: extracted %d structured item(s) from the response", len(items)))
 		res := mineruJSONParseResult(filename, items)
 		appendMineruGeometryWarning(&res, geometryErr)
 		res.Warnings = append(res.Warnings, mediaWarnings...)
@@ -1100,6 +1110,8 @@ func mineruRequestTimeout(setup schema.ParserSetup, apiConfig *modelModule.APICo
 // endpoint with streaming and returns the zip response body.
 // Mirrors Python's mineru_parser.py._run_mineru_api with stream=True.
 func mineruStreamParse(ctx context.Context, apiURL string, apiKey string, binary []byte, parseMethod, lang, backend, serverURL string, extraction mineruExtractionOptions, timeout time.Duration) ([]byte, error) {
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf(
+		"MinerU: preparing PDF upload to /file_parse, bytes=%d", len(binary)))
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -1147,11 +1159,15 @@ func mineruStreamParse(ctx context.Context, apiURL string, apiKey string, binary
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	started := time.Now()
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, "MinerU: sending PDF and waiting for /file_parse response")
+	resp, err := waitForMinerUResponse(req, started)
 	if err != nil {
 		return nil, fmt.Errorf("send request: %w", err)
 	}
 	defer resp.Body.Close()
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf(
+		"MinerU: /file_parse responded HTTP %d, elapsed=%s", resp.StatusCode, time.Since(started).Round(time.Millisecond)))
 
 	if resp.StatusCode != http.StatusOK {
 		raw, readErr := io.ReadAll(resp.Body)
@@ -1168,7 +1184,35 @@ func mineruStreamParse(ctx context.Context, apiURL string, apiKey string, binary
 	if len(zipBytes) == 0 {
 		return nil, fmt.Errorf("empty response from MinerU")
 	}
+	runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf(
+		"MinerU: received ZIP result, bytes=%d, elapsed=%s", len(zipBytes), time.Since(started).Round(time.Millisecond)))
 	return zipBytes, nil
+}
+
+func waitForMinerUResponse(req *http.Request, started time.Time) (*http.Response, error) {
+	ctx := req.Context()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				runtime.ReportProgressMessage(ctx, ComponentNameParser, fmt.Sprintf(
+					"MinerU: still waiting for /file_parse response, elapsed=%s", time.Since(started).Round(time.Second)))
+			}
+		}
+	}()
+	resp, err := http.DefaultClient.Do(req)
+	close(stop)
+	<-done
+	return resp, err
 }
 
 const (

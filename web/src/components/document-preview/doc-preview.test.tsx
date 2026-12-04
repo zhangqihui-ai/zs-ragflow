@@ -17,6 +17,7 @@
 import request from '@/utils/request';
 import { render, screen, waitFor } from '@testing-library/react';
 import { DocPreviewer } from './doc-preview';
+import { locateDocxSource } from './docx-source-locate';
 
 const mockImportDocxFile = jest.fn().mockResolvedValue(undefined);
 let mockEditorImportDocxFile = mockImportDocxFile;
@@ -59,7 +60,12 @@ jest.mock('@extend-ai/react-docx', () => ({
     <div
       data-testid="docx-viewer"
       data-page-virtualization={JSON.stringify(pageVirtualization)}
-    />
+    >
+      <p data-docx-paragraph-host="true">
+        <span>Token 服务</span>
+        <span>建设与预算</span>
+      </p>
+    </div>
   ),
   useDocxEditor: () => ({
     importDocxFile: mockEditorImportDocxFile,
@@ -80,6 +86,23 @@ beforeAll(() => {
     unobserve: jest.fn(),
     disconnect: jest.fn(),
   }));
+});
+
+it('locates the source table even when the chunk includes a generated caption', () => {
+  const viewer = document.createElement('div');
+  viewer.innerHTML =
+    '<p data-docx-paragraph-host="true">建设方案</p>' +
+    '<table><tr><td><p data-docx-paragraph-host="true">DeepSeek API</p></td>' +
+    '<td><p data-docx-paragraph-host="true">200 万 Token</p></td></tr></table>';
+
+  const match = locateDocxSource(
+    viewer,
+    '<table><caption>Table Location: 建设方案</caption>' +
+      '<tr><td>DeepSeek API</td><td>200万 Token</td></tr></table>',
+  );
+
+  expect(match?.startContainer.parentElement?.closest('table')).not.toBeNull();
+  expect(match?.toString()).toBe('DeepSeek API200 万 Token');
 });
 
 afterAll(() => {
@@ -129,5 +152,27 @@ describe('DocPreviewer', () => {
       'data-page-virtualization',
       JSON.stringify({ enabled: false }),
     );
+  });
+
+  it('scrolls the Word preview to the selected chunk without reloading the file', async () => {
+    const originalBounds = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = jest.fn().mockReturnValue({
+      top: 600,
+      width: 120,
+      height: 24,
+    });
+    try {
+      const url = 'http://example.com/document.docx';
+      const { rerender } = render(<DocPreviewer url={url} />);
+      const viewer = await screen.findByTestId('docx-viewer');
+      const viewport = viewer.closest('.overflow-auto');
+      expect(viewport?.scrollTop).toBe(0);
+
+      rerender(<DocPreviewer url={url} selectedText="Token 服务建设与预算" />);
+      await waitFor(() => expect(viewport?.scrollTop).toBe(600));
+      expect(mockImportDocxFile).toHaveBeenCalledTimes(1);
+    } finally {
+      Range.prototype.getBoundingClientRect = originalBounds;
+    }
   });
 });

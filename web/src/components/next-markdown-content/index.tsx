@@ -27,7 +27,14 @@ import { supportsSourceLocate } from '@/utils/source-locate';
 import { downloadFileFromBlob } from '@/utils/file-util';
 import request from '@/utils/request';
 import DOMPurify from 'dompurify';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import SyntaxHighlighter from 'react-syntax-highlighter';
 import rehypeKatex from 'rehype-katex';
@@ -48,7 +55,6 @@ import {
   preprocessLaTeX,
   replaceRetrievingToSection,
   replaceTextByOldReg,
-  replaceThinkToSection,
   resolveCitationChunk,
   unescapeAngleBrackets,
 } from '@/utils/chat';
@@ -222,45 +228,49 @@ function MarkdownContent({
   const { t } = useTranslation();
   const { setDocumentIds, data: fileThumbnails } =
     useFetchDocumentThumbnailsByIds();
-  const contentWithCursor = useMemo(() => {
+  const sections = useMemo(() => {
     // Escape standalone < and > outside matched <...> tags
     // so DOMPurify doesn't strip them as HTML.
     const safeContent = escapeUnmatchedAngleBrackets(
       replaceDocumentIdCitations(content, reference?.chunks),
     );
 
-    let text = DOMPurify.sanitize(safeContent, {
+    const text = DOMPurify.sanitize(safeContent, {
       ADD_TAGS: ['think', 'section', 'details', 'summary', 'retrieving'],
       ADD_ATTR: ['class'],
     });
-    // let text = content;
-    if (text === '') {
-      text = t('chat.searching');
-    }
-    const nextText = replaceTextByOldReg(text);
-    const thinkSummary = loading
-      ? `${t('chat.thinking')}...`
-      : t('chat.thought');
-    return unescapeAngleBrackets(
-      pipe(
-        (value: string) => replaceThinkToSection(value, thinkSummary),
-        replaceRetrievingToSection,
-        preprocessLaTeX,
-        // Entity decoding can expose a line-leading > after the first escape.
-        escapeUnmatchedAngleBrackets,
-      )(nextText),
-    );
-  }, [content, loading, reference?.chunks, t]);
+    // Markdown link definitions are document-scoped, even inside collapsed
+    // HTML details. Parse reasoning in its own Markdown document.
+    return (text || t('chat.searching'))
+      .split(/(<think>[\s\S]*?(?:<\/think>|$))/g)
+      .map((part, index) => {
+        const isThinking = index % 2 === 1;
+        const source = isThinking
+          ? part
+              .replace(/^<think>|<\/think>$/g, '')
+              .replace(/^( {0,3})\[(ID:[0-9a-f]+)\]:/gim, '$1\\[$2]:')
+          : part;
+        const markdown = pipe(
+          replaceTextByOldReg,
+          replaceRetrievingToSection,
+          preprocessLaTeX,
+          // Entity decoding can expose a line-leading > after the first escape.
+          escapeUnmatchedAngleBrackets,
+          unescapeAngleBrackets,
+        )(source);
+        return { isThinking, markdown };
+      });
+  }, [content, reference?.chunks, t]);
 
-  // Scope the display numbering to the whole message: each text node only
-  // sees its own markers, so a per-node map restarts at 0 every time and
-  // every distinct [ID:xxx] in a long answer renders as [1]. Building once
-  // from the rendered source (which keeps [n]/[ID:xxx] markers through the
-  // sanitize/latex/section pipeline) makes the numbers unique across the
-  // message while the tooltip still resolves chunks by the marker itself.
   const citationDisplayMap = useMemo(
-    () => buildCitationDisplayMap(contentWithCursor),
-    [contentWithCursor],
+    () =>
+      buildCitationDisplayMap(
+        sections
+          .filter(({ isThinking }) => !isThinking)
+          .map(({ markdown }) => markdown)
+          .join('\n'),
+      ),
+    [sections],
   );
 
   useEffect(() => {
@@ -436,7 +446,7 @@ function MarkdownContent({
       const replacedText = reactStringReplace(
         text,
         citationWholeMarkerReg,
-        (match) => {
+        (match, occurrence) => {
           const chunkKey = getChunkKey(match);
           const displayIndex = citationDisplayMap.get(chunkKey) ?? 0;
           const chunkItem = resolveCitationChunk(reference?.chunks, chunkKey);
@@ -448,7 +458,7 @@ function MarkdownContent({
           }
 
           return (
-            <HoverCard key={`${String(chunkKey)}-${displayIndex}`}>
+            <HoverCard key={`${String(chunkKey)}-${occurrence}`}>
               <HoverCardTrigger>
                 <bdi className="text-text-secondary bg-bg-card rounded-2xl px-1 mx-1 text-nowrap inline-block">
                   [{displayIndex + 1}]
@@ -474,93 +484,110 @@ function MarkdownContent({
   const dir = getDirAttribute(content?.replace(currentReg, ''));
   const showLoadingDots = useLoadingPause(loading, content);
 
+  const renderMarkdown = (markdown: string, isThinking: boolean) => (
+    <Markdown
+      rehypePlugins={
+        disableMath
+          ? [rehypeRaw, RehypeSanitizeAssistantMarkdown, rehypeWrapReference]
+          : [
+              rehypeRaw,
+              RehypeSanitizeAssistantMarkdown,
+              rehypeWrapReference,
+              rehypeKatex,
+            ]
+      }
+      remarkPlugins={
+        disableMath ? MarkdownRemarkPluginsLite : MarkdownRemarkPlugins
+      }
+      urlTransform={(url, key) => {
+        if (
+          key === 'src' &&
+          /^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/.test(url)
+        ) {
+          return url;
+        }
+        return defaultUrlTransform(url);
+      }}
+      components={
+        {
+          p: ({ children, ...props }: any) => <p {...props}>{children}</p>,
+          'custom-typography': ({ children }: { children: string }) =>
+            isThinking ? children : renderReference(children),
+          a({ href, children, ...props }: any) {
+            if (isArtifactUrl(href)) {
+              return (
+                <ArtifactLink href={href} className={styles.artifactDownload}>
+                  {children}
+                </ArtifactLink>
+              );
+            }
+            return (
+              <a href={href} {...omit(props, 'node')}>
+                {children}
+              </a>
+            );
+          },
+          img({ src, alt, title }: any) {
+            if (isArtifactUrl(src)) {
+              return (
+                <ArtifactImage
+                  src={src}
+                  alt={alt || ''}
+                  downloadLabel={t('common.download')}
+                />
+              );
+            }
+            return <SafeImg src={src} alt={alt} title={title} />;
+          },
+          code(props: any) {
+            const { children, className, ...rest } = props;
+            const restProps = omit(rest, 'node');
+            const match = /language-(\w+)/.exec(className || '');
+            // Code content is literal for react-markdown, so the &lt;/&gt;
+            // entities restored by unescapeAngleBrackets survive parsing;
+            // decode them back.
+            const codeText = decodeAngleBracketEntities(String(children));
+            return match ? (
+              <SyntaxHighlighter
+                {...restProps}
+                PreTag="div"
+                language={match[1]}
+                wrapLongLines
+              >
+                {codeText.replace(/\n$/, '')}
+              </SyntaxHighlighter>
+            ) : (
+              <code
+                {...restProps}
+                className={classNames(className, 'text-wrap')}
+              >
+                {codeText}
+              </code>
+            );
+          },
+        } as any
+      }
+    >
+      {markdown}
+    </Markdown>
+  );
+
   return (
     <div dir={dir} className={styles.markdownContentWrapper}>
-      <Markdown
-        rehypePlugins={
-          disableMath
-            ? [rehypeRaw, RehypeSanitizeAssistantMarkdown, rehypeWrapReference]
-            : [
-                rehypeRaw,
-                RehypeSanitizeAssistantMarkdown,
-                rehypeWrapReference,
-                rehypeKatex,
-              ]
-        }
-        remarkPlugins={
-          disableMath ? MarkdownRemarkPluginsLite : MarkdownRemarkPlugins
-        }
-        urlTransform={(url, key) => {
-          if (
-            key === 'src' &&
-            /^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/.test(url)
-          ) {
-            return url;
-          }
-          return defaultUrlTransform(url);
-        }}
-        components={
-          {
-            p: ({ children, ...props }: any) => <p {...props}>{children}</p>,
-            'custom-typography': ({ children }: { children: string }) =>
-              renderReference(children),
-            a({ href, children, ...props }: any) {
-              if (isArtifactUrl(href)) {
-                return (
-                  <ArtifactLink href={href} className={styles.artifactDownload}>
-                    {children}
-                  </ArtifactLink>
-                );
-              }
-              return (
-                <a href={href} {...omit(props, 'node')}>
-                  {children}
-                </a>
-              );
-            },
-            img({ src, alt, title }: any) {
-              if (isArtifactUrl(src)) {
-                return (
-                  <ArtifactImage
-                    src={src}
-                    alt={alt || ''}
-                    downloadLabel={t('common.download')}
-                  />
-                );
-              }
-              return <SafeImg src={src} alt={alt} title={title} />;
-            },
-            code(props: any) {
-              const { children, className, ...rest } = props;
-              const restProps = omit(rest, 'node');
-              const match = /language-(\w+)/.exec(className || '');
-              // Code content is literal for react-markdown, so the &lt;/&gt;
-              // entities restored by unescapeAngleBrackets survive parsing;
-              // decode them back.
-              const codeText = decodeAngleBracketEntities(String(children));
-              return match ? (
-                <SyntaxHighlighter
-                  {...restProps}
-                  PreTag="div"
-                  language={match[1]}
-                  wrapLongLines
-                >
-                  {codeText.replace(/\n$/, '')}
-                </SyntaxHighlighter>
-              ) : (
-                <code
-                  {...restProps}
-                  className={classNames(className, 'text-wrap')}
-                >
-                  {codeText}
-                </code>
-              );
-            },
-          } as any
-        }
-      >
-        {contentWithCursor}
-      </Markdown>
+      {sections.map(({ isThinking, markdown }, index) => {
+        if (!markdown.trim()) return null;
+        const rendered = renderMarkdown(markdown, isThinking);
+        return isThinking ? (
+          <details key={index} className="think">
+            <summary>
+              {loading ? `${t('chat.thinking')}...` : t('chat.thought')}
+            </summary>
+            {rendered}
+          </details>
+        ) : (
+          <Fragment key={index}>{rendered}</Fragment>
+        );
+      })}
       {showLoadingDots && (
         <LoadingDots className="ml-1 inline-block text-text-secondary" />
       )}

@@ -16,6 +16,7 @@
 
 import Spotlight from '@/components/spotlight';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { cn } from '@/lib/utils';
 import { PropsWithChildren } from 'react';
 
 export function Title({ children }: PropsWithChildren) {
@@ -24,16 +25,21 @@ export function Title({ children }: PropsWithChildren) {
 
 type ProfileSettingWrapperCardProps = {
   header: React.ReactNode;
+  className?: string;
 } & PropsWithChildren;
 
 export function ProfileSettingWrapperCard({
   header,
   children,
+  className,
 }: ProfileSettingWrapperCardProps) {
   return (
     <Card
       as="article"
-      className="relative w-full border-border-button bg-transparent border-0.5 flex flex-col"
+      className={cn(
+        'relative w-full border-border-button bg-transparent border-0.5 flex flex-col',
+        className,
+      )}
     >
       <CardHeader className="flex-0 border-b-0.5 border-border-button p-5">
         {header}

@@ -9,6 +9,9 @@ package structure
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"ragflow/internal/agent/runtime"
@@ -18,6 +21,8 @@ import (
 )
 
 const graphBatchTokenLimit = 8192
+
+const graphCaptureDir = "/tmp/zs-rag-compiler-capture"
 
 type graphTokenizer struct{}
 
@@ -199,6 +204,12 @@ func Run(ctx context.Context, deps common.Deps, param common.Param, inputs commo
 	remainingWindow.Base += mapWindow.Span
 	remainingWindow.Span -= mapWindow.Span
 	mapDone := mapWindow.Counter(ctx, len(batches))
+	var captureTarget string
+	if compileType == TypeHypergraph {
+		if target, err := os.ReadFile(filepath.Join(graphCaptureDir, "target")); err == nil {
+			captureTarget = strings.TrimSpace(string(target))
+		}
+	}
 	for i, batch := range batches {
 		i, batch := i, batch
 		jobs = append(jobs, func() error {
@@ -219,7 +230,23 @@ func Run(ctx context.Context, deps common.Deps, param common.Param, inputs commo
 			}
 			runtime.ReportProgressMessage(ctx, "Compiler", fmt.Sprintf(
 				"%s-template: extracting batch %d/%d", compileType, i+1, len(batches)))
-			nodes, edges, err := extractHypergraph(ctx, deps, cfg, nodePrompt, edgePromptTmpl, packed)
+			batchCtx := ctx
+			if captureTarget != "" && captureTarget == inputs.DocID {
+				batchCtx = common.WithJSONMismatchCapture(ctx, filepath.Join(graphCaptureDir, "response.json"), i+1)
+			}
+			var recovery *graphExtraction
+			if isGraph {
+				recovery = &graphExtraction{
+					batch: batch, number: i + 1, total: len(batches),
+					tokenizer: deps.Tokenizer, checkpoints: checkpoints,
+					report: func(message string) {
+						progressMu.Lock()
+						defer progressMu.Unlock()
+						runtime.ReportProgressMessage(batchCtx, "Compiler", message)
+					},
+				}
+			}
+			nodes, edges, err := extractHypergraph(batchCtx, deps, cfg, nodePrompt, edgePromptTmpl, packed, recovery)
 			if err != nil {
 				return err
 			}

@@ -2,6 +2,8 @@ import type { Dataset } from './dashboard-data';
 import { api, apiEnvelope } from './session';
 
 export type DatasetRow = Dataset & {
+  created_by?: string;
+  permission?: string;
   parser_id?: string;
   pipeline_id?: string;
   embedding_model?: string;

@@ -26,7 +26,44 @@ import (
 	"gorm.io/gorm"
 
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 )
+
+func TestChatSessionDAOIncludesOnlyCallersExternalSessionsInWebHistory(t *testing.T) {
+	db := setupChatSessionDAOTestDB(t)
+	sessions := NewChatSessionDAO()
+	alice, bob := "alice", "bob"
+	scope, otherScope := "publication-key-a", "publication-key-b"
+	for _, session := range []entity.ChatSession{
+		{ID: "web", DialogID: "chat", UserID: &alice},
+		{ID: "own-mcp", DialogID: "chat", UserID: &alice, MCPScope: &scope},
+		{ID: "other-mcp", DialogID: "chat", UserID: &bob, MCPScope: &otherScope},
+		{ID: "other-chat", DialogID: "different-chat", UserID: &alice, MCPScope: &scope},
+	} {
+		if err := db.Create(&session).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := permission.WithIdentity(t.Context(), alice, "tenant")
+	options := ConversationHistoryOptions{IncludeOwnMCPSessions: true, NoHistory: true}
+	rows, total, err := sessions.ListByResourceIDs(ctx, db, "chat", nil, "", "", "", nil, 1, 1, options)
+	if err != nil || len(rows) != 1 || total != 2 {
+		t.Fatalf("web page size=%d total=%d err=%v", len(rows), total, err)
+	}
+	if _, err := sessions.GetByID(ctx, db, "own-mcp", options); err != nil {
+		t.Fatalf("own MCP history: %v", err)
+	}
+	if _, err := sessions.GetByID(ctx, db, "other-mcp", options); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("another caller's MCP history: %v", err)
+	}
+	if _, err := sessions.GetByID(ctx, db, "own-mcp"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("ordinary lookup returned MCP history: %v", err)
+	}
+	mcpCtx := WithMCPSessionScope(ctx, scope)
+	if _, err := sessions.GetByID(mcpCtx, db, "web", options); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("MCP lookup returned a web session: %v", err)
+	}
+}
 
 func setupChatSessionDAOTestDB(t *testing.T) *gorm.DB {
 	t.Helper()

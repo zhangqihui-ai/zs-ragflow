@@ -33,11 +33,16 @@ import {
   useDocumentResizeObserver,
   useDocxPreviewZoom,
 } from './hooks';
+import { locateDocxSource } from './docx-source-locate';
+import './doc-preview.css';
 
 interface DocPreviewerProps {
   className?: string;
   url: string;
+  selectedText?: string;
 }
+
+const SourceHighlight = 'ragflow-docx-source';
 
 // @extend-ai/react-docx renders paragraphs without explicit line spacing at
 // 0.88x the font size, which makes CJK glyph lines overlap. Word renders such
@@ -159,6 +164,7 @@ const normalizeDocxLineSpacing = async (blob: Blob): Promise<Blob> => {
 export const DocPreviewer: React.FC<DocPreviewerProps> = ({
   className,
   url,
+  selectedText,
 }) => {
   const editor = useDocxEditor({ initialFileName: 'document.docx' });
   const { importDocxFile, status, totalPages } = editor;
@@ -168,6 +174,14 @@ export const DocPreviewer: React.FC<DocPreviewerProps> = ({
   importDocxFileRef.current = importDocxFile;
   const { layout } = useDocxPageLayout(editor);
   const { containerWidth, setContainerRef } = useDocumentResizeObserver();
+  const viewport = useRef<HTMLDivElement | null>(null);
+  const setViewport = useCallback(
+    (element: HTMLDivElement | null) => {
+      viewport.current = element;
+      setContainerRef(element);
+    },
+    [setContainerRef],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const showContent = !loading && !error;
@@ -261,6 +275,58 @@ export const DocPreviewer: React.FC<DocPreviewerProps> = ({
   }, [status]);
 
   const pageCount = showContent && totalPages > 0 ? totalPages : 0;
+  useEffect(() => {
+    const container = viewport.current;
+    if (!container || !pageCount || !selectedText?.trim()) return;
+
+    const highlights = globalThis.CSS?.highlights;
+    let frame = 0;
+    let located: Range | undefined;
+    let highlight: Highlight | undefined;
+    const clearHighlight = () => {
+      if (highlight && highlights?.get(SourceHighlight) === highlight) {
+        highlights.delete(SourceHighlight);
+      }
+    };
+    const locate = () => {
+      if (
+        located &&
+        !located.collapsed &&
+        container.contains(located.commonAncestorContainer)
+      ) {
+        return;
+      }
+      const range = locateDocxSource(container, selectedText);
+      if (!range) return;
+      const rect = range.getBoundingClientRect();
+      if (!rect.width && !rect.height) return;
+      located = range;
+      if (typeof Highlight !== 'undefined' && highlights) {
+        highlight = new Highlight(range);
+        highlights.set(SourceHighlight, highlight);
+      }
+      container.scrollTop +=
+        rect.top -
+        container.getBoundingClientRect().top -
+        container.clientHeight / 4;
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(locate);
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    schedule();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      clearHighlight();
+    };
+  }, [pageCount, selectedText, url]);
 
   return (
     <div
@@ -301,7 +367,7 @@ export const DocPreviewer: React.FC<DocPreviewerProps> = ({
 
       {/* Viewer / Error area */}
       <div
-        ref={setContainerRef}
+        ref={setViewport}
         className="relative flex-1 overflow-auto bg-background-paper"
       >
         {loading && (

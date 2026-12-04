@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -65,10 +67,52 @@ func TestParseJSONOutputRejectsTruncatedAndInvalidPayloads(t *testing.T) {
 		{content: `{"items":"a"}`, finish: "stop", want: "does not match"},
 		{content: `{"items":["a"]}`, finish: "stop"},
 	} {
-		_, err := parseJSONOutput(&ChatResponse{Content: tc.content, FinishReason: tc.finish}, output, 0)
+		_, err := parseJSONOutput(t.Context(), &ChatResponse{Content: tc.content, FinishReason: tc.finish}, output, 0)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("parseJSONOutput(%q, %q) = %v, want %q", tc.content, tc.finish, err, tc.want)
 		}
+	}
+}
+
+func TestGraphJSONMismatchCapture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "response.json")
+	ctx := WithJSONMismatchCapture(t.Context(), path, 42)
+	schema := ObjectSchema(map[string]any{"items": ArraySchema(map[string]any{"type": "string"})})
+	entities, err := NewJSONOutput("graph_entities", schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relations := *entities
+	relations.Name = "graph_relations"
+
+	first := &ChatResponse{Content: "  {\"items\":42}\n", FinishReason: "stop"}
+	_, _ = parseJSONOutput(ctx, first, &relations, 0)
+	_, _ = parseJSONOutput(t.Context(), first, entities, 0)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected capture outside the selected stage and context: %v", err)
+	}
+	_, _ = parseJSONOutput(ctx, first, entities, 0)
+	otherBatch := WithJSONMismatchCapture(t.Context(), path, 95)
+	_, _ = parseJSONOutput(otherBatch, &ChatResponse{Content: `{"items":false}`}, entities, 0)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var captured struct {
+		Content string
+		Batch   int
+		Attempt int
+		Error   string `json:"validation_error"`
+	}
+	if err := json.Unmarshal(data, &captured); err != nil {
+		t.Fatal(err)
+	}
+	if captured.Content != first.Content || captured.Batch != 42 || captured.Attempt != 1 || captured.Error == "" {
+		t.Fatalf("first schema mismatch was not preserved: %+v", captured)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("diagnostic file must have mode 0600: %v, %v", info, err)
 	}
 }
 
