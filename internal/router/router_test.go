@@ -17,6 +17,21 @@ import (
 	"ragflow/internal/service"
 )
 
+func TestMCPAccountRoutesRequireStrictAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	(&Router{authHandler: handler.NewAuthHandler()}).Setup(engine)
+	for _, path := range []string{"/api/v1/mcp", "/api/v1/mcp/chat", "/api/v1/mcp/chat/assistant"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("%s: HTTP %d, body=%s", path, response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestMain(m *testing.M) {
 	if err := server.InitLocalVariables(); err != nil {
 		panic(err)

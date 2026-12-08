@@ -221,11 +221,6 @@ func (r *Router) Setup(engine *gin.Engine) {
 		apiBetaAuth.POST("/agents/:canvas_id/upload", r.agentHandler.UploadAgentFile)
 		apiBetaAuth.GET("/agents/attachments/:attachment_id/download", r.agentHandler.DownloadAttachment)
 
-		// MCP server endpoint — exposes RAGFlow capabilities as MCP tools.
-		// Uses BetaAuthMiddleware to resolve the user from the
-		// Authorization header.
-		apiBetaAuth.POST("/mcp", r.mcpServerHandler.HandleMCP)
-		apiBetaAuth.POST("/mcp/chat", r.mcpServerHandler.HandleQuestionAnsweringMCP)
 	}
 
 	// Protected routes
@@ -659,6 +654,8 @@ func (r *Router) Setup(engine *gin.Engine) {
 			}
 
 			// MCP server routes.
+			v1.POST("/mcp", r.mcpServerHandler.HandleMCP)
+			v1.POST("/mcp/chat", r.mcpServerHandler.HandleQuestionAnsweringMCP)
 			mcp := v1.Group("/mcp")
 			{
 				mcp.GET("/published", r.mcpServerHandler.ListPublishedEndpoints)

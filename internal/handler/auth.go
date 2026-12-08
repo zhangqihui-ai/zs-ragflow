@@ -83,7 +83,7 @@ type AuthHandler struct {
 }
 
 // ResolveMCPUser applies the same API-key and user-token resolution used by
-// the public MCP route, for the standalone native MCP transport.
+// the protected MCP routes, for the standalone native MCP transport.
 func (h *AuthHandler) ResolveMCPUser(ctx context.Context, authorization string) (*entity.User, error) {
 	if authorization == "" {
 		return nil, fmt.Errorf("missing authorization header")
@@ -92,12 +92,6 @@ func (h *AuthHandler) ResolveMCPUser(ctx context.Context, authorization string) 
 		return identity.User, nil
 	}
 	if identity, code, err := h.userService.ResolveAPIToken(ctx, authorization); err == nil && code == common.CodeSuccess {
-		if !billingAllowsAPIToken(ctx, identity.TenantID) {
-			return nil, fmt.Errorf("API key requires a Starter or Pro plan")
-		}
-		return identity.User, nil
-	}
-	if identity, code, err := h.userService.ResolveBetaAPIToken(ctx, authorization); err == nil && code == common.CodeSuccess {
 		if !billingAllowsAPIToken(ctx, identity.TenantID) {
 			return nil, fmt.Errorf("API key requires a Starter or Pro plan")
 		}

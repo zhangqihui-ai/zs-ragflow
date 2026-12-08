@@ -129,3 +129,29 @@ func TestStandaloneMCPRejectsInvalidConfiguredKey(t *testing.T) {
 		t.Fatalf("invalid preflight result: handler=%v error=%v", h, err)
 	}
 }
+
+func TestResolveMCPUserRejectsBetaToken(t *testing.T) {
+	betaCalled := false
+	auth := &AuthHandler{userService: &stubUserTokenResolver{resolveBetaAPITokenFn: func(context.Context, string) (*service.AuthIdentity, common.ErrorCode, error) {
+		betaCalled = true
+		return &service.AuthIdentity{User: &entity.User{ID: "owner"}, TenantID: "tenant"}, common.CodeSuccess, nil
+	}}}
+	user, err := auth.ResolveMCPUser(t.Context(), "Bearer share-link-beta")
+	if user != nil || err == nil || betaCalled {
+		t.Fatalf("share token accepted or resolved: user=%v err=%v betaCalled=%v", user, err, betaCalled)
+	}
+}
+
+func TestResolveMCPUserAcceptsWorkspaceAPIKey(t *testing.T) {
+	user := &entity.User{ID: "workspace-member"}
+	auth := &AuthHandler{userService: &stubUserTokenResolver{resolveAPITokenFn: func(_ context.Context, token string) (*service.AuthIdentity, common.ErrorCode, error) {
+		if token != "Bearer workspace-key" {
+			t.Fatalf("unexpected credential %q", token)
+		}
+		return &service.AuthIdentity{User: user, TenantID: "workspace"}, common.CodeSuccess, nil
+	}}}
+	got, err := auth.ResolveMCPUser(t.Context(), "Bearer workspace-key")
+	if err != nil || got != user {
+		t.Fatalf("workspace API key: user=%v err=%v", got, err)
+	}
+}

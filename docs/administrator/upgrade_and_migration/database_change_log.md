@@ -10,6 +10,11 @@ sidebar_custom_props: {
 
 # Database Change Log
 
+## ZS-RAG backend fixes
+
+- Widen `tenant_model_instance.api_key` to `varchar(4096)` before model backfill, dropping the obsolete `idx_api_key_provider_id` index first. Abort if widening fails so keys cannot be truncated.
+- When `RAGFLOW_CONNECTOR_KEY` is configured, encrypt existing connector credentials with AES-256-GCM. The migration is idempotent and updates a row only if its configuration has not changed since it was read. Retain the key with database backups.
+
 A record of the schema and data changes the Go backend applies to a RAGFlow database, and of the version or schema checks that decide which of them still have to run.
 
 ## How the database version is recorded

@@ -557,6 +557,11 @@ func (g *GoogleModel) ChatStreamlyWithSender(ctx context.Context, modelName stri
 	// carry partial counts; the SDK's authoritative total is in the
 	// final chunk's UsageMetadata.
 	var streamUsage *TokenUsage
+	defer func() {
+		if streamUsage != nil {
+			applyStreamUsage(chatModelConfig, modelUsage, streamUsage)
+		}
+	}()
 	for response, err := range client.Models.GenerateContentStream(
 		ctx,
 		modelName,
@@ -565,6 +570,9 @@ func (g *GoogleModel) ChatStreamlyWithSender(ctx context.Context, modelName stri
 	) {
 		if err != nil {
 			return err
+		}
+		if u := googleUsageFromMetadata(response.UsageMetadata); u != nil {
+			streamUsage = u
 		}
 
 		toolCalls = append(toolCalls, googleToolCalls(response.FunctionCalls())...)
@@ -593,18 +601,10 @@ func (g *GoogleModel) ChatStreamlyWithSender(ctx context.Context, modelName stri
 				return err
 			}
 		}
-
-		if u := googleUsageFromMetadata(response.UsageMetadata); u != nil {
-			streamUsage = u
-		}
 	}
 
-	if streamUsage != nil {
-		// Use the shared applyStreamUsage path so chatConfig.UsageResult
-		// and the clickhouse collection happen together — matching the
-		// behaviour of every other streaming driver — and so we do
-		// not collect the same usage twice.
-		applyStreamUsage(chatModelConfig, modelUsage, streamUsage)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	if chatModelConfig != nil && len(toolCalls) > 0 {

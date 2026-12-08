@@ -107,3 +107,8 @@ docker compose -f docker-compose-dev.yml restart frontend
 开发环境在仓库根目录的 `.env` 设置，`docker/` 下的部署使用对应的环境文件
 （通常为 `docker/.env`）。并发名额由同一解析进程里的所有知识库共享。
 修改后重新创建对应的后端容器，使进程读取新值。
+
+数据源凭据可通过 `RAGFLOW_CONNECTOR_KEY` 启用 AES-256-GCM 加密存储。
+使用 `openssl rand -base64 32` 生成密钥并保存在根目录 `.env`，然后更新后端容器。
+启动迁移会将存量明文凭据加密；所有 API、Ingestor 和 Syncer 进程应使用同一密钥。
+请随数据库备份保存密钥。未配置密钥时沿用明文存储；已加密的数据必须使用原密钥读取。

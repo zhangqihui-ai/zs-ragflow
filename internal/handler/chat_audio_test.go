@@ -14,6 +14,7 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/entity/models"
 	"ragflow/internal/permission"
 	"ragflow/internal/permission/testsupport"
 	"ragflow/internal/service"
@@ -30,6 +31,13 @@ func TestChatAudioSpeechFailureOmitsProviderError(t *testing.T) {
 	defer server.Close()
 
 	t.Setenv(common.EnvAllowAnyHost, "true")
+	manager := dao.GetModelProviderManager()
+	providers := manager.Providers
+	manager.Providers = append(append([]models.Provider(nil), providers...), models.Provider{
+		Name:        "SILICONFLOW",
+		ModelDriver: models.NewSiliconflowModel(map[string]string{"default": server.URL}, models.URLSuffix{TTS: "audio/speech"}),
+	})
+	t.Cleanup(func() { manager.Providers = providers })
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
 	if err != nil {
