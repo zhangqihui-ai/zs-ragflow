@@ -365,12 +365,18 @@ func TestCreateDataset_UsesActorAsCreatorAndTenantAsOwner(t *testing.T) {
 	insertCreateDatasetTenant(t, "tenant-1")
 	ensureDatasetTestMembership(t, "member-1", "tenant-1", "normal")
 
+	if err := db.Model(&entity.Tenant{}).Where("id = ?", "tenant-1").
+		Update("workspace_type", entity.WorkspaceEnterprise).Error; err != nil {
+		t.Fatal(err)
+	}
 	parserID := "general"
 	parseType := 1
+	visibility := string(entity.TenantPermissionMe)
 	result, code, err := testDatasetCreateService(t).CreateDataset(withDatasetTestContext(t.Context(), "member-1", "tenant-1"), &service.CreateDatasetRequest{
-		Name:      "created-by-member",
-		ParserID:  &parserID,
-		ParseType: &parseType,
+		Name:       "created-by-member",
+		ParserID:   &parserID,
+		ParseType:  &parseType,
+		Permission: &visibility,
 	})
 	if err != nil || code != common.CodeSuccess {
 		t.Fatalf("CreateDataset err=%v code=%d", err, code)
@@ -385,6 +391,9 @@ func TestCreateDataset_UsesActorAsCreatorAndTenantAsOwner(t *testing.T) {
 	}
 	if dataset.CreatedBy != "member-1" {
 		t.Fatalf("created_by = %q, want member-1", dataset.CreatedBy)
+	}
+	if dataset.Permission != visibility {
+		t.Fatalf("permission = %q, want %q", dataset.Permission, visibility)
 	}
 }
 

@@ -211,9 +211,20 @@ func (s *ChatService) Create(ctx context.Context, req map[string]interface{}) (m
 	if _, err := s.tenantDAO.GetByID(ctx, dao.DB, tenantID); err != nil {
 		return nil, common.CodeDataError, errors.New("tenant not found")
 	}
-	membership, err := dao.NewUserTenantDAO().FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
+	membershipDAO := dao.NewUserTenantDAO()
+	membership, err := membershipDAO.FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
 	if err != nil {
 		return nil, common.CodeForbidden, err
+	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if sharedWorkspace {
+		membership, err = membershipDAO.GetOwnerByTenantID(ctx, dao.DB, tenantID)
+		if err != nil {
+			return nil, common.CodeServerError, err
+		}
 	}
 
 	if tenantValue, ok := req["tenant_id"]; ok && isTruthy(tenantValue) {
@@ -225,6 +236,9 @@ func (s *ChatService) Create(ctx context.Context, req map[string]interface{}) (m
 		return nil, common.CodeDataError, err
 	}
 	req["name"] = name
+	if value, ok := req["permission"]; ok && value != string(entity.TenantPermissionMe) && value != string(entity.TenantPermissionTeam) {
+		return nil, common.CodeDataError, errors.New("permission must be 'me' or 'team'")
+	}
 	if err := NormalizeSimilarityWeights(req); err != nil {
 		return nil, common.CodeDataError, err
 	}
@@ -547,7 +561,7 @@ func filterCreateChatPersistedFields(req map[string]interface{}) {
 		"name": {}, "description": {}, "icon": {}, "language": {}, "llm_id": {}, "tenant_llm_id": {},
 		"llm_setting": {}, "prompt_type": {}, "prompt_config": {}, "meta_data_filter": {},
 		"similarity_threshold": {}, "vector_similarity_weight": {}, "top_n": {}, "rerank_candidates_count": {}, "top_k": {},
-		"do_refer": {}, "rerank_id": {}, "tenant_rerank_id": {}, "kb_ids": {}, "status": {},
+		"do_refer": {}, "rerank_id": {}, "tenant_rerank_id": {}, "kb_ids": {}, "status": {}, "permission": {},
 	}
 	for key := range req {
 		if _, ok := persisted[key]; !ok {
@@ -583,6 +597,7 @@ func buildCreateChatEntity(req map[string]interface{}, tenantID string) *entity.
 	chat := &entity.Chat{
 		ID:                     common.GenerateUUID(),
 		TenantID:               tenantID,
+		Permission:             stringFromValue(req["permission"]),
 		Name:                   &name,
 		Description:            &description,
 		Icon:                   &icon,
@@ -1022,6 +1037,25 @@ func (s *ChatService) updateChatREST(ctx context.Context, chatID string, req map
 	}
 
 	updates := filterRESTChatUpdates(req)
+	if value, provided := req["permission"]; patch && provided {
+		if value != string(entity.TenantPermissionMe) && value != string(entity.TenantPermissionTeam) {
+			return nil, common.NewCodedError(common.CodeDataError, "permission must be 'me' or 'team'")
+		}
+		creatorID := currentChat.UserID
+		if creatorID == "" {
+			creatorID = currentChat.TenantID
+		}
+		if permission.UserIDFromContext(ctx) != creatorID {
+			return nil, permission.ErrPermissionDenied
+		}
+		if err := permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, currentChat.TenantID, permission.TenantMember); err != nil {
+			return nil, err
+		}
+		updates["permission"] = value
+		if currentChat.UserID == "" {
+			updates["user_id"] = creatorID
+		}
+	}
 	if value, ok := updates["name"]; ok {
 		name := value.(string)
 		currentName := ""
@@ -1280,6 +1314,7 @@ func (s *ChatService) buildRESTChatResponse(ctx context.Context, chat *entity.Ch
 	return map[string]interface{}{
 		"id":                         chat.ID,
 		"tenant_id":                  chat.TenantID,
+		"permission":                 chat.Permission,
 		"name":                       chat.Name,
 		"description":                chat.Description,
 		"icon":                       chat.Icon,

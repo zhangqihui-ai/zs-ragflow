@@ -16,10 +16,16 @@
 
 package entity
 
+const (
+	WorkspacePersonal   = "personal"
+	WorkspaceEnterprise = "enterprise"
+)
+
 // Tenant tenant model
 type Tenant struct {
 	ID            string  `gorm:"column:id;primaryKey;size:32" json:"id"`
 	Name          *string `gorm:"column:name;size:128;index" json:"name,omitempty"`
+	WorkspaceType string  `gorm:"column:workspace_type;size:16;not null;default:''" json:"workspace_type"`
 	PublicKey     *string `gorm:"column:public_key;size:255;index" json:"public_key,omitempty"`
 	ParserIDs     string  `gorm:"column:parser_ids;size:256;not null;index" json:"parser_ids"`
 	Credit        int     `gorm:"column:credit;default:512;index" json:"credit"`
@@ -27,6 +33,11 @@ type Tenant struct {
 	RoleID        *int32  `gorm:"column:role_id" json:"role_id,omitempty"`
 	Status        *string `gorm:"column:status;size:1;index;default:'1'" json:"status,omitempty"`
 	BaseModel
+}
+
+// SharesResources reports whether joined members use the workspace resource policy.
+func (t Tenant) SharesResources() bool {
+	return t.WorkspaceType == WorkspacePersonal || t.WorkspaceType == WorkspaceEnterprise
 }
 
 // TableName specify table name

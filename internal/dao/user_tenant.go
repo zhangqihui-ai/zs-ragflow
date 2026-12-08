@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"ragflow/internal/entity"
 
@@ -166,37 +167,41 @@ type TenantInfoByUserID struct {
 
 // TenantMemberItem holds user details for a tenant member listing.
 type TenantMemberItem struct {
-	ID              string `json:"id"`
-	UserID          string `json:"user_id"`
-	Role            string `json:"role"`
-	Status          string `json:"status"`
-	Nickname        string `json:"nickname"`
-	Email           string `json:"email"`
-	Avatar          string `json:"avatar"`
-	IsAuthenticated bool   `json:"is_authenticated"`
-	IsActive        string `json:"is_active"`
-	IsAnonymous     bool   `json:"is_anonymous"`
-	IsSuperuser     bool   `json:"is_superuser"`
-	UpdateDate      string `json:"update_date"`
+	DepartmentID    *string `json:"department_id"`
+	ID              string  `json:"id"`
+	UserID          string  `json:"user_id"`
+	Role            string  `json:"role"`
+	Status          string  `json:"status"`
+	Nickname        string  `json:"nickname"`
+	Email           string  `json:"email"`
+	Avatar          string  `json:"avatar"`
+	IsAuthenticated bool    `json:"is_authenticated"`
+	IsActive        string  `json:"is_active"`
+	IsAnonymous     bool    `json:"is_anonymous"`
+	IsSuperuser     bool    `json:"is_superuser"`
+	UpdateDate      string  `json:"update_date"`
 }
 
-// GetMembersByTenantID returns all non-owner members of a tenant with user details.
+// GetMembersByTenantID returns tenant members with user details.
 // update_date is formatted as "2006-01-02T15:04:05" (no timezone) to match the Python API.
-func (dao *UserTenantDAO) GetMembersByTenantID(ctx context.Context, db *gorm.DB, tenantID string) ([]*TenantMemberItem, error) {
+func (dao *UserTenantDAO) GetMembersByTenantID(ctx context.Context, db *gorm.DB, tenantID string, includeOwner ...bool) ([]*TenantMemberItem, error) {
 	var results []*TenantMemberItem
-	err := db.WithContext(ctx).Table("user_tenant").
+	query := db.WithContext(ctx).Table("user_tenant").
 		Select("user_tenant.id, user_tenant.user_id, user_tenant.role, user_tenant.status, "+
 			"user.nickname, user.email, user.avatar, user.is_authenticated, "+
 			"user.status AS is_active, user.is_anonymous, user.is_superuser, "+
 			"DATE_FORMAT(user.update_date, '%Y-%m-%dT%H:%i:%s') AS update_date").
 		Joins("JOIN user ON user_tenant.user_id = user.id").
-		Where("user_tenant.tenant_id = ? AND user_tenant.status IN ? AND user_tenant.role != ?",
+		Where("user_tenant.tenant_id = ? AND user_tenant.status IN ?",
 			tenantID, []string{
 				entity.TenantMembershipStatusJoined,
 				entity.TenantMembershipStatusInvited,
 				entity.TenantMembershipStatusRequested,
-			}, "owner").
-		Scan(&results).Error
+			})
+	if len(includeOwner) == 0 || !includeOwner[0] {
+		query = query.Where("user_tenant.role != ?", "owner")
+	}
+	err := query.Scan(&results).Error
 	return results, err
 }
 
@@ -204,8 +209,9 @@ func (dao *UserTenantDAO) GetMembersByTenantID(ctx context.Context, db *gorm.DB,
 func (dao *UserTenantDAO) GetTenantsByUserID(ctx context.Context, db *gorm.DB, userID string) ([]*TenantInfoByUserID, error) {
 	var results []*TenantInfoByUserID
 	err := db.WithContext(ctx).Table("user_tenant").
-		Select("user_tenant.tenant_id, user_tenant.role, user_tenant.status, user.nickname, user.email, user.avatar, user.update_date").
-		Joins("JOIN user ON user_tenant.tenant_id = user.id").
+		Select("user_tenant.tenant_id, user_tenant.role, user_tenant.status, tenant.name AS nickname, user.email, user.avatar, user_tenant.update_date").
+		Joins("JOIN tenant ON tenant.id = user_tenant.tenant_id AND tenant.status = ?", string(entity.StatusValid)).
+		Joins("LEFT JOIN user ON user_tenant.invited_by = user.id").
 		Where("user_tenant.user_id = ? AND user_tenant.status IN ?", userID, []string{
 			entity.TenantMembershipStatusJoined,
 			entity.TenantMembershipStatusInvited,
@@ -259,4 +265,35 @@ func (dao *UserTenantDAO) UpdateRoleByUserAndTenant(ctx context.Context, db *gor
 		return fmt.Errorf("no active membership found for user %s in tenant %s", userID, tenantID)
 	}
 	return nil
+}
+
+// ListWorkspaceMembers returns one page and the matching count.
+func (dao *UserTenantDAO) ListWorkspaceMembers(ctx context.Context, db *gorm.DB, tenantID string, statuses []string, keywords, departmentID string, page, size int) ([]*TenantMemberItem, int64, error) {
+	query := db.WithContext(ctx).Table("user_tenant").
+		Joins("JOIN user ON user.id = user_tenant.user_id").
+		Where("user_tenant.tenant_id = ? AND user_tenant.status IN ?", tenantID, statuses)
+	if keywords != "" {
+		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(keywords))
+		pattern := "%" + escaped + "%"
+		query = query.Where("(LOWER(user.nickname) LIKE ? ESCAPE '!' OR LOWER(user.email) LIKE ? ESCAPE '!')", pattern, pattern)
+	}
+	switch departmentID {
+	case "":
+	case "unassigned":
+		query = query.Where("user_tenant.workspace_department_id IS NULL AND user_tenant.status = ?", entity.TenantMembershipStatusJoined)
+	default:
+		query = query.Where("user_tenant.workspace_department_id = ? AND user_tenant.status = ?", departmentID, entity.TenantMembershipStatusJoined)
+	}
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var members []*TenantMemberItem
+	if size > 0 {
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	err := query.Select("user_tenant.id, user_tenant.user_id, user_tenant.role, user_tenant.status, user_tenant.workspace_department_id AS department_id, " +
+		"user.nickname, user.email, user.avatar, user.is_authenticated, user.status AS is_active, user.is_anonymous, user.is_superuser, user.update_date").
+		Order("user_tenant.status, user.nickname, user_tenant.id").Scan(&members).Error
+	return members, total, err
 }

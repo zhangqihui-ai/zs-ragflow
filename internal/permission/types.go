@@ -23,6 +23,7 @@ import (
 
 type userIDContextKey struct{}
 type tenantIDContextKey struct{}
+type workspaceTeamContextKey struct{}
 
 var (
 	ErrUnauthenticated    = errors.New("permission: user is required")
@@ -66,6 +67,17 @@ func TenantIDFromContext(ctx context.Context) string {
 	}
 	tenantID, _ := ctx.Value(tenantIDContextKey{}).(string)
 	return tenantID
+}
+
+// WithWorkspaceTeam sets the team used for workspace navigation and browsing.
+func WithWorkspaceTeam(ctx context.Context, teamID string) context.Context {
+	return context.WithValue(ctx, workspaceTeamContextKey{}, teamID)
+}
+
+// WorkspaceTeamFromContext returns the selected browsing scope.
+func WorkspaceTeamFromContext(ctx context.Context) string {
+	teamID, _ := ctx.Value(workspaceTeamContextKey{}).(string)
+	return teamID
 }
 
 // ResourceKind identifies a resource family without coupling this package to business entities.

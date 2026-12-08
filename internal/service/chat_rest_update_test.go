@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 )
 
 func setupChatRESTUpdateServiceTestDB(t *testing.T) *gorm.DB {
@@ -515,6 +517,39 @@ func TestChatServicePatchChatIgnoresTenantIDAndUpdatesName(t *testing.T) {
 	}
 	if chat.Name == nil || *chat.Name != "renamed chat" {
 		t.Fatalf("expected trimmed name, got %+v", chat.Name)
+	}
+}
+
+func TestChatServicePatchChatVisibility(t *testing.T) {
+	db := setupChatRESTUpdateServiceTestDB(t)
+	createChatRESTUpdateServiceTestChat(t, db, "chat-1", "user-1")
+	creator := serviceTestContext(t, "user-1", "user-1")
+	member := serviceTestContext(t, "member", "user-1")
+	if err := db.Model(&entity.Tenant{}).Where("id = ?", "user-1").
+		Update("workspace_type", entity.WorkspacePersonal).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := NewChatService()
+	ref := permission.ResourceRef{Kind: permission.ResourceKindChat, ID: "chat-1"}
+	checker := permission.NewDatabaseChecker(db)
+	for _, visibility := range []string{"me", "team", "me"} {
+		result, err := svc.PatchChat(creator, ref.ID, map[string]interface{}{"name": "Updated", "permission": visibility})
+		if err != nil || result["permission"] != visibility {
+			t.Fatalf("patch to %q = %v, %v", visibility, result, err)
+		}
+		err = checker.CheckResource(member, ref, permission.OperationRead)
+		if visibility == "me" && !errors.Is(err, permission.ErrPermissionDenied) {
+			t.Fatalf("other member reading personal chat: %v", err)
+		}
+		if visibility == "team" {
+			if err != nil {
+				t.Fatalf("member reading shared chat: %v", err)
+			}
+			_, err = svc.PatchChat(member, ref.ID, map[string]interface{}{"permission": "me"})
+			if !errors.Is(err, permission.ErrPermissionDenied) {
+				t.Fatalf("non-creator changing visibility: %v", err)
+			}
+		}
 	}
 }
 

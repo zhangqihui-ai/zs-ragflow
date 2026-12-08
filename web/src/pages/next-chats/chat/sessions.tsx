@@ -66,10 +66,6 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
   // Selection mode state
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const selectableSessions = useMemo(
-    () => conversationList.filter((session) => !session.external_mcp),
-    [conversationList],
-  );
 
   // Toggle selection mode (click batch delete icon)
   const toggleSelectionMode = useCallback(() => {
@@ -101,22 +97,22 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
   // alone would include items filtered out of view by the search.
   const visibleSelectedIds = useMemo(
     () =>
-      selectableSessions.filter((x) => selectedIds.has(x.id)).map((x) => x.id),
-    [selectableSessions, selectedIds],
+      conversationList.filter((x) => selectedIds.has(x.id)).map((x) => x.id),
+    [conversationList, selectedIds],
   );
 
   // Toggle select all
   const toggleSelectAll = useCallback(() => {
     setSelectedIds((prev) => {
       const allVisibleSelected =
-        selectableSessions.length > 0 &&
-        selectableSessions.every((x) => prev.has(x.id));
+        conversationList.length > 0 &&
+        conversationList.every((x) => prev.has(x.id));
       if (allVisibleSelected) {
         return new Set();
       }
-      return new Set(selectableSessions.map((x) => x.id));
+      return new Set(conversationList.map((x) => x.id));
     });
-  }, [selectableSessions]);
+  }, [conversationList]);
 
   // Batch delete
   const handleBatchDelete = useCallback(async () => {
@@ -332,7 +328,7 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
       <div className="flex-1 overflow-auto" onScroll={handleScroll}>
         {selectionMode ? (
           <ul className="space-y-2" role="listbox" aria-multiselectable>
-            {selectableSessions.map((x) => (
+            {conversationList.map((x) => (
               <li
                 key={x.id}
                 className="py-2"
@@ -379,20 +375,19 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
                     <span className="shrink-0 text-xs text-text-secondary">
                       {t('chat.externalMcpSession')}
                     </span>
-                  ) : (
-                    <ConversationDropdown
-                      conversation={x}
-                      removeTemporaryConversation={removeTemporaryConversation}
-                    >
-                      <MoreButton
-                        className={cn(
-                          conversationId === x.id ? 'block' : 'hidden',
-                        )}
-                        data-testid="chat-detail-session-actions"
-                        data-session-id={x.id}
-                      ></MoreButton>
-                    </ConversationDropdown>
-                  )}
+                  ) : null}
+                  <ConversationDropdown
+                    conversation={x}
+                    removeTemporaryConversation={removeTemporaryConversation}
+                  >
+                    <MoreButton
+                      className={cn(
+                        conversationId === x.id ? 'block' : 'hidden',
+                      )}
+                      data-testid="chat-detail-session-actions"
+                      data-session-id={x.id}
+                    ></MoreButton>
+                  </ConversationDropdown>
                 </li>
               ))}
             </ul>

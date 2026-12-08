@@ -248,6 +248,8 @@ func (r *Router) Setup(engine *gin.Engine) {
 			users := v1.Group("/users")
 			{
 				users.GET("/me", r.userHandler.Info)
+				users.GET("/me/workspace-teams", r.userHandler.WorkspaceTeams)
+				users.POST("/me/workspace-teams/:tenant_id/switch", r.userHandler.SwitchWorkspaceTeam)
 				// User settings endpoint
 				users.PATCH("/me", r.userHandler.Setting)
 				// User tenant info endpoint
@@ -268,8 +270,17 @@ func (r *Router) Setup(engine *gin.Engine) {
 			tenants := v1.Group("/tenants")
 			{
 				tenants.GET("", r.tenantHandler.TenantList)
+				tenants.POST("", r.tenantHandler.CreateWorkspace)
+				tenants.PATCH("/:tenant_id/workspace", r.tenantHandler.RenameWorkspace)
+				tenants.DELETE("/:tenant_id/workspace", r.tenantHandler.ArchiveWorkspace)
+				tenants.PATCH("/:tenant_id/users/:user_id", r.tenantHandler.SetWorkspaceMemberRole)
 				tenants.PATCH("/:tenant_id", r.tenantHandler.AcceptTenantInvite)
 				tenants.GET("/:tenant_id/users", r.tenantHandler.ListTenantMembers)
+				tenants.GET("/:tenant_id/departments", r.tenantHandler.ListWorkspaceDepartments)
+				tenants.POST("/:tenant_id/departments", r.tenantHandler.CreateWorkspaceDepartment)
+				tenants.PATCH("/:tenant_id/departments/assignment", r.tenantHandler.AssignWorkspaceDepartment)
+				tenants.PATCH("/:tenant_id/departments/:department_id", r.tenantHandler.RenameWorkspaceDepartment)
+				tenants.DELETE("/:tenant_id/departments/:department_id", r.tenantHandler.DeleteWorkspaceDepartment)
 				tenants.POST("/:tenant_id/users", r.tenantHandler.AddTenantMember)
 				tenants.DELETE("/:tenant_id/users", r.tenantHandler.RemoveTenantMember)
 			}

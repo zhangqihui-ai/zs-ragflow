@@ -21,7 +21,9 @@ function PublishedMcpCard({ endpoint }: { endpoint: PublishedMcpEndpoint }) {
     null,
     2,
   );
-  const label = t(`mcp.publishedEndpoint.${name}`, { defaultValue: name });
+  const label =
+    endpoint.label ||
+    t(`mcp.publishedEndpoint.${name}`, { defaultValue: name });
 
   return (
     <article className="min-w-0 rounded-lg border border-border-default bg-bg-card p-4">

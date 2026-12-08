@@ -528,9 +528,12 @@ func (f *ModelFactory) defaultModelReference(ctx context.Context, modelType enti
 	}
 	tenantID := strings.TrimSpace(permission.TenantIDFromContext(ctx))
 	userID := strings.TrimSpace(permission.UserIDFromContext(ctx))
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
 	var membership *entity.UserTenant
-	var err error
-	if userID == "" {
+	if userID == "" || sharedWorkspace {
 		membership, err = f.tenantOwnerMembership(ctx, tenantID)
 	} else {
 		membership, err = f.userTenantDAO.FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
@@ -668,6 +671,10 @@ func (s *ModelFactory) resolveModelIdentity(ctx context.Context, requestedType e
 	if err != nil {
 		return nil, err
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	identity := &modelIdentity{modelEntity: model}
 	var candidates []*entity.TenantModel
 	if model != nil {
@@ -687,7 +694,11 @@ func (s *ModelFactory) resolveModelIdentity(ctx context.Context, requestedType e
 			return nil, fmt.Errorf("%w: model %q has no saved model row or valid composite name: %v", errModelConfigUnavailable, modelRef, parseErr)
 		}
 		identity.modelName = name
-		identity.providerEntity, err = s.modelProviderDAO.GetByTenantIDAndUserIDAndProviderName(ctx, dao.DB, tenantID, owner.UserID, providerName)
+		if sharedWorkspace {
+			identity.providerEntity, err = s.modelProviderDAO.GetByTenantIDAndProviderName(ctx, dao.DB, tenantID, providerName)
+		} else {
+			identity.providerEntity, err = s.modelProviderDAO.GetByTenantIDAndUserIDAndProviderName(ctx, dao.DB, tenantID, owner.UserID, providerName)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: provider %q lookup failed: %w", errModelConfigUnavailable, providerName, err)
 		}
@@ -722,7 +733,7 @@ func (s *ModelFactory) resolveModelIdentity(ctx context.Context, requestedType e
 		}
 	}
 	provider, instance := identity.providerEntity, identity.instanceEntity
-	if provider.TenantID != tenantID || provider.UserID != owner.UserID {
+	if provider.TenantID != tenantID || (!sharedWorkspace && provider.UserID != owner.UserID) {
 		return nil, fmt.Errorf("%w: tenant %s can use only its owner's model configuration", errModelConfigUnavailable, tenantID)
 	}
 	if instance.ProviderID != provider.ID {

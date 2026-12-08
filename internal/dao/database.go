@@ -247,6 +247,7 @@ func autoMigrateModels() []interface{} {
 	dataModels := []interface{}{
 		&entity.User{},
 		&entity.Tenant{},
+		&entity.WorkspaceDepartment{},
 		&entity.UserTenant{},
 		&entity.File{},
 		&entity.File2Document{},
@@ -394,6 +395,10 @@ func InitDB(ctx context.Context, migrateDB bool) error {
 			if err = autoMigrateSafely(ctx, DB, m); err != nil {
 				return fmt.Errorf("failed to migrate model %T: %w", m, err)
 			}
+		}
+
+		if err = backfillPersonalWorkspaces(ctx, DB); err != nil {
+			return fmt.Errorf("failed to backfill personal workspaces: %w", err)
 		}
 
 		if err = migrateBillingSchemaEE(ctx, DB); err != nil {

@@ -28,6 +28,7 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/engine/kvrocks"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 	"ragflow/internal/server"
 	"regexp"
 	"strconv"
@@ -51,9 +52,10 @@ type UserService struct {
 
 // AuthIdentity contains the identity resolved from a user token or API key.
 type AuthIdentity struct {
-	User     *entity.User
-	TenantID string
-	APIToken *entity.APIToken
+	User            *entity.User
+	TenantID        string
+	APIToken        *entity.APIToken
+	WorkspaceTeamID string
 }
 
 // NewUserService create user service
@@ -171,7 +173,7 @@ func (s *UserService) Register(ctx context.Context, req *RegisterRequest) (*enti
 		IsSuperuser:     &isSuperuser,
 	}
 
-	tenantName := req.Nickname + "'s Kingdom"
+	tenantName := common.PersonalWorkspaceName(req.Nickname)
 
 	llmID := cfg.GetDefaultChatModel().Name
 	if llmID == "" {
@@ -203,10 +205,11 @@ func (s *UserService) Register(ctx context.Context, req *RegisterRequest) (*enti
 	}
 
 	tenant := &entity.Tenant{
-		ID:        userID,
-		Name:      &tenantName,
-		ParserIDs: "naive:General,qa:Q&A,manual:Manual,table:Table,paper:Research Paper,book:Book,laws:Laws,presentation:Presentation,picture:Picture,one:One,audio:Audio,email:Email,tag:Tag",
-		Status:    &status,
+		ID:            userID,
+		Name:          &tenantName,
+		WorkspaceType: entity.WorkspacePersonal,
+		ParserIDs:     "naive:General,qa:Q&A,manual:Manual,table:Table,paper:Research Paper,book:Book,laws:Laws,presentation:Presentation,picture:Picture,one:One,audio:Audio,email:Email,tag:Tag",
+		Status:        &status,
 	}
 	userTenantID := common.GenerateToken()
 	userTenant := &entity.UserTenant{
@@ -536,8 +539,36 @@ func (s *UserService) ResolveAccessToken(ctx context.Context, authorization stri
 	if err != nil {
 		return nil, common.CodeUnauthorized, err
 	}
+	identity := &AuthIdentity{User: user, TenantID: tenantID}
+	if tenantID == "" && tokenContext.TenantID != "" {
+		target := tokenContext.TenantID
+		err := s.CheckWorkspaceTeam(permission.WithIdentity(ctx, user.ID, ""), target)
+		switch {
+		case err == nil:
+			identity.TenantID = target
+			identity.WorkspaceTeamID = target
+		case !errors.Is(err, permission.ErrMembershipNotFound):
+			return nil, common.CodeUnauthorized, err
+		}
+	}
+	if identity.TenantID == "" {
+		sharedWorkspace, err := isSharedWorkspace(ctx, user.ID)
+		if err != nil {
+			return nil, common.CodeUnauthorized, err
+		}
+		if sharedWorkspace {
+			err := s.CheckWorkspaceTeam(permission.WithIdentity(ctx, user.ID, ""), user.ID)
+			switch {
+			case err == nil:
+				identity.TenantID = user.ID
+				identity.WorkspaceTeamID = user.ID
+			case !errors.Is(err, permission.ErrMembershipNotFound):
+				return nil, common.CodeUnauthorized, err
+			}
+		}
+	}
 
-	return &AuthIdentity{User: user, TenantID: tenantID}, common.CodeSuccess, nil
+	return identity, common.CodeSuccess, nil
 }
 
 // UpdateUserAccessToken updates user's access token
@@ -798,9 +829,21 @@ func (s *UserService) resolveAPITokenIdentity(ctx context.Context, apiToken *ent
 		return nil, common.CodeUnauthorized, err
 	}
 
+	sharedWorkspace, err := isSharedWorkspace(ctx, apiToken.TenantID)
+	if err != nil {
+		return nil, common.CodeUnauthorized, err
+	}
+	var workspaceID string
+	if sharedWorkspace {
+		if err = s.CheckWorkspaceTeam(permission.WithIdentity(ctx, user.ID, ""), apiToken.TenantID); err != nil {
+			return nil, common.CodeUnauthorized, err
+		}
+		tenantID = apiToken.TenantID
+		workspaceID = tenantID
+	}
 	apiTokenMetadata := *apiToken
 	apiTokenMetadata.TenantID = tenantID
-	return &AuthIdentity{User: user, TenantID: tenantID, APIToken: &apiTokenMetadata}, common.CodeSuccess, nil
+	return &AuthIdentity{User: user, TenantID: tenantID, APIToken: &apiTokenMetadata, WorkspaceTeamID: workspaceID}, common.CodeSuccess, nil
 }
 
 func parseAuthorizationToken(authorization string) (string, error) {

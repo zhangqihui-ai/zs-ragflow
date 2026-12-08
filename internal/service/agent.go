@@ -354,7 +354,6 @@ var ErrAgentStorageError = errors.New("agent storage error")
 type AgentService struct {
 	canvasDAO                   *dao.UserCanvasDAO
 	canvasTemplateDAO           *dao.CanvasTemplateDAO
-	userDAO                     *dao.UserDAO
 	userTenantDAO               *dao.UserTenantDAO
 	versionDAO                  *dao.UserCanvasVersionDAO
 	api4ConversationDAO         *dao.API4ConversationDAO
@@ -428,7 +427,6 @@ func NewAgentServiceWithOptions(
 	return &AgentService{
 		canvasDAO:                   dao.NewUserCanvasDAO(),
 		canvasTemplateDAO:           dao.NewCanvasTemplateDAO(),
-		userDAO:                     dao.NewUserDAO(),
 		userTenantDAO:               dao.NewUserTenantDAO(),
 		versionDAO:                  dao.NewUserCanvasVersionDAO(),
 		api4ConversationDAO:         dao.NewAPI4ConversationDAO(),
@@ -525,107 +523,69 @@ type AgentFiltersResponse struct {
 // to one tab: canvas categories aggregate only that category's canvases,
 // while CompilationTemplateGroupCategory reports the tenant's groups.
 func (s *AgentService) ListAgentFilters(ctx context.Context, canvasCategory string) (*AgentFiltersResponse, common.ErrorCode, error) {
-	userID := permission.UserIDFromContext(ctx)
-	if canvasCategory == CompilationTemplateGroupCategory {
-		return s.listCompilationGroupFilters(ctx)
-	}
-
-	canvasScope, err := permission.NewDatabaseChecker(dao.DB).Scope(ctx, permission.ScopeQuery{
-		Kind:      permission.ResourceKindCanvas,
-		Operation: permission.OperationRead,
-	})
-	if err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("failed to scope accessible canvases: %w", err)
-	}
-	canvasIDs := canvasScope.ResourceIDs
-	if canvasScope.Mode == permission.ScopeNone {
-		canvasIDs = []string{}
-	}
-	owners, err := s.canvasDAO.GetOwnerFilterByCanvasIDs(ctx, dao.DB, canvasIDs, canvasCategory)
-	if err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("failed to aggregate agent owners: %w", err)
-	}
-	categories, err := s.canvasDAO.GetCategoryFilterByCanvasIDs(ctx, dao.DB, canvasIDs)
-	if err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("failed to aggregate agent categories: %w", err)
-	}
-	// Compilation groups only belong in the unscoped aggregation; a scoped
-	// canvas-category request never includes them.
-	groupCount := int64(0)
-	if canvasCategory == "" {
-		groupCount, err = s.compilationTemplateGroupDAO.CountSavedByTenant(ctx, dao.DB, userID)
-		if err != nil {
-			return nil, common.CodeServerError, fmt.Errorf("failed to count compilation template groups: %w", err)
-		}
-	}
-
-	ownerFilters := make([]AgentOwnerFilter, 0, len(owners)+1)
-	for _, o := range owners {
-		label := o.ID
-		if o.Label != nil && *o.Label != "" {
-			label = *o.Label
-		}
-		ownerFilters = append(ownerFilters, AgentOwnerFilter{ID: o.ID, Label: label, Count: o.Count})
-	}
-	if groupCount > 0 {
-		idx := -1
-		for i := range ownerFilters {
-			if ownerFilters[i].ID == userID {
-				idx = i
-				break
-			}
-		}
-		if idx >= 0 {
-			ownerFilters[idx].Count += groupCount
-		} else {
-			nickname, nerr := s.userDAO.GetNicknameByID(ctx, dao.DB, userID)
-			if nerr != nil {
-				nickname = ""
-			}
-			ownerFilters = append(ownerFilters, AgentOwnerFilter{ID: userID, Label: nickname, Count: groupCount})
-		}
-	}
-
-	categoryFilters := make([]AgentCategoryFilter, 0, len(categories)+1)
-	for _, c := range categories {
-		categoryFilters = append(categoryFilters, AgentCategoryFilter{ID: c.ID, Count: c.Count})
-	}
-	if groupCount > 0 {
-		categoryFilters = append(categoryFilters, AgentCategoryFilter{ID: CompilationTemplateGroupCategory, Count: groupCount})
-	}
-
-	var total int64
-	for _, o := range ownerFilters {
-		total += o.Count
-	}
-
-	resp := &AgentFiltersResponse{Total: total}
-	resp.Filter.Owner = ownerFilters
-	resp.Filter.CanvasCategory = categoryFilters
-	return resp, common.CodeSuccess, nil
-}
-
-// listCompilationGroupFilters reports the tenant's compilation template groups
-// as the only owner/category option: groups are tenant-owned and carry neither
-// canvas categories nor per-canvas owners.
-func (s *AgentService) listCompilationGroupFilters(ctx context.Context) (*AgentFiltersResponse, common.ErrorCode, error) {
-	userID := permission.UserIDFromContext(ctx)
-	groupCount, err := s.compilationTemplateGroupDAO.CountSavedByTenant(ctx, dao.DB, userID)
-	if err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("failed to count compilation template groups: %w", err)
-	}
-
-	resp := &AgentFiltersResponse{Total: groupCount}
+	resp := &AgentFiltersResponse{}
 	resp.Filter.Owner = []AgentOwnerFilter{}
 	resp.Filter.CanvasCategory = []AgentCategoryFilter{}
-	if groupCount > 0 {
-		nickname, nerr := s.userDAO.GetNicknameByID(ctx, dao.DB, userID)
-		if nerr != nil {
-			nickname = ""
+
+	ownerIndexes := make(map[string]int)
+	addOwner := func(owner *dao.OwnerFilterItem) {
+		resp.Total += owner.Count
+		if i, exists := ownerIndexes[owner.ID]; exists {
+			resp.Filter.Owner[i].Count += owner.Count
+			return
 		}
-		resp.Filter.Owner = append(resp.Filter.Owner, AgentOwnerFilter{ID: userID, Label: nickname, Count: groupCount})
-		resp.Filter.CanvasCategory = append(resp.Filter.CanvasCategory, AgentCategoryFilter{ID: CompilationTemplateGroupCategory, Count: groupCount})
+		label := owner.ID
+		if owner.Label != nil && *owner.Label != "" {
+			label = *owner.Label
+		}
+		ownerIndexes[owner.ID] = len(resp.Filter.Owner)
+		resp.Filter.Owner = append(resp.Filter.Owner, AgentOwnerFilter{ID: owner.ID, Label: label, Count: owner.Count})
 	}
+
+	if canvasCategory != CompilationTemplateGroupCategory {
+		canvasScope, err := permission.NewDatabaseChecker(dao.DB).Scope(ctx, permission.ScopeQuery{
+			Kind:      permission.ResourceKindCanvas,
+			Operation: permission.OperationRead,
+		})
+		if err != nil {
+			return nil, common.CodeServerError, fmt.Errorf("failed to scope accessible canvases: %w", err)
+		}
+		owners, err := s.canvasDAO.GetOwnerFilterByCanvasIDs(ctx, dao.DB, canvasScope.ResourceIDs, canvasCategory)
+		if err != nil {
+			return nil, common.CodeServerError, fmt.Errorf("failed to aggregate agent owners: %w", err)
+		}
+		for _, owner := range owners {
+			addOwner(owner)
+		}
+		categories, err := s.canvasDAO.GetCategoryFilterByCanvasIDs(ctx, dao.DB, canvasScope.ResourceIDs)
+		if err != nil {
+			return nil, common.CodeServerError, fmt.Errorf("failed to aggregate agent categories: %w", err)
+		}
+		for _, category := range categories {
+			resp.Filter.CanvasCategory = append(resp.Filter.CanvasCategory, AgentCategoryFilter{ID: category.ID, Count: category.Count})
+		}
+	}
+
+	if canvasCategory == "" || canvasCategory == CompilationTemplateGroupCategory {
+		tenantID, err := requireCurrentTenantID(ctx)
+		if err != nil {
+			code, normalized := permissionresponse.Normalize(err)
+			return nil, code, normalized
+		}
+		owners, err := s.compilationTemplateGroupDAO.ListOwnerFilters(ctx, dao.DB, tenantID)
+		if err != nil {
+			return nil, common.CodeServerError, fmt.Errorf("failed to aggregate compilation template group owners: %w", err)
+		}
+		var groupCount int64
+		for _, owner := range owners {
+			addOwner(owner)
+			groupCount += owner.Count
+		}
+		if groupCount > 0 {
+			resp.Filter.CanvasCategory = append(resp.Filter.CanvasCategory, AgentCategoryFilter{ID: CompilationTemplateGroupCategory, Count: groupCount})
+		}
+	}
+
 	return resp, common.CodeSuccess, nil
 }
 
@@ -662,9 +622,16 @@ func toAgentItem(c *dao.UserCanvasListItem) *AgentItem {
 }
 
 // ListAgents returns agent canvases visible to the authenticated caller.
-// Mirrors Python agent_api.list_agents — validates owner_ids against joined tenants,
-// then delegates to the DAO.
+// Compilation template groups come from the current workspace.
 func (s *AgentService) ListAgents(ctx context.Context, keywords string, page, pageSize int, terms []dao.OrderTerm, ownerIDs []string, canvasCategory, canvasType string, tags []string) (*ListAgentsResponse, common.ErrorCode, error) {
+	categories := splitCategoryList(canvasCategory)
+	wantsGroups := sliceContains(categories, CompilationTemplateGroupCategory)
+	agentCategories := filterCategory(categories, CompilationTemplateGroupCategory)
+	mergeMode := len(categories) == 0 && canvasType == "" && len(tags) == 0
+	if len(categories) == 1 && wantsGroups {
+		return s.listAgentsGroupsOnly(ctx, keywords, terms, ownerIDs, page, pageSize)
+	}
+
 	userID := permission.UserIDFromContext(ctx)
 	checker := permission.NewDatabaseChecker(dao.DB)
 	canvasScope, err := checker.Scope(ctx, permission.ScopeQuery{
@@ -678,7 +645,9 @@ func (s *AgentService) ListAgents(ctx context.Context, keywords string, page, pa
 	if canvasScope.Mode == permission.ScopeNone {
 		canvasIDs = []string{}
 	}
-	if len(ownerIDs) > 0 {
+	// Selected workspaces already constrain the accessible canvas IDs. Owner
+	// filters within that scope refer to creators, not their personal spaces.
+	if permission.WorkspaceTeamFromContext(ctx) == "" {
 		for _, id := range ownerIDs {
 			if id == userID {
 				continue
@@ -691,29 +660,6 @@ func (s *AgentService) ListAgents(ctx context.Context, keywords string, page, pa
 			}
 		}
 	}
-	effectiveOwnerIDs := ownerIDs
-
-	// A canvas entry is either an agent (user_canvas) or a compilation template
-	// group. Python splits canvas_category on commas and, when the tenant is the
-	// sole effective owner, merges the caller's template groups into the list.
-	categories := splitCategoryList(canvasCategory)
-	wantsGroups := sliceContains(categories, CompilationTemplateGroupCategory)
-	agentCategories := filterCategory(categories, CompilationTemplateGroupCategory)
-	// Merge mode mirrors Python: no category, no canvas_type, no tags -> the
-	// caller's template groups are interleaved with agents by update_time.
-	mergeMode := len(categories) == 0 && canvasType == "" && len(tags) == 0
-
-	// Groups-only mode: canvas_category is exactly ["compilation_template_group"].
-	// Template groups are always the caller's own, so they are only visible when
-	// the caller is an effective owner; otherwise (e.g. owner_ids names another
-	// user) return an empty list (review Major).
-	if len(categories) == 1 && wantsGroups {
-		if len(ownerIDs) > 0 && !sliceContains(effectiveOwnerIDs, userID) {
-			return &ListAgentsResponse{Canvas: []json.RawMessage{}, Total: 0}, common.CodeSuccess, nil
-		}
-		return s.listAgentsGroupsOnly(ctx, keywords, terms, page, pageSize)
-	}
-
 	// Fetch agents. In merge/mixed modes we disable SQL pagination (page=0) and
 	// paginate in Go after interleaving with groups, matching Python.
 	listPage, listSize := page, pageSize
@@ -724,7 +670,7 @@ func (s *AgentService) ListAgents(ctx context.Context, keywords string, page, pa
 		ctx,
 		dao.DB,
 		canvasIDs,
-		effectiveOwnerIDs,
+		ownerIDs,
 		listPage,
 		listSize,
 		terms,
@@ -758,12 +704,8 @@ func (s *AgentService) ListAgents(ctx context.Context, keywords string, page, pa
 	}
 	s.attachReleaseTimes(ctx, agentItems)
 
-	// Groups are owner-only (no team sharing) and scoped to the caller, so they
-	// are merged only when the caller's own tenant is an effective owner
-	// (Python include_template_groups).
-	includeGroups := len(ownerIDs) == 0 || sliceContains(effectiveOwnerIDs, userID)
-	if includeGroups && (mergeMode || wantsGroups) {
-		return s.mergeAgentsAndGroups(ctx, agentItems, keywords, terms, page, pageSize)
+	if mergeMode || wantsGroups {
+		return s.mergeAgentsAndGroups(ctx, agentItems, keywords, terms, ownerIDs, page, pageSize)
 	}
 
 	raw := make([]json.RawMessage, len(agentItems))
@@ -774,13 +716,26 @@ func (s *AgentService) ListAgents(ctx context.Context, keywords string, page, pa
 	return &ListAgentsResponse{Canvas: raw, Total: total}, common.CodeSuccess, nil
 }
 
-// listAgentsGroupsOnly returns only the caller's compilation template groups
-// (Python canvas_category == ["compilation_template_group"] branch).
-func (s *AgentService) listAgentsGroupsOnly(ctx context.Context, keywords string, terms []dao.OrderTerm, page, pageSize int) (*ListAgentsResponse, common.ErrorCode, error) {
-	userID := permission.UserIDFromContext(ctx)
-	groups, err := s.compilationTemplateGroupDAO.ListSaved(ctx, dao.DB, userID, keywords, "", terms)
+func (s *AgentService) listAgentCompilationGroups(ctx context.Context, keywords string, terms []dao.OrderTerm, ownerIDs []string) ([]*entity.CompilationTemplateGroup, error) {
+	tenantID, err := requireCurrentTenantID(ctx)
 	if err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("failed to list compilation template groups: %w", err)
+		return nil, err
+	}
+	groups, err := s.compilationTemplateGroupDAO.ListSaved(ctx, dao.DB, tenantID, keywords, "", terms)
+	if err != nil || len(ownerIDs) == 0 {
+		return groups, err
+	}
+	return slices.DeleteFunc(groups, func(group *entity.CompilationTemplateGroup) bool {
+		return !sliceContains(ownerIDs, cmp.Or(group.UserID, group.TenantID))
+	}), nil
+}
+
+// listAgentsGroupsOnly pages the current workspace's compilation template groups.
+func (s *AgentService) listAgentsGroupsOnly(ctx context.Context, keywords string, terms []dao.OrderTerm, ownerIDs []string, page, pageSize int) (*ListAgentsResponse, common.ErrorCode, error) {
+	groups, err := s.listAgentCompilationGroups(ctx, keywords, terms, ownerIDs)
+	if err != nil {
+		code, normalized := permissionresponse.Normalize(err)
+		return nil, code, normalized
 	}
 	total := int64(len(groups))
 	groups = slicePage(groups, page, pageSize)
@@ -795,15 +750,15 @@ func (s *AgentService) listAgentsGroupsOnly(ctx context.Context, keywords string
 	return &ListAgentsResponse{Canvas: raw, Total: total}, common.CodeSuccess, nil
 }
 
-// mergeAgentsAndGroups combines agents and the caller's compilation template
+// mergeAgentsAndGroups combines agents and the current workspace's compilation template
 // groups into a single list ordered by the requested timestamp, then pages in Go.
 // A stable sort retains the original
 // agent-before-group order when timestamps are equal.
-func (s *AgentService) mergeAgentsAndGroups(ctx context.Context, agentItems []*AgentItem, keywords string, terms []dao.OrderTerm, page, pageSize int) (*ListAgentsResponse, common.ErrorCode, error) {
-	userID := permission.UserIDFromContext(ctx)
-	groups, err := s.compilationTemplateGroupDAO.ListSaved(ctx, dao.DB, userID, keywords, "", terms)
+func (s *AgentService) mergeAgentsAndGroups(ctx context.Context, agentItems []*AgentItem, keywords string, terms []dao.OrderTerm, ownerIDs []string, page, pageSize int) (*ListAgentsResponse, common.ErrorCode, error) {
+	groups, err := s.listAgentCompilationGroups(ctx, keywords, terms, ownerIDs)
 	if err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("failed to list compilation template groups: %w", err)
+		code, normalized := permissionresponse.Normalize(err)
+		return nil, code, normalized
 	}
 	merged := make([]mergeCanvasItem, 0, len(agentItems)+len(groups))
 	byCreation := len(terms) > 0 && terms[0].Column == "create_time"
@@ -1047,8 +1002,14 @@ func (s *AgentService) CreateAgent(ctx context.Context, req *CreateAgentRequest)
 	}
 	req.Title = &title
 
-	if req.Permission == "" {
-		req.Permission = "me"
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if sharedWorkspace {
+		req.Permission = string(entity.TenantPermissionTeam)
+	} else if req.Permission == "" {
+		req.Permission = string(entity.TenantPermissionMe)
 	}
 	if req.CanvasCategory == "" {
 		req.CanvasCategory = "agent_canvas"
@@ -1107,8 +1068,16 @@ func (s *AgentService) CopyPipeline(ctx context.Context, canvasID, title string)
 		return nil, common.CodeServerError, errors.New("Internal storage error while accessing the agent.")
 	}
 	userID := permission.UserIDFromContext(ctx)
-	if source.UserID != userID {
+	sharedWorkspace, err := isSharedWorkspace(ctx, source.EffectiveTenantID())
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if !sharedWorkspace && source.UserID != userID {
 		return nil, common.CodeOperatingError, errors.New("Only the owner can copy this data pipeline.")
+	}
+	visibility := string(entity.TenantPermissionMe)
+	if sharedWorkspace {
+		visibility = string(entity.TenantPermissionTeam)
 	}
 	if source.CanvasCategory != "dataflow_canvas" {
 		return nil, common.CodeArgumentError, errors.New("Only data pipelines can be copied.")
@@ -1134,7 +1103,7 @@ func (s *AgentService) CopyPipeline(ctx context.Context, canvasID, title string)
 		Tags:           source.Tags,
 		Title:          &title,
 		Description:    source.Description,
-		Permission:     "me",
+		Permission:     visibility,
 		CanvasType:     source.CanvasType,
 		CanvasCategory: source.CanvasCategory,
 		DSL:            source.DSL,

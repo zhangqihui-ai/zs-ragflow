@@ -23,7 +23,6 @@ import (
 
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
-	"ragflow/internal/permission"
 
 	"gorm.io/gorm"
 )
@@ -42,7 +41,7 @@ func (h *AdminClient) UpdateClient(clientInfo any) error { return nil }
 // prepareAgentCreation grants no additional permissions before an agent is
 // created.
 func prepareAgentCreation(ctx context.Context) (string, error) {
-	return permission.UserIDFromContext(ctx), nil
+	return requireCurrentTenantID(ctx)
 }
 
 // tenantMemberPermissionEE leaves membership checks to the community policy.

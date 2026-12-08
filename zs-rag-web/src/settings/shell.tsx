@@ -1,10 +1,10 @@
-import { Database, MessagesSquare, Plug, Unplug, User } from 'lucide-react';
+import { Database, MessagesSquare, Unplug, User } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api, loginUrl, readSession } from '../session';
 import { defaultSettingsPath, managementPage, settingsPage, settingsPages, settingsPath } from './routes';
 import { WorkspaceFrame } from './workspace-frame';
 
-const icons = { 'data-source': Database, 'chat-channel': MessagesSquare, mcp: Plug, profile: User, api: Unplug };
+const icons = { 'data-source': Database, 'chat-channel': MessagesSquare, profile: User, api: Unplug };
 
 export function SettingsShell({ onNavigate }: { onNavigate: (path: string) => void }) {
   const [initial] = useState(() => {

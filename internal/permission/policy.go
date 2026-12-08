@@ -40,6 +40,7 @@ type evaluation struct {
 	memberships map[string]membershipResult
 	resources   map[ResourceRef]Resource
 	resourceErr map[ResourceRef]error
+	workspaces  map[string]workspaceState
 }
 
 func newPolicy(source Source) policy {
@@ -169,6 +170,9 @@ func (p *communityPolicy) Scope(ctx context.Context, query ScopeQuery) (Scope, e
 }
 
 func (p *communityPolicy) QueryScope(ctx context.Context, query ScopeQuery) (QueryScope, bool, error) {
+	if WorkspaceTeamFromContext(ctx) != "" && workspaceResource(query.Kind) {
+		return QueryScope{}, false, nil
+	}
 	if query.Kind == ResourceKindModelProvider || query.Kind == ResourceKindModelInstance || query.Kind == ResourceKindModel {
 		return p.modelQueryScope(ctx, query)
 	}
@@ -204,19 +208,25 @@ func (p *communityPolicy) QueryScope(ctx context.Context, query ScopeQuery) (Que
 		activeOwner := db.Model(&entity.UserTenant{}).
 			Select("1").
 			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.role = ? AND user_tenant.status = ?", string(RoleOwner), string(entity.StatusValid))
-		callerIsOwner := db.Model(&entity.UserTenant{}).
-			Select("1").
-			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.user_id = ? AND user_tenant.role = ? AND user_tenant.status = ?", userID, string(RoleOwner), string(entity.StatusValid))
-		callerIsMember := db.Model(&entity.UserTenant{}).
-			Select("1").
-			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.user_id = ? AND user_tenant.role = ? AND user_tenant.status = ?", userID, string(RoleNormal), string(entity.StatusValid))
 		accessibleDatasets := db.Model(&entity.Knowledgebase{}).
 			Select("knowledgebase.id").
 			Where("knowledgebase.status = ?", string(entity.StatusValid)).
 			Where("EXISTS (?)", activeOwner).
-			Where("(EXISTS (?) OR (knowledgebase.permission = ? AND EXISTS (?)))", callerIsOwner, string(entity.TenantPermissionTeam), callerIsMember)
+			Scopes(datasetReadScope(userID))
 		return query.Where("knowledgebase.id IN (?)", accessibleDatasets)
 	}}, true, nil
+}
+
+func datasetReadScope(userID string) func(*gorm.DB) *gorm.DB {
+	return func(query *gorm.DB) *gorm.DB {
+		member := query.Session(&gorm.Session{NewDB: true}).Model(&entity.UserTenant{}).
+			Select("1").
+			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.user_id = ? AND user_tenant.role IN ? AND user_tenant.status = ?",
+				userID, []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal)}, string(entity.StatusValid)).
+			Where("(knowledgebase.created_by = ? OR (knowledgebase.permission = ? AND user_tenant.role IN ?))",
+				userID, string(entity.TenantPermissionTeam), []string{string(RoleOwner), string(RoleNormal)})
+		return query.Where("EXISTS (?)", member)
+	}
 }
 
 func (p *communityPolicy) modelQueryScope(ctx context.Context, query ScopeQuery) (QueryScope, bool, error) {
@@ -367,18 +377,12 @@ func (p *communityPolicy) fileReadQueryScope(ctx context.Context, query ScopeQue
 		rootMember := db.Model(&entity.UserTenant{}).
 			Select("1").
 			Where("user_tenant.tenant_id = file.tenant_id AND user_tenant.user_id = ? AND user_tenant.role IN ? AND user_tenant.status = ?", userID, []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal)}, string(entity.StatusValid))
-		datasetOwner := db.Model(&entity.UserTenant{}).
-			Select("1").
-			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.user_id = ? AND user_tenant.role = ? AND user_tenant.status = ?", userID, string(RoleOwner), string(entity.StatusValid))
-		datasetMember := db.Model(&entity.UserTenant{}).
-			Select("1").
-			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.user_id = ? AND user_tenant.role = ? AND user_tenant.status = ?", userID, string(RoleNormal), string(entity.StatusValid))
 		sharedDataset := db.Table("file2document AS f2d").
 			Select("1").
 			Joins("JOIN document ON document.id = f2d.document_id").
 			Joins("JOIN knowledgebase ON knowledgebase.id = document.kb_id").
 			Where("f2d.file_id = file.id AND knowledgebase.status = ?", string(entity.StatusValid)).
-			Where("(EXISTS (?) OR (knowledgebase.permission = ? AND EXISTS (?)))", datasetOwner, string(entity.TenantPermissionTeam), datasetMember)
+			Scopes(datasetReadScope(userID))
 
 		return query.
 			Where("file.tenant_id = (?)", parent).
@@ -462,6 +466,7 @@ func newEvaluation(source Source) *evaluation {
 		memberships: make(map[string]membershipResult),
 		resources:   make(map[ResourceRef]Resource),
 		resourceErr: make(map[ResourceRef]error),
+		workspaces:  make(map[string]workspaceState),
 	}
 }
 
@@ -526,6 +531,14 @@ func (e *evaluation) checkDependency(ctx context.Context, entryRef, dependencyRe
 	if err != nil {
 		return err
 	}
+	if WorkspaceTeamFromContext(ctx) != "" && entry.TenantID != dependency.TenantID {
+		return ErrPermissionDenied
+	}
+	if workspace, err := e.workspace(ctx, entry.TenantID); err != nil {
+		return err
+	} else if workspace.shared && entry.TenantID != dependency.TenantID {
+		return ErrPermissionDenied
+	}
 	userAccess, err := e.resolveResource(ctx, dependency)
 	if err != nil {
 		return err
@@ -587,7 +600,25 @@ func (e *evaluation) resolveResourceForUser(ctx context.Context, userID string, 
 	default:
 		return Access{}, fmt.Errorf("%w: unknown resource visibility %q", ErrInvalidPermission, resource.Visibility)
 	}
+	if selected := WorkspaceTeamFromContext(ctx); selected != "" && workspaceResource(resource.Ref.Kind) && selected != resource.TenantID {
+		return Access{}, ErrPermissionDenied
+	}
+	if workspaceResource(resource.Ref.Kind) {
+		workspace, err := e.workspace(ctx, resource.TenantID)
+		if err != nil {
+			return Access{}, err
+		}
+		if workspace.shared {
+			return e.resolveWorkspaceResource(ctx, userID, resource, workspace)
+		}
+	}
 	if userID == resource.OwnerUserID {
+		if resource.Visibility == VisibilityPrivate && (resource.Ref.Kind == ResourceKindDataset || resource.Ref.Kind == ResourceKindDocument ||
+			resource.Ref.Kind == ResourceKindChat || resource.Ref.Kind == ResourceKindChatSession) {
+			if err := e.checkTenantForUser(ctx, userID, resource.TenantID, TenantMember); err != nil {
+				return Access{}, err
+			}
+		}
 		return resourceAccess(resource, AccessSourceOwner), nil
 	}
 

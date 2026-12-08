@@ -209,6 +209,7 @@ func TestQuestionAnsweringEndpointExposesOnlyChatTools(t *testing.T) {
 }
 
 func TestPublishedMCPExposesOnlyBoundAsk(t *testing.T) {
+	const answerJSON = `{"chat_id":"chat","session_id":"session","message_id":"message","answer":"example [1]","citations":[{"number":1,"document_name":"source.txt","chunk_id":"chunk","excerpt":"example","url":"https://example.com/chunk?a=1&b=2"}]}`
 	var calls int
 	h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil },
 		func() Connector { return nil }, Options{
@@ -218,10 +219,10 @@ func TestPublishedMCPExposesOnlyBoundAsk(t *testing.T) {
 				Description: "覆盖三国演义中的人物与情节。",
 				Ask: func(_ context.Context, input PublishedAskRequest) (json.RawMessage, error) {
 					calls++
-					if input.Question != "example" || input.SessionID != "session" {
+					if input.Question != "example" || (calls == 1 && input.SessionID != "") || (calls == 2 && input.SessionID != "session") {
 						return nil, fmt.Errorf("unexpected ask input: %+v", input)
 					}
-					return json.RawMessage(`{"answer":"example"}`), nil
+					return json.RawMessage(answerJSON), nil
 				},
 			},
 		})
@@ -233,22 +234,43 @@ func TestPublishedMCPExposesOnlyBoundAsk(t *testing.T) {
 	if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "zs-rag_ask" {
 		t.Fatalf("tools=%+v err=%v", tools, err)
 	}
-	if tool := tools.Tools[0]; tool.Title != "Ask 三国演义" ||
+	if tool := tools.Tools[0]; tool.Title != "三国演义问答" ||
 		!strings.Contains(tool.Description, "三国演义") ||
 		!strings.Contains(tool.Description, "覆盖三国演义中的人物与情节。") ||
-		!strings.Contains(tool.Description, "session_id") {
+		!strings.Contains(tool.Description, "session_id") ||
+		!strings.Contains(tool.Description, "citations[].number") {
 		t.Fatalf("unexpected tool metadata: %+v", tool)
 	}
-	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
-		"question": "example", "session_id": "session",
-	}})
-	if err != nil || result.IsError || calls != 1 {
-		t.Fatalf("valid ask result=%+v calls=%d err=%v", result, calls, err)
+	inputSchema, _ := json.Marshal(tools.Tools[0].InputSchema)
+	if !strings.Contains(string(inputSchema), "必须传入最近一次成功返回的 session_id") {
+		t.Fatalf("missing session instructions: %s", inputSchema)
 	}
-	result, err = client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
+	outputSchema, _ := json.Marshal(tools.Tools[0].OutputSchema)
+	if !strings.Contains(string(outputSchema), `"required":["chat_id","session_id","message_id","answer","citations"]`) ||
+		!strings.Contains(string(outputSchema), "保留完整地址和全部查询参数") {
+		t.Fatalf("missing output schema details: %s", outputSchema)
+	}
+	arguments := map[string]any{"question": "example"}
+	for call := 1; call <= 2; call++ {
+		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: arguments})
+		if err != nil || result.IsError || calls != call {
+			t.Fatalf("valid ask result=%+v calls=%d err=%v", result, calls, err)
+		}
+		payload, ok := result.StructuredContent.(map[string]any)
+		if !ok || payload["session_id"] != "session" || len(result.Content) != 1 {
+			t.Fatalf("unexpected response: %+v", result)
+		}
+		var textPayload map[string]any
+		if text, ok := result.Content[0].(*sdk.TextContent); !ok ||
+			json.Unmarshal([]byte(text.Text), &textPayload) != nil || !reflect.DeepEqual(textPayload, payload) {
+			t.Fatalf("text response does not match structured response: %+v", result)
+		}
+		arguments["session_id"] = payload["session_id"]
+	}
+	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "zs-rag_ask", Arguments: map[string]any{
 		"question": "example", "session_id": "session", "chat_id": "other",
 	}})
-	if (err == nil && !result.IsError) || calls != 1 {
+	if (err == nil && !result.IsError) || calls != 2 {
 		t.Fatalf("ask accepted a foreign chat_id: result=%+v calls=%d err=%v", result, calls, err)
 	}
 }
@@ -282,12 +304,11 @@ func TestPublishedMCPToolDescriptionUsesCurrentAssistant(t *testing.T) {
 			if err != nil || len(tools.Tools) != 1 {
 				t.Fatalf("tools=%+v err=%v", tools, err)
 			}
-			description := "Ask the published chat assistant \"水浒传\" and return the answer with citations when available."
+			description := "向「水浒传」聊天助手提问，返回答案和可用的引文。"
 			if scope := strings.TrimSpace(tc.description); scope != "" {
-				description += "\n\nAssistant description: " + scope
+				description += "\n\n助手描述：" + scope
 			}
-			description += "\n\nSend question to ask. Reuse the returned session_id to continue the conversation."
-			if tool := tools.Tools[0]; tool.Title != "Ask 水浒传" || tool.Description != description {
+			if tool := tools.Tools[0]; tool.Title != "水浒传问答" || !strings.HasPrefix(tool.Description, description+"\n\n传入 question 提问。") {
 				t.Fatalf("unexpected tool metadata: %+v", tool)
 			}
 		})

@@ -67,14 +67,18 @@ func chatSessionHistoryQuery(c *gin.Context) (dao.ConversationHistoryOptions, er
 	if err != nil {
 		return options, err
 	}
+	options.IncludeOwnMCPSessions, err = includeOwnMCPSessions(c)
+	return options, err
+}
+
+func includeOwnMCPSessions(c *gin.Context) (bool, error) {
 	includeMCP, err := strconv.ParseBool(c.DefaultQuery("include_mcp_sessions", "false"))
 	if err != nil {
-		return options, errors.New("include_mcp_sessions must be a boolean")
+		return false, errors.New("include_mcp_sessions must be a boolean")
 	}
 	authMethod, _ := c.Get("auth_via_api_token")
 	viaAPIKey, authenticated := authMethod.(bool)
-	options.IncludeOwnMCPSessions = includeMCP && authenticated && !viaAPIKey
-	return options, nil
+	return includeMCP && authenticated && !viaAPIKey, nil
 }
 
 // ListChatSessions list chat sessions for a dialog
@@ -401,7 +405,13 @@ func (h *ChatSessionHandler) DeleteSessions(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	result, message, code, err := h.chatSessionService.DeleteSessions(ctx, chatID, req)
+	includeMCP, err := includeOwnMCPSessions(c)
+	if err != nil {
+		common.RespondError(c, common.CodeArgumentError, err.Error())
+		return
+	}
+	result, message, code, err := h.chatSessionService.DeleteSessions(ctx, chatID, req,
+		dao.ConversationHistoryOptions{IncludeOwnMCPSessions: includeMCP})
 	if err != nil {
 		if respondPermissionErrorIf(c, err, true) {
 			return

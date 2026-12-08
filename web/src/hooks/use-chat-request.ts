@@ -546,7 +546,11 @@ export const useRemoveSessions = () => {
     mutationKey: [ChatApiAction.RemoveSession],
     mutationFn: async (sessionIds: string[]) => {
       const { data } = await chatService.removeSessions(
-        { url: api.removeSessions(chatId!), data: { ids: sessionIds } },
+        {
+          url: api.removeSessions(chatId!),
+          params: { include_mcp_sessions: true },
+          data: { ids: sessionIds },
+        },
         true,
       );
       if (data.code === 0) {

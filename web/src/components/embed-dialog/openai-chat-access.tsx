@@ -1,19 +1,12 @@
 import CopyToClipboard from '@/components/copy-to-clipboard';
-import { SelectWithSearch } from '@/components/originui/select-with-search';
-import { ButtonLoading } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { useFetchChat, usePatchChat } from '@/hooks/use-chat-request';
-import {
-  useCreateSystemToken,
-  useFetchSystemTokenList,
-  useFetchUserInfo,
-} from '@/hooks/use-user-setting-request';
 import { OpenAIChatModel } from '@/interfaces/database/chat';
 import chatService from '@/services/next-chat-service';
 import { OpenAIChatApiPath } from '@/utils/api';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChatApiKeyField, useChatApiKey } from './chat-api-key-access';
 
 const OpenAIChatKeys = {
   models: (userId: string, keyId: string) =>
@@ -52,22 +45,12 @@ export function OpenAIChatAccess({ chatId }: { chatId: string }) {
   const { t } = useTranslation();
   const { data: chat } = useFetchChat(chatId);
   const { patchChat, loading: savingOptions } = usePatchChat();
-  const { data: user, loading: loadingUser } = useFetchUserInfo();
-  const { data: tokens, loading: loadingTokens } = useFetchSystemTokenList();
-  const { createToken, loading: creatingToken } = useCreateSystemToken();
-  const [selectedKeyId, setSelectedKeyId] = useState('');
-  const keys = (tokens ?? [])
-    .filter((key) => user?.id && key.user_id === user.id && !key.dialog_id)
-    .map(({ token, create_time }, index) => ({
-      token,
-      label: `API Key ••••${token.slice(-4)}`,
-      value: `${create_time}-${token.slice(-4)}-${index}`,
-    }));
-  const selected = keys.find((key) => key.value === selectedKeyId) ?? keys[0];
+  const apiKey = useChatApiKey();
+  const { userId, selected } = apiKey;
   const baseUrl = new URL(OpenAIChatApiPath, location.origin).href;
 
   const catalog = useQuery({
-    queryKey: OpenAIChatKeys.models(user?.id ?? '', selected?.value ?? ''),
+    queryKey: OpenAIChatKeys.models(userId ?? '', selected?.value ?? ''),
     enabled: !!selected,
     gcTime: 0,
     retry: false,
@@ -109,10 +92,6 @@ export function OpenAIChatAccess({ chatId }: { chatId: string }) {
       ].join('\n')
     : '';
 
-  const handleCreateKey = async () => {
-    await createToken({});
-  };
-
   const handleOptionChange =
     (field: (typeof OpenAIChatOptions)[number]['field']) =>
     (checked: boolean) => {
@@ -142,38 +121,7 @@ export function OpenAIChatAccess({ chatId }: { chatId: string }) {
         </div>
       ))}
       <CopyField label="Base URL" value={baseUrl} />
-      {selected ? (
-        <div className="space-y-1">
-          <div className="font-medium text-text-primary">
-            {t('chat.apiKey')}
-          </div>
-          <div className="flex items-center gap-2">
-            <SelectWithSearch
-              options={keys.map(({ label, value }) => ({ label, value }))}
-              value={selected.value}
-              onChange={setSelectedKeyId}
-              triggerClassName="min-w-0 flex-1"
-            />
-            <CopyToClipboard
-              type="button"
-              text={selected.token}
-              aria-label={t('chat.apiKey')}
-              className="shrink-0"
-            />
-          </div>
-        </div>
-      ) : loadingUser || loadingTokens ? (
-        <p role="status">{t('chat.openAIEmbedLoading')}</p>
-      ) : (
-        <ButtonLoading
-          type="button"
-          variant="secondary"
-          loading={creatingToken}
-          onClick={handleCreateKey}
-        >
-          {t('chat.createNewKey')}
-        </ButtonLoading>
-      )}
+      <ChatApiKeyField apiKey={apiKey} />
       {model && (
         <>
           <CopyField label={t('chat.openAIChatModel')} value={model} />

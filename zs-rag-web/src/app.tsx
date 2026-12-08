@@ -1,12 +1,11 @@
 import {
-  ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bot, Box, Brain, Info,
+  ArrowLeft, ArrowRight, BookOpen, Bot, Box, Brain, Info,
   FileText, FolderOpen, LayoutDashboard, MessageCircle,
-  MessagesSquare, PanelLeft, RefreshCw, Search, Settings, Shapes, LogOut, Users, Workflow,
+  MessagesSquare, PanelLeft, Plug, RefreshCw, Search, Settings, Shapes, LogOut, Users, Workflow,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { AccountAvatar, accountName, type AccountProfile } from './account-avatar';
 import { DashboardContent } from './dashboard';
-import { legacyUrl } from './legacy-url';
 import { DatasetContentShell } from './dataset-content-shell';
 import { agentListPath, agentsPath, chatsPath, compilationOperatorsHref, filesPath, libraryPage, memoriesPath, pipelinesHref, searchesPath, skillsPath } from './library-routes';
 import { datasetFiles, isDatasetContentRoute, isDatasetLayoutRoute, parsedChunksPath } from './dataset-routes';
@@ -15,12 +14,15 @@ import { SettingsShell } from './settings/shell';
 import { defaultSettingsPath, isSettingsRoute, managementPage, managementPages, settingsPath } from './settings/routes';
 import { isWorkspaceRoute } from './settings/workspace-frame';
 import { ThemeControl } from './theme-control';
+import { WorkspaceTeamControl } from './workspace-team-control';
+import { loadWorkspaces, type WorkspaceTeams } from './workspace-api';
 import { periods, useDashboard, type Period } from './dashboard-data';
 import { api, LoginPath, readSession } from './session';
 
 const home = { label: '工作台', icon: LayoutDashboard, href: '/' };
 const datasets = { label: '知识库', icon: BookOpen, href: '/datasets' };
 const settings = { label: '账户设置', icon: Settings, href: defaultSettingsPath };
+const managementIcons = { model: Box, mcp: Plug, team: Users };
 const groups = [
   { label: '知识空间', items: [
     datasets,
@@ -35,7 +37,7 @@ const groups = [
     { label: '记忆', icon: Brain, href: memoriesPath },
   ] },
   { label: '管理', items: managementPages.map(({ id, label }) => ({
-    label, icon: id === 'model' ? Box : Users, href: settingsPath + '/' + id,
+    label, icon: managementIcons[id], href: settingsPath + '/' + id,
   })) },
 ];
 
@@ -111,7 +113,6 @@ function SidebarAccount({ hasSession, settingsActive, profile }: {
           </span> : <span>登录工作区</span>}
         </a>
         {hasSession && <a className="icon-button" href="/logout" title="退出登录" aria-label="退出登录"><LogOut size={15} /></a>}
-        {import.meta.env.DEV && <a className="icon-button" href={legacyUrl('/')} title="打开原版" aria-label="打开原版"><ArrowUpRight size={15} /></a>}
       </div>
     </div>
   );
@@ -201,8 +202,27 @@ export function App() {
   const menu = useRef<HTMLElement>(null);
   const { data, refresh, hasSession } = useDashboard(period, !isDatasetsPage && !isSettingsPage && !isDatasetDetail && !library);
   const accountProfile = useAccountProfile(hasSession);
+  const [workspace, setWorkspace] = useState<WorkspaceTeams>();
+  const [workspaceLoadError, setWorkspaceLoadError] = useState('');
+  const workspaceName = workspace?.teams.find(({ id }) => id === workspace.current_id)?.name;
   const loggedIn = data.status === 'live';
   const hasData = data.status === 'live' || data.status === 'demo';
+
+  useEffect(() => {
+    if (!hasSession) return;
+    const request = new AbortController();
+    loadWorkspaces(request.signal)
+      .then((selection) => {
+        if (!request.signal.aborted) {
+          setWorkspace(selection);
+          setWorkspaceLoadError('');
+        }
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setWorkspaceLoadError('空间列表加载失败');
+      });
+    return () => request.abort();
+  }, [hasSession]);
 
   function navigate(href: string) {
     const next = new URL(href, location.origin);
@@ -354,14 +374,18 @@ export function App() {
                 <ArrowLeft size={14} aria-hidden="true" /> 返回
               </a>
             )}
+            {path.startsWith('/dataset/compilation/') && showDatasetBreadcrumb
+              && artifactView?.mode === 'graph' && encodeURIComponent(artifactView.id) === datasetIdSegment && (
+                <a className="dataset-toolbar-back dataset-toolbar-graph" href={`/dataset/knowledge-graph/${datasetIdSegment}`}>查看原有图谱</a>
+              )}
           </div>
-          {path.startsWith('/dataset/compilation/') && showDatasetBreadcrumb
-            && artifactView?.mode === 'graph' && encodeURIComponent(artifactView.id) === datasetIdSegment ? (
-            <a className="dataset-toolbar-back" href={`/dataset/knowledge-graph/${datasetIdSegment}`}>查看原有图谱</a>
-          ) : <div hidden={showDatasetBreadcrumb}><ThemeControl /></div>}
+          <div className="toolbar-actions">
+            <ThemeControl />
+            {hasSession && <WorkspaceTeamControl workspace={workspace} loadError={workspaceLoadError} />}
+          </div>
         </header>
         {keepList && <div hidden={!isDatasetsPage}>
-          <DatasetsPage key={datasetListRevision} active={isDatasetsPage} profile={accountProfile}
+          <DatasetsPage key={datasetListRevision} active={isDatasetsPage} profile={accountProfile} workspaceName={workspaceName}
             detailHref={datasetFiles} onOpen={navigate} modelsHref={settingsPath + '/model'} />
         </div>}
         {isSettingsPage ? <SettingsShell key={workspaceRevision} onNavigate={setRoute} /> : isDatasetDetail || library ? (

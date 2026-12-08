@@ -57,7 +57,9 @@ export async function embeddingOptions(token: string, signal: AbortSignal) {
   return { options, defaultId };
 }
 
-export type CreateDataset = { name: string; embedding_model: string } & (
+export type DatasetPermission = 'me' | 'team';
+
+export type CreateDataset = { name: string; embedding_model: string; permission: DatasetPermission } & (
   | { parse_type: 1; parser_id: string }
   | { parse_type: 2; pipeline_id: string; pipeline_version_id: string }
 );

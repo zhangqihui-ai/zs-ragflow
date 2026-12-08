@@ -182,7 +182,19 @@ func (s *UserTenantService) SetModelSettings(ctx context.Context, req *SetModelS
 	if s == nil || s.userTenantDAO == nil || dao.DB == nil {
 		return common.CodeExceptionError, fmt.Errorf("User Tenant service is not initialized")
 	}
-	membership, err := s.userTenantDAO.FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return common.CodeServerError, err
+	}
+	var membership *entity.UserTenant
+	if sharedWorkspace {
+		if err = permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			return common.CodeForbidden, err
+		}
+		membership, err = s.userTenantDAO.GetOwnerByTenantID(ctx, dao.DB, tenantID)
+	} else {
+		membership, err = s.userTenantDAO.FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
+	}
 	if err != nil {
 		if dao.IsNotFoundErr(err) {
 			return common.CodeForbidden, err
@@ -338,7 +350,16 @@ func (s *UserTenantService) ListDefaultModels(ctx context.Context) ([]ModelItem,
 	if err != nil {
 		return nil, err
 	}
-	membership, err := s.userTenantDAO.FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var membership *entity.UserTenant
+	if sharedWorkspace {
+		membership, err = s.userTenantDAO.GetOwnerByTenantID(ctx, dao.DB, tenantID)
+	} else {
+		membership, err = s.userTenantDAO.FilterByUserIDAndTenantID(ctx, dao.DB, userID, tenantID)
+	}
 	if err != nil {
 		return nil, err
 	}

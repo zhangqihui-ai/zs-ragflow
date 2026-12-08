@@ -40,9 +40,11 @@ git clone --depth 1 https://github.com/infiniflow/resource.git deps/infinity-res
 | 原版 `frontend` | `web/` | [http://localhost:9222](http://localhost:9222) |
 | 新版 `frontend-new` | `zs-rag-web/` | [http://localhost:9223](http://localhost:9223) |
 
+前端视觉以 9223 新版的 Paperclip 风格为基准。开发新页面和共享组件时，沿用新版的布局、主题令牌和组件样式。详见 [项目开发约定](../../AGENTS.md)。
+
 远程服务器开发时，把 localhost 换成服务器 IP。API 和 Admin 分别暴露在 9380、9381 端口。
 首次访问新版首页时会跳转到登录页，登录后进入工作台。用同一主机名访问两套前端时，可以共用登录会话。
-新版的功能菜单打开原版对应页面。原版前端使用独立域名时，可设置 `VITE_LEGACY_WEB_ORIGIN` 指向其地址。
+访问原版前端时，直接在浏览器打开开发主机的原版端口（默认 `9222`）。
 首次安装前端依赖时容器已运行，但对应端口尚未监听，访问会被拒绝。
 用 `docker compose -f docker-compose-dev.yml ps` 查看前端健康状态，`healthy` 表示页面已可访问。
 

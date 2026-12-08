@@ -2019,6 +2019,13 @@ func TestListAgentsPreservesImplicitMergedOrdering(t *testing.T) {
 			if err := db.AutoMigrate(&entity.CompilationTemplateGroup{}); err != nil {
 				t.Fatal(err)
 			}
+			joined := entity.TenantMembershipStatusJoined
+			var membership entity.UserTenant
+			if err := db.Where("user_id = ? AND tenant_id = ?", "user-1", "user-1").
+				Attrs(entity.UserTenant{ID: "user-1-membership", UserID: "user-1", TenantID: "user-1", Role: "owner", Status: &joined}).
+				FirstOrCreate(&membership).Error; err != nil {
+				t.Fatal(err)
+			}
 			for _, v := range []struct {
 				id               string
 				created, updated int64

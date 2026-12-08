@@ -4,11 +4,66 @@ import (
 	"errors"
 	"testing"
 
+	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 
 	"gorm.io/gorm"
 )
+
+func TestDeleteSessionsIncludesOnlyOwnPublishedMCPHistory(t *testing.T) {
+	db := setupChatListTestDB(t)
+	if err := db.AutoMigrate(&entity.ChatSession{}, &entity.ConversationMessage{}); err != nil {
+		t.Fatal(err)
+	}
+	createChatListTestChat(t, db, "chat-1", "user-1", "Assistant")
+	ctx := serviceTestContext(t, "user-1", "user-1")
+	sessions := dao.NewChatSessionDAO()
+	svc := &ChatSessionService{
+		chatSessionDAO:    sessions,
+		permissionChecker: permission.NewDatabaseChecker(db),
+	}
+	scope := "publication-key"
+	for _, session := range []entity.ChatSession{
+		{ID: "single", UserID: sptr("user-1"), MCPScope: &scope},
+		{ID: "batch", UserID: sptr("user-1"), MCPScope: &scope},
+		{ID: "ordinary", UserID: sptr("user-1")},
+		{ID: "other", UserID: sptr("user-2"), MCPScope: &scope},
+	} {
+		session.DialogID = "chat-1"
+		session.Message = []byte(`[{"role":"user","content":"first question"}]`)
+		if err := sessions.Create(ctx, db, &session); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	single := map[string]interface{}{"ids": []string{"single"}}
+	if _, _, code, err := svc.DeleteSessions(ctx, "chat-1", single); err == nil || code != common.CodeDataError {
+		t.Fatalf("ordinary delete accessed MCP session: code=%v err=%v", code, err)
+	}
+	options := dao.ConversationHistoryOptions{IncludeOwnMCPSessions: true}
+	if _, _, code, err := svc.DeleteSessions(ctx, "chat-1", single, options); err != nil || code != common.CodeSuccess {
+		t.Fatalf("single delete: code=%v err=%v", code, err)
+	}
+	batch := map[string]interface{}{"ids": []string{"batch", "ordinary", "other"}}
+	result, _, code, err := svc.DeleteSessions(ctx, "chat-1", batch, options)
+	deleted, _ := result.(map[string]interface{})
+	if err != nil || code != common.CodeSuccess || deleted["success_count"] != 2 {
+		t.Fatalf("batch delete: result=%v code=%v err=%v", result, code, err)
+	}
+	var remaining []string
+	if err := db.Model(&entity.ChatSession{}).Pluck("id", &remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0] != "other" {
+		t.Fatalf("sessions remaining: %v", remaining)
+	}
+	var historyCount int64
+	if err := db.Model(&entity.ConversationMessage{}).Count(&historyCount).Error; err != nil || historyCount != 1 {
+		t.Fatalf("remaining message count=%d err=%v", historyCount, err)
+	}
+}
 
 func TestChatMCPPublicationAndSessionIsolation(t *testing.T) {
 	db := setupChatListTestDB(t)

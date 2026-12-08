@@ -73,7 +73,7 @@ const DataSource = lazy(() => import('@/pages/user-setting/data-source'));
 const DataSourceDetail = lazy(() => import('@/pages/user-setting/data-source/data-source-detail-page'));
 const ChatChannel = lazy(() => import('@/pages/user-setting/chat-channel'));
 const Mcp = lazy(() => import('@/pages/user-setting/mcp'));
-const Team = lazy(() => import('@/pages/user-setting/setting-team'));
+const Team = lazy(() => import('./enterprise-workspaces'));
 const Profile = lazy(() => import('@/pages/user-setting/profile'));
 const Api = lazy(() => import('@/pages/user-setting/setting-api'));
 const DatasetLayout = lazy(() => import('./dataset-layout').then((module) => ({ default: module.DatasetLayout })));

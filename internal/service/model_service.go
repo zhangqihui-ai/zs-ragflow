@@ -127,7 +127,19 @@ func (m *ModelProviderService) AddModelProvider(ctx context.Context, providerNam
 		return code, normalizedErr
 	}
 
-	existing, err := m.modelProviderDAO.GetByTenantIDAndUserIDAndProviderName(ctx, dao.DB, tenantID, userID, providerName)
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return common.CodeServerError, err
+	}
+	var existing *entity.TenantModelProvider
+	if sharedWorkspace {
+		if err = permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			return permissionresponse.Normalize(err)
+		}
+		existing, err = m.modelProviderDAO.GetByTenantIDAndProviderName(ctx, dao.DB, tenantID, providerName)
+	} else {
+		existing, err = m.modelProviderDAO.GetByTenantIDAndUserIDAndProviderName(ctx, dao.DB, tenantID, userID, providerName)
+	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return common.CodeServerError, err
 	}
@@ -159,6 +171,13 @@ func (m *ModelProviderService) ListProvidersOfTenant(ctx context.Context) ([]map
 		}
 		code, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return nil, code, normalizedErr
+	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, ownedTenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if sharedWorkspace {
+		userID = ""
 	}
 	providerRows, err := m.modelProviderDAO.ListByTenantIDAndUserID(ctx, dao.DB, ownedTenantID, userID)
 	if err != nil {
@@ -724,8 +743,15 @@ func (m *ModelProviderService) findProviderByIDOrNameInCurrentTenant(ctx context
 	if providerIDOrName == "" {
 		return nil, gorm.ErrRecordNotFound
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	provider, err := m.modelProviderDAO.GetByID(ctx, dao.DB, providerIDOrName)
 	if err == nil {
+		if sharedWorkspace && provider.TenantID == tenantID {
+			return provider, nil
+		}
 		if provider.TenantID != tenantID {
 			return nil, gorm.ErrRecordNotFound
 		}
@@ -745,6 +771,9 @@ func (m *ModelProviderService) findProviderByIDOrNameInCurrentTenant(ctx context
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
+	}
+	if sharedWorkspace {
+		return m.modelProviderDAO.GetByTenantIDAndProviderName(ctx, dao.DB, tenantID, providerIDOrName)
 	}
 	provider, err = m.modelProviderDAO.GetByTenantIDAndUserIDAndProviderName(ctx, dao.DB, tenantID, userID, providerIDOrName)
 	if err == nil || !errors.Is(err, gorm.ErrRecordNotFound) || !includeTenantOwner {
@@ -1141,7 +1170,7 @@ func (m *ModelProviderService) ShowProviderInstance(ctx context.Context, provide
 		"region":        extraFields["region"],
 		"base_url":      extraFields["base_url"],
 		"status":        instance.Status,
-		"is_owner":      access.Source == permission.AccessSourceOwner,
+		"is_owner":      access.Allows(permission.OperationUpdate),
 	}
 	if access.Source == permission.AccessSourceOwner || access.Allows(permission.OperationUpdate) {
 		configured, config, credentialStatus, credentialMasks := providerInstanceCredentialMetadata(instance.APIKey)
@@ -1894,7 +1923,15 @@ func (m *ModelProviderService) ListModelsForUserInTenant(ctx context.Context, re
 		return nil, code, normalizedErr
 	}
 	providerQuery := providerScope.Apply(dao.DB.Model(&entity.TenantModelProvider{}))
-	providers, err := m.modelProviderDAO.ListByTenantIDAndUserID(ctx, providerQuery, tenantID, tenantOwner.UserID)
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	ownerFilter := tenantOwner.UserID
+	if sharedWorkspace {
+		ownerFilter = ""
+	}
+	providers, err := m.modelProviderDAO.ListByTenantIDAndUserID(ctx, providerQuery, tenantID, ownerFilter)
 	if err != nil {
 		return nil, common.CodeServerError, err
 	}

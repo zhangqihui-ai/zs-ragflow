@@ -60,6 +60,19 @@ func tenantMemberPermission(ctx context.Context, db *gorm.DB, tenantID string, r
 	requirement := permission.TenantMember
 	if required != 0 {
 		requirement = permission.TenantOwner
+		sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+		if err != nil {
+			return nil, 0, err
+		}
+		if sharedWorkspace {
+			if _, err := dao.NewTenantDAO().GetByID(ctx, db, tenantID); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, 0, permission.ErrMembershipNotFound
+				}
+				return nil, 0, err
+			}
+			requirement = permission.TenantAdmin
+		}
 	}
 	checker := permission.NewDatabaseChecker(db)
 	if err := checker.CheckTenant(ctx, tenantID, requirement); err != nil {
@@ -269,6 +282,7 @@ const (
 
 // TenantMemberResponse is one entry in the member list response.
 type TenantMemberResponse struct {
+	DepartmentID    *string `json:"department_id"`
 	ID              string  `json:"id"`
 	UserID          string  `json:"user_id"`
 	Role            string  `json:"role"`
@@ -284,8 +298,19 @@ type TenantMemberResponse struct {
 	DeltaSeconds    float64 `json:"delta_seconds"`
 }
 
-// ListMembers returns all non-owner members of tenantID.
+// ListMembers returns members of the requested workspace.
 func (s *TenantService) ListMembers(ctx context.Context, tenantID string) ([]*TenantMemberResponse, common.ErrorCode, error) {
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if sharedWorkspace {
+		members, _, err := s.ListWorkspaceMembers(ctx, tenantID, "", "", 0, 0)
+		if err != nil {
+			return nil, tenantRoleErrorCode(err), err
+		}
+		return members, common.CodeSuccess, nil
+	}
 	if _, _, err := tenantMemberPermission(ctx, dao.DB.WithContext(ctx), tenantID, entity.TenantPermissionManageMembers); err != nil {
 		return nil, tenantRoleErrorCode(err), err
 	}
@@ -294,25 +319,34 @@ func (s *TenantService) ListMembers(ctx context.Context, tenantID string) ([]*Te
 		return nil, common.CodeServerError, err
 	}
 	result := make([]*TenantMemberResponse, 0, len(rows))
+	canManage := permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin) == nil
 	for _, r := range rows {
-		delta, _ := common.DeltaSeconds(r.UpdateDate)
-		result = append(result, &TenantMemberResponse{
-			ID:              r.ID,
-			UserID:          r.UserID,
-			Role:            r.Role,
-			Status:          r.Status,
-			Nickname:        r.Nickname,
-			Email:           r.Email,
-			Avatar:          r.Avatar,
-			IsAuthenticated: r.IsAuthenticated,
-			IsActive:        r.IsActive,
-			IsAnonymous:     r.IsAnonymous,
-			IsSuperuser:     r.IsSuperuser,
-			UpdateDate:      r.UpdateDate,
-			DeltaSeconds:    delta,
-		})
+		if !canManage && r.Status != entity.TenantMembershipStatusJoined {
+			continue
+		}
+		result = append(result, tenantMemberFromRow(r))
 	}
 	return result, common.CodeSuccess, nil
+}
+
+func tenantMemberFromRow(r *dao.TenantMemberItem) *TenantMemberResponse {
+	delta, _ := common.DeltaSeconds(r.UpdateDate)
+	return &TenantMemberResponse{
+		DepartmentID:    r.DepartmentID,
+		ID:              r.ID,
+		UserID:          r.UserID,
+		Role:            r.Role,
+		Status:          r.Status,
+		Nickname:        r.Nickname,
+		Email:           r.Email,
+		Avatar:          r.Avatar,
+		IsAuthenticated: r.IsAuthenticated,
+		IsActive:        r.IsActive,
+		IsAnonymous:     r.IsAnonymous,
+		IsSuperuser:     r.IsSuperuser,
+		UpdateDate:      r.UpdateDate,
+		DeltaSeconds:    delta,
+	}
 }
 
 // AddMemberRequest holds the invite payload.
@@ -437,6 +471,11 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 		if membership.Role == TenantRoleOwner {
 			return common.NewCodedError(common.CodeArgumentError, "cannot remove or leave the tenant owner")
 		}
+		if membership.Role == TenantRoleAdmin && targetUserID != userID {
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+				return err
+			}
+		}
 
 		newStatus := entity.TenantMembershipStatusRemoved
 		eventType, actionType := "tenant.member.removed", "remove"
@@ -460,7 +499,7 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 			"invited_by": membership.InvitedBy, "status": oldStatus,
 		}
 		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", membership.ID).
-			Updates(map[string]interface{}{"role": "", "status": newStatus}).Error; err != nil {
+			Updates(map[string]interface{}{"role": "", "status": newStatus, "workspace_department_id": nil}).Error; err != nil {
 			return fmt.Errorf("update Tenant membership status: %w", err)
 		}
 		after := map[string]interface{}{
@@ -513,7 +552,7 @@ func (s *TenantService) AcceptInvite(ctx context.Context, tenantID string) (comm
 		}
 		status := entity.TenantMembershipStatusJoined
 		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", membership.ID).
-			Updates(map[string]interface{}{"role": role.value, "status": status}).Error; err != nil {
+			Updates(map[string]interface{}{"role": role.value, "status": status, "workspace_department_id": nil}).Error; err != nil {
 			return fmt.Errorf("accept Tenant invitation: %w", err)
 		}
 		before := map[string]interface{}{"user_id": userID, "role": membership.Role, "status": tenantMembershipStatus(membership.Status)}

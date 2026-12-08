@@ -105,7 +105,7 @@ func (dao *ChatSessionDAO) GetBySessionIDAndChatID(ctx context.Context, db *gorm
 	}
 	var conv entity.ChatSession
 	query := db.WithContext(ctx).Session(&gorm.Session{QueryFields: true}).Where("id = ? AND dialog_id = ?", sessionID, chatID)
-	err := mcpSessionScope(ctx, query, false).First(&conv).Error
+	err := mcpSessionScope(ctx, query, historyOptions.IncludeOwnMCPSessions).First(&conv).Error
 	if err != nil {
 		return nil, err
 	}

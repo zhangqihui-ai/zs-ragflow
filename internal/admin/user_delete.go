@@ -117,6 +117,16 @@ func (s *Service) deleteUserData(ctx context.Context, user *entity.User) (*Delet
 
 func loadUserDeletionData(ctx context.Context, userID string) (*userDeletionData, error) {
 	db := dao.DB.WithContext(ctx)
+	var enterpriseOwners int64
+	if err := db.Model(&entity.UserTenant{}).
+		Joins("JOIN tenant ON tenant.id = user_tenant.tenant_id").
+		Where("user_tenant.user_id = ? AND user_tenant.role = ? AND tenant.workspace_type = ?", userID, "owner", entity.WorkspaceEnterprise).
+		Count(&enterpriseOwners).Error; err != nil {
+		return nil, err
+	}
+	if enterpriseOwners > 0 {
+		return nil, fmt.Errorf("transfer enterprise workspace ownership before deleting this account")
+	}
 	var tenants []entity.UserTenant
 	if err := db.Where("user_id = ? AND role = ?", userID, "owner").Find(&tenants).Error; err != nil {
 		return nil, fmt.Errorf("load owned tenant: %w", err)
@@ -128,11 +138,13 @@ func loadUserDeletionData(ctx context.Context, userID string) (*userDeletionData
 	if len(tenants) == 1 {
 		data.ownedTenantID = tenants[0].TenantID
 	}
+	enterpriseSpaces := db.Model(&entity.Tenant{}).Select("id").Where("workspace_type = ?", entity.WorkspaceEnterprise)
 	datasetQuery := db.Model(&entity.Knowledgebase{}).Select("id", "tenant_id", "created_by", "name").Where("created_by = ?", userID)
 	if data.ownedTenantID != "" {
-		datasetQuery = datasetQuery.Or("tenant_id = ?", data.ownedTenantID)
+		datasetQuery = db.Model(&entity.Knowledgebase{}).Select("id", "tenant_id", "created_by", "name").
+			Where("(created_by = ? OR tenant_id = ?)", userID, data.ownedTenantID)
 	}
-	if err := datasetQuery.Find(&data.datasets).Error; err != nil {
+	if err := datasetQuery.Where("tenant_id NOT IN (?)", enterpriseSpaces).Find(&data.datasets).Error; err != nil {
 		return nil, fmt.Errorf("load datasets: %w", err)
 	}
 	data.datasetNames = make(map[string]string, len(data.datasets))
@@ -140,7 +152,9 @@ func loadUserDeletionData(ctx context.Context, userID string) (*userDeletionData
 		data.datasetIDs = append(data.datasetIDs, dataset.ID)
 		data.datasetNames[dataset.ID] = dataset.Name
 	}
-	if err := db.Model(&entity.Document{}).Select("id", "kb_id", "name", "location", "token_num", "chunk_num").Where("created_by = ?", userID).Find(&data.documents).Error; err != nil {
+	if err := db.Model(&entity.Document{}).Select("id", "kb_id", "name", "location", "token_num", "chunk_num").Where("created_by = ?", userID).
+		Where("kb_id NOT IN (?)", db.Model(&entity.Knowledgebase{}).Select("id").Where("tenant_id IN (?)", enterpriseSpaces)).
+		Find(&data.documents).Error; err != nil {
 		return nil, fmt.Errorf("load documents: %w", err)
 	}
 	seenDocuments := make(map[string]struct{}, len(data.documents))
@@ -198,9 +212,10 @@ func loadUserDeletionData(ctx context.Context, userID string) (*userDeletionData
 	}
 	fileQuery := db.Model(&entity.File{}).Select("id", "parent_id", "tenant_id", "name", "location", "type", "source_type").Where("created_by = ?", userID)
 	if data.ownedTenantID != "" {
-		fileQuery = fileQuery.Or("tenant_id = ?", data.ownedTenantID)
+		fileQuery = db.Model(&entity.File{}).Select("id", "parent_id", "tenant_id", "name", "location", "type", "source_type").
+			Where("(created_by = ? OR tenant_id = ?)", userID, data.ownedTenantID)
 	}
-	if err := fileQuery.Find(&data.files).Error; err != nil {
+	if err := fileQuery.Where("tenant_id NOT IN (?)", enterpriseSpaces).Find(&data.files).Error; err != nil {
 		return nil, fmt.Errorf("load files: %w", err)
 	}
 	for _, file := range data.files {
@@ -436,6 +451,9 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		return nil
 	}
 	owner := data.ownedTenantID
+	enterpriseSpaces := tx.Model(&entity.Tenant{}).Select("id").Where("workspace_type = ?", entity.WorkspaceEnterprise)
+	enterpriseDatasets := tx.Model(&entity.Knowledgebase{}).Select("id").Where("tenant_id IN (?)", enterpriseSpaces)
+	enterpriseEvals := tx.Model(&entity.EvaluationDataset{}).Select("id").Where("tenant_id IN (?)", enterpriseSpaces)
 	var chatIDs, canvasIDs, conversationIDs, apiConversationIDs []string
 	var evaluationDatasetIDs, evaluationRunIDs, connectorIDs, providerIDs, instanceIDs, modelIDs []string
 	var ingestionTaskIDs, pipelineLogIDs, memoryTaskIDs, commitIDs []string
@@ -444,7 +462,7 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		if chatIDs, err = selectIDs(&entity.Chat{}, "tenant_id = ?", owner); err != nil {
 			return err
 		}
-		if evaluationDatasetIDs, err = selectIDs(&entity.EvaluationDataset{}, "tenant_id = ? OR created_by = ?", owner, userID); err != nil {
+		if evaluationDatasetIDs, err = selectIDs(&entity.EvaluationDataset{}, "(tenant_id = ? OR created_by = ?) AND tenant_id NOT IN (?)", owner, userID, enterpriseSpaces); err != nil {
 			return err
 		}
 		if connectorIDs, err = selectIDs(&entity.Connector{}, "tenant_id = ?", owner); err != nil {
@@ -453,10 +471,10 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		if providerIDs, err = selectIDs(&entity.TenantModelProvider{}, "tenant_id = ?", owner); err != nil {
 			return err
 		}
-	} else if evaluationDatasetIDs, err = selectIDs(&entity.EvaluationDataset{}, "created_by = ?", userID); err != nil {
+	} else if evaluationDatasetIDs, err = selectIDs(&entity.EvaluationDataset{}, "created_by = ? AND tenant_id NOT IN (?)", userID, enterpriseSpaces); err != nil {
 		return err
 	}
-	if canvasIDs, err = selectIDs(&entity.UserCanvas{}, "user_id = ?", userID); err != nil {
+	if canvasIDs, err = selectIDs(&entity.UserCanvas{}, "user_id = ? AND (tenant_id IS NULL OR tenant_id NOT IN (?))", userID, enterpriseSpaces); err != nil {
 		return err
 	}
 	if len(chatIDs) > 0 {
@@ -480,9 +498,9 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		return err
 	}
 	if len(evaluationDatasetIDs) > 0 {
-		evaluationRunIDs, err = selectIDs(&entity.EvaluationRun{}, "dataset_id IN ? OR created_by = ?", evaluationDatasetIDs, userID)
+		evaluationRunIDs, err = selectIDs(&entity.EvaluationRun{}, "(dataset_id IN ? OR created_by = ?) AND dataset_id NOT IN (?)", evaluationDatasetIDs, userID, enterpriseEvals)
 	} else {
-		evaluationRunIDs, err = selectIDs(&entity.EvaluationRun{}, "created_by = ?", userID)
+		evaluationRunIDs, err = selectIDs(&entity.EvaluationRun{}, "created_by = ? AND dataset_id NOT IN (?)", userID, enterpriseEvals)
 	}
 	if err != nil {
 		return err
@@ -496,7 +514,7 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		}
 	}
 	if len(data.documentIDs) > 0 || len(data.datasetIDs) > 0 {
-		query := tx.Model(&entity.IngestionTask{}).Where("user_id = ?", userID)
+		query := tx.Model(&entity.IngestionTask{}).Where("user_id = ? AND dataset_id NOT IN (?)", userID, enterpriseDatasets)
 		if len(data.documentIDs) > 0 {
 			query = query.Or("document_id IN ?", data.documentIDs)
 		}
@@ -505,7 +523,7 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		}
 		err = query.Pluck("id", &ingestionTaskIDs).Error
 	} else {
-		ingestionTaskIDs, err = selectIDs(&entity.IngestionTask{}, "user_id = ?", userID)
+		ingestionTaskIDs, err = selectIDs(&entity.IngestionTask{}, "user_id = ? AND dataset_id NOT IN (?)", userID, enterpriseDatasets)
 	}
 	if err != nil {
 		return err
@@ -538,7 +556,9 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 			return err
 		}
 	}
-	commitQuery := tx.Model(&entity.FileCommit{}).Where("author_id = ?", userID)
+	enterpriseFolders := tx.Model(&entity.File{}).Select("id").Where("tenant_id IN (?)", enterpriseSpaces)
+	commitQuery := tx.Model(&entity.FileCommit{}).
+		Where("author_id = ? AND folder_id NOT IN (?) AND folder_id NOT IN (?)", userID, enterpriseFolders, enterpriseDatasets)
 	commitFolderIDs := append(append([]string{}, data.fileIDs...), data.datasetIDs...)
 	if len(commitFolderIDs) > 0 {
 		commitQuery = commitQuery.Or("folder_id IN ?", commitFolderIDs)
@@ -744,7 +764,7 @@ func (data *userDeletionData) deleteDatabaseRows(ctx context.Context, tx *gorm.D
 		}
 		result.TenantCount = int(count)
 	}
-	if _, err := remove("searches", &entity.Search{}, "created_by = ?", userID); err != nil {
+	if _, err := remove("searches", &entity.Search{}, "created_by = ? AND tenant_id NOT IN (?)", userID, enterpriseSpaces); err != nil {
 		return err
 	}
 	invitationCondition := "user_id = ?"

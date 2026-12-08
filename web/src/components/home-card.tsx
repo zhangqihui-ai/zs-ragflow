@@ -35,6 +35,7 @@ interface IProps {
   icon?: React.ReactNode;
   testId?: string;
   showReleaseTime?: boolean;
+  stackMetadata?: boolean;
   extra?: ReactNode;
 }
 
@@ -50,6 +51,7 @@ export function HomeCard({
   icon,
   testId,
   showReleaseTime = false,
+  stackMetadata = false,
   extra,
 }: IProps) {
   const { t } = useTranslation();
@@ -98,7 +100,7 @@ export function HomeCard({
         </CardHeader>
 
         <CardContent className="p-0">
-          <div className="flex flex-col justify-between gap-1 flex-1 h-full w-[calc(100%-50px)]">
+          <div className={`flex flex-col justify-between gap-1 flex-1 h-full ${stackMetadata ? 'w-full' : 'w-[calc(100%-50px)]'}`}>
             <section className="flex justify-between"></section>
 
             <section className="flex flex-col gap-1 mt-1">
@@ -109,7 +111,7 @@ export function HomeCard({
                 {data.description}
               </TruncatedText>
               {extra}
-              <div className="flex justify-between items-center min-w-0">
+              <div className={`flex min-w-0 ${stackMetadata ? 'flex-col items-start gap-1' : 'justify-between items-center'}`}>
                 {showReleaseTime ? (
                   <section className="text-sm text-text-secondary space-y-1 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">

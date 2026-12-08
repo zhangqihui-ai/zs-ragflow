@@ -691,6 +691,9 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 				return checkErr
 			}
 			listQuery = scope.Apply(listQuery)
+			if teamID := permission.WorkspaceTeamFromContext(ctx); teamID != "" && entry == nil {
+				listQuery = listQuery.Where("knowledgebase.tenant_id = ?", teamID)
+			}
 		}
 		listed, count, err := d.kbDAO.ListByQuery(ctx, listQuery, filteredOwnerIDs, page, pageSize, terms, keywords, parserID, name)
 		if err != nil {
@@ -777,6 +780,9 @@ func (d *DatasetService) ListDatasetFilters(ctx context.Context, canvasID string
 		}
 		if scope.Mode == permission.ScopeNone {
 			return nil
+		}
+		if teamID := permission.WorkspaceTeamFromContext(ctx); teamID != "" && query.Entry == nil {
+			tx = tx.Where("knowledgebase.tenant_id = ?", teamID)
 		}
 		owners, err = d.kbDAO.GetOwnerFilterByResourceIDs(ctx, tx, scope.ResourceIDs)
 		return err

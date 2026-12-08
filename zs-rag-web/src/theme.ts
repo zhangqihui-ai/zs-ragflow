@@ -1,7 +1,9 @@
 import { useLayoutEffect, useState } from 'react';
 
-type ThemePreference = 'system' | 'light' | 'dark';
+type Theme = 'light' | 'dark';
+type ThemePreference = 'system' | Theme;
 const storageKey = 'zs-rag.theme';
+const darkModeQuery = '(prefers-color-scheme: dark)';
 
 export function useTheme() {
   const [preference, setPreference] = useState<ThemePreference>(() => {
@@ -14,20 +16,23 @@ export function useTheme() {
     return 'system';
   });
 
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia(darkModeQuery).matches);
+  const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+
   useLayoutEffect(() => {
-    const system = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      document.documentElement.dataset.theme =
-        preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
-    };
-    apply();
     if (preference !== 'system') return;
-    system.addEventListener('change', apply);
-    return () => system.removeEventListener('change', apply);
+    const system = window.matchMedia(darkModeQuery);
+    const update = () => setSystemDark(system.matches);
+    system.addEventListener('change', update);
+    update();
+    return () => system.removeEventListener('change', update);
   }, [preference]);
 
-  function changeTheme(value: string) {
-    if (value !== 'light' && value !== 'dark' && value !== 'system') return;
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  function changeTheme(value: Theme) {
     setPreference(value);
     try {
       localStorage.setItem(storageKey, value);
@@ -36,5 +41,5 @@ export function useTheme() {
     }
   }
 
-  return { preference, changeTheme };
+  return { theme, changeTheme };
 }

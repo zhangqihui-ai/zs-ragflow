@@ -17,7 +17,7 @@
 import { useFetchUserInfo } from '@/hooks/use-user-setting-request';
 import { PropsWithChildren } from 'react';
 
-export function SharedBadge({ children }: PropsWithChildren) {
+export function SharedBadge({ children, wrap = false }: PropsWithChildren<{ wrap?: boolean }>) {
   const { data: userInfo } = useFetchUserInfo();
 
   if (typeof children === 'string' && userInfo.nickname === children) {
@@ -27,7 +27,7 @@ export function SharedBadge({ children }: PropsWithChildren) {
   return (
     <span
       title={typeof children === 'string' ? children : undefined}
-      className="inline-block max-w-[120px] truncate align-middle bg-bg-card rounded-sm px-1 text-xs"
+      className={`inline-block align-middle bg-bg-card rounded-sm px-1 text-xs ${wrap ? 'max-w-full whitespace-normal [overflow-wrap:anywhere] text-text-primary' : 'max-w-[120px] truncate'}`}
     >
       {children}
     </span>

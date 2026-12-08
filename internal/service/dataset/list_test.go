@@ -2,12 +2,14 @@ package dataset
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"testing"
 
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 )
 
 func testDatasetListService(t *testing.T) *DatasetService {
@@ -123,6 +125,62 @@ func TestDatasetServiceListDatasetsAndFiltersUseAuthorizedScope(t *testing.T) {
 	owners, ok := filters["filter"].(map[string]interface{})["owner"].([]*entity.DatasetOwnerFilter)
 	if !ok || len(owners) != 1 {
 		t.Fatalf("ListDatasetFilters owners = %#v, want one visible owner group", filters["filter"])
+	}
+}
+
+func TestDatasetServiceWorkspaceTeamNarrowsAuthorizedScope(t *testing.T) {
+	db := setupDatasetUpdateTestDB(t)
+	pushServiceDB(t, db)
+	insertDatasetUpdateKB(t, "kb-personal", "user-1", "Personal")
+	insertDatasetUpdateKB(t, "kb-team", "owner-1", "Shared")
+	insertDatasetUpdateKB(t, "kb-private", "owner-1", "Private")
+	insertDatasetUpdateTeamMember(t, "user-1", "owner-1")
+	if err := db.Create(&entity.Tenant{ID: "owner-1", WorkspaceType: entity.WorkspaceEnterprise, Status: sptr("1")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	insertDatasetUpdateTeamMember(t, "author-1", "owner-1")
+	if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", "kb-private").
+		Update("created_by", "author-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.Document{
+		ID: "private-doc", KbID: "kb-private", CreatedBy: "owner-1",
+		ParserConfig: entity.JSONMap{}, Status: sptr("1"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", "kb-team").
+		Update("permission", string(entity.TenantPermissionTeam)).Error; err != nil {
+		t.Fatal(err)
+	}
+	grantDatasetTestResource(t, "owner-1", "kb", "kb-team", "user-1", "read")
+
+	ctx := permission.WithWorkspaceTeam(withDatasetTestContext(t.Context(), "user-1", "owner-1"), "owner-1")
+	svc := testDatasetListService(t)
+	data, total, code, err := svc.ListDatasets(ctx, "", "", 1, 30, nil, "", nil, "", nil, "")
+	if err != nil || code != common.CodeSuccess || total != 1 || len(data) != 1 || data[0]["id"] != "kb-team" {
+		t.Fatalf("ListDatasets = (%#v, %d, %v, %v), want only the shared team dataset", data, total, code, err)
+	}
+	filters, code, err := svc.ListDatasetFilters(ctx, "")
+	if err != nil || code != common.CodeSuccess || filters["total"] != int64(1) {
+		t.Fatalf("ListDatasetFilters = (%#v, %v, %v), want one accessible team dataset", filters, code, err)
+	}
+	checker := permission.NewDatabaseChecker(db)
+	author := permission.WithWorkspaceTeam(withDatasetTestContext(t.Context(), "author-1", "owner-1"), "owner-1")
+	owner := permission.WithWorkspaceTeam(withDatasetTestContext(t.Context(), "owner-1", "owner-1"), "owner-1")
+	for _, ref := range []permission.ResourceRef{
+		{Kind: permission.ResourceKindDataset, ID: "kb-private"},
+		{Kind: permission.ResourceKindDocument, ID: "private-doc"},
+	} {
+		if err := checker.CheckResource(author, ref, permission.OperationRead); err != nil {
+			t.Fatalf("creator cannot read private %v: %v", ref, err)
+		}
+		if err := checker.CheckResource(ctx, ref, permission.OperationRead); !errors.Is(err, permission.ErrPermissionDenied) {
+			t.Fatalf("other member reading private %v: %v", ref, err)
+		}
+		if err := checker.CheckResource(owner, ref, permission.OperationRead); !errors.Is(err, permission.ErrPermissionDenied) {
+			t.Fatalf("workspace owner reading private %v: %v", ref, err)
+		}
 	}
 }
 

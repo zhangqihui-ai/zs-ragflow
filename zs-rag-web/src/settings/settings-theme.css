@@ -156,6 +156,12 @@ body:has(.library-page) { padding: 0; }
 .compilation-copy-button:hover:not(:disabled) { background: var(--bg-card); color: var(--ink); }
 .compilation-copy-button:disabled { opacity: .55; }
 .workspace-owner-filter :is(button, .compilation-owner-label) { max-width: min(18rem, 70vw); overflow: hidden; text-overflow: ellipsis; }
+.chat-groups > section + section { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--border); }
+.chat-groups h2 {
+  margin: 0 0 12px; color: var(--muted); font-size: 14px; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chat-groups > section > p { color: var(--muted); font-size: 13px; }
 .agent-workspace [data-testid="agent-detail"] { display: flex; flex-direction: column; }
 .agent-workspace [data-testid="agent-detail"] > header { flex: none; flex-wrap: wrap; gap: 12px; padding: 12px 16px 20px; }
 .agent-workspace [data-testid="agent-detail"] > header + div { flex: 1; min-height: 0; height: auto; padding: 0 12px 12px; }
@@ -356,3 +362,17 @@ body:has(.knowledge-parser) { padding: 0; }
 .builtin-compilation-save:is(:hover, :focus-visible):not(:disabled) {
   background: color-mix(in srgb, var(--form-accent) 68%, #000);
 }
+
+.team-management input[type="checkbox"] {
+  accent-color: var(--creation-primary);
+}
+
+.team-management .team-table-scroll { overflow-x: auto; }
+.team-members-table { min-width: 650px; }
+.team-departments-table,
+.team-workspaces-table { min-width: 420px; }
+.team-members-table .team-column-member { width: 17%; }
+.team-members-table .team-column-email { width: 22%; }
+.team-members-table .team-column-department { width: 15%; }
+.team-members-table .team-column-role,
+.team-members-table .team-column-status { width: 11%; }

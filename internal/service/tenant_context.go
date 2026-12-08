@@ -17,11 +17,81 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"ragflow/internal/dao"
+	"ragflow/internal/entity"
 	"ragflow/internal/permission"
+
+	"gorm.io/gorm"
 )
+
+// WorkspaceTeam is a team available to the signed-in user.
+type WorkspaceTeam struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	WorkspaceType string `json:"workspace_type"`
+	Role          string `json:"role"`
+}
+
+// WorkspaceTeams lists the user's active teams and identifies the current team.
+func (s *UserService) WorkspaceTeams(ctx context.Context) (string, []WorkspaceTeam, error) {
+	currentID, err := requireCurrentTenantID(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	if selected := permission.WorkspaceTeamFromContext(ctx); selected != "" {
+		currentID = selected
+	}
+	teams, err := listWorkspaceTeams(ctx, dao.DB)
+	return currentID, teams, err
+}
+
+func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, error) {
+	var candidates []WorkspaceTeam
+	if err := db.WithContext(ctx).Model(&entity.Tenant{}).
+		Select("tenant.id, tenant.name, tenant.workspace_type, user_tenant.role").
+		Joins("JOIN user_tenant ON user_tenant.tenant_id = tenant.id").
+		Where("tenant.status = ? AND user_tenant.user_id = ? AND user_tenant.status = ?",
+			string(entity.StatusValid), permission.UserIDFromContext(ctx), entity.TenantMembershipStatusJoined).
+		Order("tenant.name, tenant.id").
+		Scan(&candidates).Error; err != nil {
+		return nil, err
+	}
+	checker := permission.NewDatabaseChecker(db)
+	teams := make([]WorkspaceTeam, 0, len(candidates))
+	for _, team := range candidates {
+		err := checker.CheckTenant(ctx, team.ID, permission.TenantMember)
+		if errors.Is(err, permission.ErrMembershipNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if team.WorkspaceType == "" && team.ID == permission.UserIDFromContext(ctx) {
+			team.WorkspaceType = entity.WorkspacePersonal
+		}
+		teams = append(teams, team)
+	}
+	return teams, nil
+}
+
+// CheckWorkspaceTeam verifies that the target is active and the user has joined it.
+func (s *UserService) CheckWorkspaceTeam(ctx context.Context, tenantID string) error {
+	return checkWorkspaceTeam(ctx, dao.DB, tenantID)
+}
+
+func checkWorkspaceTeam(ctx context.Context, db *gorm.DB, tenantID string) error {
+	if err := permission.NewDatabaseChecker(db).CheckTenant(ctx, tenantID, permission.TenantMember); err != nil {
+		return err
+	}
+	_, err := dao.NewTenantDAO().GetByID(ctx, db, tenantID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return permission.ErrMembershipNotFound
+	}
+	return err
+}
 
 func requireCurrentTenantID(ctx context.Context) (string, error) {
 	userID := strings.TrimSpace(permission.UserIDFromContext(ctx))

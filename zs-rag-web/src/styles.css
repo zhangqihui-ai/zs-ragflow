@@ -224,9 +224,14 @@ ul { padding: 0; list-style: none; }
 .nav-link[aria-current="page"] { background: var(--selected); }
 .demo-notice { border-color: var(--notice-border); background: var(--notice-surface); color: var(--notice-ink); }
 .toolbar { justify-content: space-between; }
-.theme-control, .dashboard-actions { display: flex; align-items: center; gap: 8px; }
-.theme-control { color: var(--muted); }
-.theme-control select { min-height: 32px; font-size: 12px; }
+.toolbar-actions, .dashboard-actions { display: flex; align-items: center; gap: 8px; }
+.toolbar-actions { flex-shrink: 0; margin-left: 8px; }
+.workspace-team-control { position: relative; }
+.workspace-team-control select { min-height: 32px; max-width: clamp(100px, 24vw, 200px); font-size: 12px; text-overflow: ellipsis; }
+.workspace-team-error { position: absolute; top: calc(100% + 6px); right: 0; z-index: 4; white-space: nowrap; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 12px; }
+@media (max-width: 680px) {
+  .dataset-toolbar-graph { font-size: 12px; }
+}
 .dashboard-actions { flex-wrap: wrap; }
 .dashboard-actions .button { font-size: 12px; }
 .dashboard-actions .button:hover, .rank-link:hover { background: var(--hover); }
@@ -396,15 +401,15 @@ ul { padding: 0; list-style: none; }
 .dataset-pagination input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .dataset-pagination select { margin-left: 6px; font: inherit; }
 .dataset-pagination .icon-button:disabled { cursor: default; }
-.dataset-dialog { width: min(430px, calc(100% - 32px)); padding: 20px; background: var(--surface); color: var(--ink); }
-.dataset-dialog::backdrop { background: #0006; }
-.dataset-dialog h2 { font-size: 16px; }
-.dataset-form { display: grid; gap: 12px; margin-top: 16px; overflow-wrap: anywhere; }
-.dataset-form label { display: grid; gap: 5px; font-size: 13px; }
-.dataset-form select { width: 100%; }
+.form-dialog { width: min(430px, calc(100% - 32px)); padding: 20px; background: var(--surface); color: var(--ink); }
+.form-dialog::backdrop { background: #0006; }
+.form-dialog h2 { font-size: 16px; }
+.form-dialog-fields { display: grid; gap: 12px; margin-top: 16px; overflow-wrap: anywhere; }
+.form-dialog-fields label { display: grid; gap: 5px; font-size: 13px; }
+.form-dialog-fields select { width: 100%; }
 .dataset-hint { color: var(--muted); font-size: 12px; }
 .dataset-hint a { text-decoration: underline; }
-.dataset-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.form-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .dataset-danger { color: var(--notice-ink); border-color: var(--notice-border); }
 @media (max-width: 600px) {
   .dataset-search { flex: 1 0 100%; }

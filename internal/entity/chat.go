@@ -22,6 +22,7 @@ import "encoding/json"
 type Chat struct {
 	ID          string  `gorm:"column:id;primaryKey;size:32" json:"id"`
 	UserID      string  `gorm:"column:user_id;size:32;not null;default:'';index" json:"user_id"`
+	Permission  string  `gorm:"column:permission;size:16;not null;default:''" json:"permission"`
 	TenantID    string  `gorm:"column:tenant_id;size:32;not null;index" json:"tenant_id"`
 	Name        *string `gorm:"column:name;size:255;index" json:"name,omitempty"`
 	Description *string `gorm:"column:description;type:longtext" json:"description,omitempty"`

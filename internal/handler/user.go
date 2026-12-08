@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/engine/kvrocks"
+	permissionresponse "ragflow/internal/permission/response"
 	"ragflow/internal/server"
 	"ragflow/internal/server/local"
 	"time"
@@ -67,6 +68,54 @@ func setOAuthAuthCookie(c *gin.Context, token string) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   c.Request.TLS != nil,
 	})
+}
+
+// WorkspaceTeams returns the active workspace and the teams the user can switch to.
+func (h *UserHandler) WorkspaceTeams(c *gin.Context) {
+	currentID, teams, err := h.userService.WorkspaceTeams(c.Request.Context())
+	if err != nil {
+		code, responseErr := permissionresponse.Normalize(err)
+		common.RespondError(c, code, responseErr.Error())
+		return
+	}
+	common.RespondSuccess(c, gin.H{"current_id": currentID, "teams": teams}, "success")
+}
+
+// SwitchWorkspaceTeam updates the tenant context of the browser session.
+func (h *UserHandler) SwitchWorkspaceTeam(c *gin.Context) {
+	if c.GetBool("auth_via_api_token") {
+		common.Respond(c, http.StatusForbidden, common.CodeForbidden, nil, "A user session is required")
+		return
+	}
+	user, code, message := GetUser(c)
+	if code != common.CodeSuccess {
+		common.RespondError(c, code, message)
+		return
+	}
+	if user.AccessToken == nil {
+		common.Respond(c, http.StatusUnauthorized, common.CodeUnauthorized, nil, "A user session is required")
+		return
+	}
+
+	ctx := c.Request.Context()
+	tenantID := c.Param("tenant_id")
+	if err := h.userService.CheckWorkspaceTeam(ctx, tenantID); err != nil {
+		code, responseErr := permissionresponse.Normalize(err)
+		common.RespondError(c, code, responseErr.Error())
+		return
+	}
+	secretKey, err := server.GetSecretKey(ctx, kvrocks.Get())
+	if err != nil {
+		common.RespondError(c, common.CodeServerError, "Failed to read the signing key")
+		return
+	}
+	token, err := common.DumpAccessToken(*user.AccessToken, tenantID, secretKey)
+	if err != nil {
+		common.RespondError(c, common.CodeServerError, "Failed to generate auth token")
+		return
+	}
+	setOAuthAuthCookie(c, token)
+	common.RespondSuccess(c, nil, "success")
 }
 
 // Register user registration

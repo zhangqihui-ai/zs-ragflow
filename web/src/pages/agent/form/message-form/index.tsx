@@ -170,6 +170,11 @@ function MessageForm({ node }: INextOperatorForm) {
           label={t('flow.saveToMemory')}
           canvasID={canvasID}
         ></MemoriesFormField>
+        {sessionStorage.getItem('ragflow.activeWorkspaceType') === 'enterprise' && (
+          <p className="text-sm text-text-secondary">
+            {t('flow.enterpriseMemoryVisibility')}
+          </p>
+        )}
         <UserIdFormField></UserIdFormField>
       </FormWrapper>
     </Form>

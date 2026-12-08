@@ -1,16 +1,15 @@
-import { SunMoon } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { useTheme } from './theme';
 
 export function ThemeControl() {
-  const { preference, changeTheme } = useTheme();
+  const { theme, changeTheme } = useTheme();
+  const dark = theme === 'dark';
+  const label = dark ? '切换到浅色主题' : '切换到深色主题';
+  const Icon = dark ? Moon : Sun;
   return (
-    <label className="theme-control">
-      <SunMoon size={15} />
-      <select aria-label="外观主题" value={preference} onChange={(event) => changeTheme(event.target.value)}>
-        <option value="system">跟随系统</option>
-        <option value="light">浅色</option>
-        <option value="dark">深色</option>
-      </select>
-    </label>
+    <button type="button" className="icon-button" aria-label={label} title={label}
+      onClick={() => changeTheme(dark ? 'light' : 'dark')}>
+      <Icon size={17} aria-hidden="true" />
+    </button>
   );
 }

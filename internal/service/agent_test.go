@@ -959,7 +959,7 @@ func TestMergedAgentsRespectRequestedTimestamp(t *testing.T) {
 		{"default", nil, "new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, code, err := NewAgentService().mergeAgentsAndGroups(permission.WithIdentity(t.Context(), "user-1", ""), items, "", tc.terms, 1, 1)
+			resp, code, err := NewAgentService().mergeAgentsAndGroups(permission.WithIdentity(t.Context(), "user-1", ""), items, "", tc.terms, nil, 1, 1)
 			if err != nil || code != common.CodeSuccess || resp.Total != 2 || len(resp.Canvas) != 1 {
 				t.Fatalf("merge: response=%+v code=%v err=%v", resp, code, err)
 			}
@@ -2677,6 +2677,75 @@ func TestListAgents_MultiCategoryFilter(t *testing.T) {
 	}
 	if single.Total != 2 || len(single.Canvas) != 2 {
 		t.Fatalf("single-category filter returned total=%d rows=%d, want 2/2", single.Total, len(single.Canvas))
+	}
+}
+
+func TestAgentCompilationGroupsFollowCurrentWorkspace(t *testing.T) {
+	setupAgentSessionServiceTest(t)
+
+	joined := entity.TenantMembershipStatusJoined
+	for _, row := range []interface{}{
+		&entity.User{ID: "zqh", Nickname: "zhangqihui", Email: "zqh@example.test"},
+		&entity.User{ID: "creator", Nickname: "Creator", Email: "creator@example.test"},
+		&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise, Status: &joined},
+		&entity.UserTenant{ID: "team-member", UserID: "zqh", TenantID: "team", Role: "normal", Status: &joined},
+		&entity.UserTenant{ID: "team-owner", UserID: "creator", TenantID: "team", Role: "owner", Status: &joined},
+		&entity.CompilationTemplateGroup{ID: "personal-group", UserID: "zqh", TenantID: "zqh", Name: "Personal operator", Scope: "file"},
+	} {
+		if err := dao.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewAgentService()
+	personal := permission.WithIdentity(t.Context(), "zqh", "")
+	team := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "zqh", "team"), "team")
+
+	checkList := func(ctx context.Context, category string, owners []string, wantID string) {
+		t.Helper()
+		result, code, err := svc.ListAgents(ctx, "", 1, 30, nil, owners, category, "", nil)
+		if err != nil || code != common.CodeSuccess {
+			t.Fatalf("list %q in %q: code=%v err=%v", category, permission.TenantIDFromContext(ctx), code, err)
+		}
+		if wantID == "" {
+			if result.Total != 0 || len(result.Canvas) != 0 {
+				t.Fatalf("list %q = %+v, want empty", category, result)
+			}
+			return
+		}
+		if result.Total != 1 || len(result.Canvas) != 1 {
+			t.Fatalf("list %q = %+v, want %q", category, result, wantID)
+		}
+		var item struct{ ID string }
+		if err := json.Unmarshal(result.Canvas[0], &item); err != nil || item.ID != wantID {
+			t.Fatalf("list %q item = %+v, %v, want %q", category, item, err, wantID)
+		}
+	}
+
+	for _, category := range []string{"", CompilationTemplateGroupCategory} {
+		checkList(personal, category, nil, "personal-group")
+		checkList(team, category, nil, "")
+		filters, code, err := svc.ListAgentFilters(team, category)
+		if err != nil || code != common.CodeSuccess || filters.Total != 0 ||
+			len(filters.Filter.Owner) != 0 || len(filters.Filter.CanvasCategory) != 0 {
+			t.Fatalf("empty team filters %q = %+v, code=%v err=%v", category, filters, code, err)
+		}
+	}
+
+	if err := dao.DB.Create(&entity.CompilationTemplateGroup{
+		ID: "team-group", UserID: "creator", TenantID: "team", Name: "Team operator", Scope: "file",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, category := range []string{"", CompilationTemplateGroupCategory} {
+		checkList(team, category, nil, "team-group")
+		checkList(team, category, []string{"creator"}, "team-group")
+		checkList(team, category, []string{"zqh"}, "")
+		filters, code, err := svc.ListAgentFilters(team, category)
+		if err != nil || code != common.CodeSuccess || filters.Total != 1 ||
+			len(filters.Filter.Owner) != 1 || filters.Filter.Owner[0].ID != "creator" ||
+			filters.Filter.Owner[0].Count != 1 {
+			t.Fatalf("populated team filters %q = %+v, code=%v err=%v", category, filters, code, err)
+		}
 	}
 }
 

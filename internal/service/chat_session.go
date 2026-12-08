@@ -140,6 +140,16 @@ func (s *ChatSessionService) ListChatSessions(ctx context.Context, chatID, sessi
 		return nil, normalizedErr
 	}
 
+	if selected := permission.WorkspaceTeamFromContext(ctx); selected != "" {
+		tenant, err := dao.NewTenantDAO().GetByID(ctx, dao.DB, selected)
+		if err != nil {
+			return nil, err
+		}
+		if tenant.SharesResources() {
+			sessionUserID = permission.UserIDFromContext(ctx)
+		}
+	}
+
 	// List chat sessions
 	sessions, total, err := s.chatSessionDAO.ListByResourceIDs(ctx, dao.DB, chatID, nil, sessionID, name, sessionUserID, terms, page, pageSize, sessionHistoryOptions(options...))
 	if err != nil {
@@ -269,7 +279,7 @@ func (s *ChatSessionService) CreateSession(ctx context.Context, chatID string, r
 }
 
 // DeleteSessions delete a session in a dialog
-func (s *ChatSessionService) DeleteSessions(ctx context.Context, chatID string, req map[string]interface{}) (interface{}, string, common.ErrorCode, error) {
+func (s *ChatSessionService) DeleteSessions(ctx context.Context, chatID string, req map[string]interface{}, options ...dao.ConversationHistoryOptions) (interface{}, string, common.ErrorCode, error) {
 	if err := s.permissionChecker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chatID}, permission.OperationRead); err != nil {
 		code, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return nil, "", code, normalizedErr
@@ -302,7 +312,9 @@ func (s *ChatSessionService) DeleteSessions(ctx context.Context, chatID string, 
 			if len(sessionIDs) == 0 {
 				return map[string]interface{}{}, "success", common.CodeSuccess, nil
 			}
-			sessions, _, err := s.chatSessionDAO.ListByResourceIDs(ctx, dao.DB, chatID, sessionIDs, "", "", "", []dao.OrderTerm{{Column: "create_time", Desc: true}}, 0, -1, dao.ConversationHistoryOptions{NoHistory: true})
+			listOptions := sessionHistoryOptions(options...)
+			listOptions.NoHistory = true
+			sessions, _, err := s.chatSessionDAO.ListByResourceIDs(ctx, dao.DB, chatID, sessionIDs, "", "", "", []dao.OrderTerm{{Column: "create_time", Desc: true}}, 0, -1, listOptions)
 			if err != nil {
 				return nil, "", common.CodeServerError, err
 			}
@@ -324,7 +336,7 @@ func (s *ChatSessionService) DeleteSessions(ctx context.Context, chatID string, 
 	successCount := 0
 
 	for _, sid := range uniqueIDs {
-		session, err := s.chatSessionDAO.GetBySessionIDAndChatID(ctx, dao.DB, sid, chatID)
+		session, err := s.chatSessionDAO.GetBySessionIDAndChatID(ctx, dao.DB, sid, chatID, options...)
 		if err != nil {
 			errorsList = append(errorsList, fmt.Sprintf("The chat doesn't own the session %s", sid))
 			continue

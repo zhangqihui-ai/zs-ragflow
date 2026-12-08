@@ -132,6 +132,16 @@ func (s *MCPService) CreateMCPServer(ctx context.Context, req CreateMCPServerReq
 		code, normalized := permissionresponse.Normalize(err)
 		return nil, code, normalized
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if sharedWorkspace {
+		if err = permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			code, normalized := permissionresponse.Normalize(err)
+			return nil, code, normalized
+		}
+	}
 	if err := permission.NewDatabaseChecker(dao.DB).CheckFeature(ctx, "mcp", permission.ActionWrite); err != nil {
 		code, normalized := permissionresponse.Normalize(err)
 		return nil, code, normalized
@@ -176,6 +186,10 @@ func (s *MCPService) CreateMCPServer(ctx context.Context, req CreateMCPServerReq
 		return nil, common.CodeDataError, errors.New("failed to create MCP server")
 	}
 
+	publicVariables := MCPVariablesForResponse(server.Variables)
+	if sharedWorkspace {
+		publicVariables = workspaceMCPVariables(server.Variables)
+	}
 	return &CreateMCPServerResponse{
 		ID:          server.ID,
 		TenantID:    server.TenantID,
@@ -183,7 +197,7 @@ func (s *MCPService) CreateMCPServer(ctx context.Context, req CreateMCPServerReq
 		URL:         server.URL,
 		ServerType:  server.ServerType,
 		Description: server.Description,
-		Variables:   MCPVariablesForResponse(server.Variables),
+		Variables:   publicVariables,
 		Headers:     MCPHeadersForResponse(server.Headers),
 	}, common.CodeSuccess, nil
 }
@@ -278,11 +292,14 @@ func MCPHeadersForResponse(values entity.JSONMap) entity.JSONMap {
 }
 
 func restoreMCPMaskedCredentials(server *entity.MCPServer, url string, headers, variables entity.JSONMap) error {
-	if variables["authorization_token"] == maskedMCPSecret {
+	for key, variable := range variables {
+		if text, ok := variable.(string); !ok || text != maskedMCPSecret {
+			continue
+		}
 		if url != server.URL {
 			return fmt.Errorf("%w: provide explicit credentials when changing the MCP URL", ErrMCPInvalidURL)
 		}
-		variables["authorization_token"] = server.Variables["authorization_token"]
+		variables[key] = server.Variables[key]
 	}
 	for key, value := range headers {
 		if value == maskedMCPSecret {
@@ -386,7 +403,29 @@ func (s *MCPService) GetMCPServer(ctx context.Context, mcpID string) (*entity.MC
 		code, normalized := permissionresponse.NormalizeHidden(permission.ErrResourceNotFound)
 		return nil, code, normalized
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, server.TenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
+	if sharedWorkspace {
+		server.Variables = workspaceMCPVariables(server.Variables)
+		server.Headers = MCPHeadersForResponse(server.Headers)
+	}
 	return server, common.CodeSuccess, nil
+}
+
+func workspaceMCPVariables(variables entity.JSONMap) entity.JSONMap {
+	masked := make(entity.JSONMap, len(variables))
+	for key, value := range variables {
+		if key == "tools" {
+			masked[key] = value
+		} else if text, ok := value.(string); value != nil && (!ok || text != "") {
+			masked[key] = maskedMCPSecret
+		} else {
+			masked[key] = value
+		}
+	}
+	return masked
 }
 
 func (s *MCPService) ExportMCPServer(ctx context.Context, mcpID string) (*ExportMCPServerResponse, common.ErrorCode, error) {
@@ -604,15 +643,19 @@ func (s *MCPService) ListMCPServers(ctx context.Context, requestedTenantID strin
 			permissionMasks[ref.ID] = access.PermissionMask
 		}
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, common.CodeServerError, err
+	}
 	items := make([]*MCPServerListItem, 0, len(servers))
 	for _, server := range servers {
 		permissionMask, ok := permissionMasks[server.ID]
 		if !ok {
 			continue
 		}
-		variables := server.Variables
-		if variables == nil {
-			variables = entity.JSONMap{}
+		variables := MCPVariablesForResponse(server.Variables)
+		if sharedWorkspace {
+			variables = workspaceMCPVariables(server.Variables)
 		}
 		items = append(items, &MCPServerListItem{
 			ID:                 server.ID,
@@ -620,7 +663,7 @@ func (s *MCPService) ListMCPServers(ctx context.Context, requestedTenantID strin
 			ServerType:         server.ServerType,
 			URL:                server.URL,
 			Description:        server.Description,
-			Variables:          MCPVariablesForResponse(variables),
+			Variables:          variables,
 			CreateDate:         formatMCPServerDate(server.CreateDate),
 			UpdateDate:         formatMCPServerDate(server.UpdateDate),
 			OperatorPermission: permissionMask,

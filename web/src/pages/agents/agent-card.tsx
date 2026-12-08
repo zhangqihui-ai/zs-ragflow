@@ -108,6 +108,7 @@ export function AgentCard({
   showPrivilegeModal,
 }: DatasetCardProps) {
   const { navigateToAgent } = useNavigatePage();
+  const isPipeline = data.canvas_category === AgentCategory.DataflowCanvas;
 
   return (
     <HomeCard
@@ -127,7 +128,7 @@ export function AgentCard({
           <MoreButton />
         </AgentDropdown>
       }
-      sharedBadge={<SharedBadge>{data.nickname}</SharedBadge>}
+      sharedBadge={data.nickname ? <SharedBadge wrap={isPipeline}>{data.nickname}</SharedBadge> : undefined}
       onClick={
         // data.canvas_category === AgentCategory.DataflowCanvas
         //   ? navigateToDataflow(data.id)
@@ -137,6 +138,7 @@ export function AgentCard({
       icon={<AgentTypeIcon data={data} />}
       extra={<AgentTags tags={data.tags} />}
       showReleaseTime
+      stackMetadata={isPipeline}
     />
   );
 }

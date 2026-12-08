@@ -2,6 +2,7 @@ import { ChatReasoningLevel } from '@/constants/chat';
 import { useSetModalState } from '@/hooks/common-hooks';
 import { useCreateChat } from '@/hooks/use-chat-request';
 import { useFetchDefaultModelDictionary } from '@/hooks/use-llm-request';
+import type { ChatPermission } from '@/interfaces/database/chat';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -50,8 +51,8 @@ export const useCreateChatDialog = () => {
   );
 
   const onCreateChatOk = useCallback(
-    async (name: string) => {
-      const ret = await createChat({ ...InitialData, name });
+    async (name: string, permission: ChatPermission = 'me') => {
+      const ret = await createChat({ ...InitialData, name, permission });
       if (ret === 0) {
         hideCreateChatModal();
       }

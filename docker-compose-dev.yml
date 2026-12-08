@@ -122,8 +122,6 @@ services:
       DEV_API_TARGET: http://backend:9380/
       DEV_ADMIN_TARGET: http://backend:9381/
       DEV_USE_POLLING: "true"
-      VITE_LEGACY_WEB_PORT: "${DEV_WEB_PORT:-9222}"
-      VITE_LEGACY_WEB_ORIGIN: "${VITE_LEGACY_WEB_ORIGIN:-}"
       NODE_OPTIONS: --max-old-space-size=4096
     command:
       - sh

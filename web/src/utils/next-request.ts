@@ -114,6 +114,8 @@ request.interceptors.request.use(
     // Skip token if explicitly requested
     if (!(newConfig as any).skipToken) {
       newConfig.headers.set(Authorization, getAuthorization());
+      const workspace = sessionStorage.getItem('ragflow.activeWorkspace');
+      if (workspace) newConfig.headers.set('X-RAGFlow-Workspace', workspace);
     }
 
     return newConfig;

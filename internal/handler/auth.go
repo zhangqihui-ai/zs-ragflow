@@ -247,6 +247,19 @@ func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		expectedWorkspaceID := c.GetHeader("X-RAGFlow-Workspace")
+		activeWorkspaceID := identity.TenantID
+		if activeWorkspaceID == "" {
+			activeWorkspaceID = identity.User.ID
+		}
+		switch c.Request.Method {
+		case http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete:
+			if expectedWorkspaceID != "" && expectedWorkspaceID != activeWorkspaceID {
+				common.RespondError(c, common.CodeConflict, "The active workspace changed. Reload this page before editing.")
+				c.Abort()
+				return
+			}
+		}
 		setAuthIdentity(c, identity)
 		c.Set("email", identity.User.Email)
 		c.Set("auth_via_api_token", authViaAPIToken)
@@ -258,5 +271,9 @@ func setAuthIdentity(c *gin.Context, identity *service.AuthIdentity) {
 	c.Set("user", identity.User)
 	c.Set("user_id", identity.User.ID)
 	c.Set("tenant_id", identity.TenantID)
-	c.Request = c.Request.WithContext(permission.WithIdentity(c.Request.Context(), identity.User.ID, identity.TenantID))
+	ctx := permission.WithIdentity(c.Request.Context(), identity.User.ID, identity.TenantID)
+	if identity.WorkspaceTeamID != "" {
+		ctx = permission.WithWorkspaceTeam(ctx, identity.WorkspaceTeamID)
+	}
+	c.Request = c.Request.WithContext(ctx)
 }

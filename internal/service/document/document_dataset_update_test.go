@@ -485,6 +485,9 @@ func TestBatchUpdateDocumentStatusReturnsPermissionErrorWhenAllDenied(t *testing
 		t.Fatalf("make dataset private: %v", err)
 	}
 	insertTestDoc(t, "doc-1", "kb-1", 0, 0)
+	if err := db.Model(&entity.Document{}).Where("id = ?", "doc-1").Update("created_by", "member").Error; err != nil {
+		t.Fatalf("set document uploader: %v", err)
+	}
 	valid := string(entity.StatusValid)
 	if err := db.Create(&entity.UserTenant{
 		ID: "member-tenant-1", UserID: "member", TenantID: "tenant-1", Role: "normal", Status: &valid,
@@ -514,27 +517,17 @@ func TestBatchUpdateDocumentStatusRetainsPartialFailure(t *testing.T) {
 		t.Fatalf("make dataset private: %v", err)
 	}
 	insertTestDoc(t, "owner-doc", "kb-1", 0, 0)
-	insertTestDoc(t, "member-doc", "kb-1", 0, 0)
-	if err := db.Model(&entity.Document{}).Where("id = ?", "member-doc").Update("created_by", "member").Error; err != nil {
-		t.Fatalf("make one document member-owned: %v", err)
-	}
-	valid := string(entity.StatusValid)
-	if err := db.Create(&entity.UserTenant{
-		ID: "member-tenant-1", UserID: "member", TenantID: "tenant-1", Role: "normal", Status: &valid,
-	}).Error; err != nil {
-		t.Fatalf("create tenant member: %v", err)
-	}
-	if err := testsupport.PrepareEnterprisePermissionFixture(db, "tenant-1", "user-1", "member"); err != nil {
-		t.Fatalf("prepare document status permission fixture: %v", err)
-	}
 
 	svc := testDocumentService(t)
-	ctx := documentTestActorContext(t.Context(), "member", "tenant-1")
-	_, code, err := svc.BatchUpdateDocumentStatus(ctx, "kb-1", "1", []string{"member-doc", "owner-doc"})
+	ctx := documentTestActorContext(t.Context(), "user-1", "tenant-1")
+	result, code, err := svc.BatchUpdateDocumentStatus(ctx, "kb-1", "1", []string{"owner-doc", "missing-doc"})
 	if err == nil {
 		t.Fatal("expected a partial failure")
 	}
 	if code != common.CodeServerError || err.Error() != "partial failure" {
 		t.Fatalf("result code/error = %d/%v, want partial failure", code, err)
+	}
+	if !reflect.DeepEqual(result["owner-doc"], map[string]string{"status": "1"}) {
+		t.Fatalf("accessible document result = %#v", result["owner-doc"])
 	}
 }

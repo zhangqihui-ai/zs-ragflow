@@ -62,3 +62,10 @@ func ValidateAliasRunes(alias string, max int) error {
 	}
 	return ValidateNameRunes(alias, max)
 }
+
+// PersonalWorkspaceName builds the default display name for a personal workspace.
+func PersonalWorkspaceName(username string) string {
+	const suffix = "个人空间"
+	name := []rune(strings.TrimSpace(username))
+	return string(name[:min(len(name), TenantNameLimit-utf8.RuneCountInString(suffix))]) + suffix
+}

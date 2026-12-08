@@ -57,12 +57,24 @@ func (dao *TenantModelProviderDAO) GetByTenantIDAndUserIDAndProviderName(ctx con
 	return &provider, nil
 }
 
-// ListByTenantIDAndUserID returns one user's provider configurations in a tenant.
+// GetByTenantIDAndProviderName looks up a provider in the workspace catalog.
+func (dao *TenantModelProviderDAO) GetByTenantIDAndProviderName(ctx context.Context, db *gorm.DB, tenantID, providerName string) (*entity.TenantModelProvider, error) {
+	var provider entity.TenantModelProvider
+	err := db.WithContext(ctx).Where("tenant_id = ? AND LOWER(provider_name) = LOWER(?)", tenantID, providerName).Take(&provider).Error
+	if err != nil {
+		return nil, err
+	}
+	return &provider, nil
+}
+
+// ListByTenantIDAndUserID returns provider configurations, optionally filtered by creator.
 func (dao *TenantModelProviderDAO) ListByTenantIDAndUserID(ctx context.Context, db *gorm.DB, tenantID, userID string) ([]*entity.TenantModelProvider, error) {
 	var providers []*entity.TenantModelProvider
-	err := db.WithContext(ctx).
-		Where("tenant_id = ? AND user_id = ?", tenantID, userID).
-		Find(&providers).Error
+	query := db.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	if userID != "" {
+		query = query.Where("user_id = ?", userID)
+	}
+	err := query.Order("id").Find(&providers).Error
 	return providers, err
 }
 

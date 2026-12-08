@@ -20,6 +20,7 @@ export interface IMcpServerInfo {
 
 export interface PublishedMcpEndpoint {
   name: string;
+  label?: string;
   path: string;
   tools: { name: string; description?: string }[];
 }

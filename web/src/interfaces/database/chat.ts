@@ -85,7 +85,11 @@ export interface Variable {
   model_type?: string;
 }
 
+export type ChatPermission = 'me' | 'team';
+
 export interface IDialog {
+  permission?: ChatPermission | '';
+  user_id?: string;
   create_date: string;
   create_time: number;
   description: string;

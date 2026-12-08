@@ -61,7 +61,7 @@ export function usePublishedMcpEndpoints() {
   return useQuery({
     queryKey: McpKeys.publishedEndpoints(),
     queryFn: ({ signal }) => listPublishedMcpEndpoints(signal),
-    staleTime: 60_000,
+    gcTime: 0,
     retry: false,
   });
 }

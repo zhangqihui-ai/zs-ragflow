@@ -25,11 +25,20 @@ func (s *ChatService) ChatMCPPublication(ctx context.Context, chatID string) (bo
 
 // SetChatMCPPublication changes one assistant's publication independently of its settings.
 func (s *ChatService) SetChatMCPPublication(ctx context.Context, chatID string, published bool) (bool, error) {
-	if _, err := s.getChatForOperation(ctx, chatID, permission.OperationUpdate); err != nil {
+	chat, err := s.getChatForOperation(ctx, chatID, permission.OperationUpdate)
+	if err != nil {
 		return false, err
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, chat.TenantID)
+	if err != nil {
+		return false, err
+	}
+	if sharedWorkspace {
+		if err = permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, chat.TenantID, permission.TenantAdmin); err != nil {
+			return false, err
+		}
+	}
 	query := dao.DB.WithContext(ctx).Model(&entity.Chat{}).Where("id = ? AND status = ?", chatID, string(entity.StatusValid))
-	var err error
 	if published {
 		err = query.Where("mcp_publication_id IS NULL").UpdateColumn("mcp_publication_id", common.GenerateToken()).Error
 	} else {
@@ -39,6 +48,32 @@ func (s *ChatService) SetChatMCPPublication(ctx context.Context, chatID string, 
 		return false, err
 	}
 	return s.ChatMCPPublication(ctx, chatID)
+}
+
+type PublishedChatAssistant struct {
+	ID          string
+	Name        string
+	Description string
+}
+
+// ListPublishedChatAssistants finds active publications the caller can invoke.
+func (s *ChatService) ListPublishedChatAssistants(ctx context.Context) ([]PublishedChatAssistant, error) {
+	scope, err := s.permissionChecker.Scope(ctx, permission.ScopeQuery{
+		Kind: permission.ResourceKindChat, Operation: permission.OperationRun,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(scope.ResourceIDs) == 0 {
+		return nil, nil
+	}
+	query := dao.DB.WithContext(ctx).Model(&entity.Chat{}).
+		Select("dialog.id, dialog.name, dialog.description").
+		Where("dialog.id IN ? AND dialog.status = ? AND dialog.mcp_publication_id IS NOT NULL", scope.ResourceIDs, string(entity.StatusValid)).
+		Order("dialog.create_time DESC, dialog.id")
+	var assistants []PublishedChatAssistant
+	err = query.Scan(&assistants).Error
+	return assistants, err
 }
 
 // PublishedChatMCP describes an assistant and the caller's conversation scope.

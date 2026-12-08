@@ -230,6 +230,15 @@ func (s *CompilationTemplateGroupService) DeleteGroup(ctx context.Context, group
 	if tenantID == "" {
 		tenantID = userID
 	}
+	sharedWorkspace, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	if sharedWorkspace {
+		if err = permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			return false, err
+		}
+	}
 	existing, err := s.groupDAO.GetSaved(ctx, dao.DB, tenantID, groupID)
 	if err != nil {
 		return false, err

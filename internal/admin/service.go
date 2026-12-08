@@ -40,7 +40,6 @@ import (
 	"ragflow/internal/server"
 	servicepkg "ragflow/internal/service"
 	"ragflow/internal/storage"
-	"ragflow/internal/utility"
 	"regexp"
 	"strings"
 	"time"
@@ -216,8 +215,7 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 	}
 
 	// 2. Create tenant (tenant_id = user_id)
-	// tenant name = nickname + "'s Kingdom" (same as Python)
-	tenantName := utility.TruncateRunes(user.Nickname+"'s Kingdom", common.TenantNameLimit)
+	tenantName := common.PersonalWorkspaceName(strings.SplitN(username, "@", 2)[0])
 
 	// Get default model IDs from config
 	cfg := server.GetConfig()
@@ -244,11 +242,12 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 
 	tenantStatus := "1"
 	tenant := &entity.Tenant{
-		ID:        userID,
-		Name:      &tenantName,
-		ParserIDs: parserIDs,
-		Credit:    512,
-		Status:    &tenantStatus,
+		ID:            userID,
+		Name:          &tenantName,
+		WorkspaceType: entity.WorkspacePersonal,
+		ParserIDs:     parserIDs,
+		Credit:        512,
+		Status:        &tenantStatus,
 	}
 	if err = dao.ApplyDefaultTenantInviteEnabled(ctx, tx, tenant); err != nil {
 		rollbackTx()
@@ -1550,11 +1549,12 @@ func (s *Service) InitDefaultAdmin() error {
 func (s *Service) addTenantForAdmin(userID, nickname string) error {
 	status := "1"
 	role := "owner"
-	tenantName := utility.TruncateRunes(nickname+"'s Kingdom", common.TenantNameLimit)
+	tenantName := common.PersonalWorkspaceName(nickname)
 
 	tenant := &entity.Tenant{
-		ID:   userID,
-		Name: &tenantName,
+		ID:            userID,
+		Name:          &tenantName,
+		WorkspaceType: entity.WorkspacePersonal,
 	}
 	if err := dao.ApplyDefaultTenantInviteEnabled(context.Background(), dao.DB, tenant); err != nil {
 		return fmt.Errorf("failed to initialize tenant invitation setting: %w", err)

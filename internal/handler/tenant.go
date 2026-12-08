@@ -309,7 +309,7 @@ func (h *TenantHandler) DeleteChunkStore(c *gin.Context) {
 	common.RespondSuccess(c, nil, "success")
 }
 
-// ListTenantMembers lists all non-owner members of a tenant.
+// ListTenantMembers lists members of a tenant.
 // @Summary List tenant members
 // @Tags tenants
 // @Param tenant_id path string true "Tenant ID"
@@ -326,6 +326,21 @@ func (h *TenantHandler) ListTenantMembers(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	query := c.Request.URL.Query()
+	if query.Has("page") || query.Has("page_size") || query.Has("keywords") || query.Has("department_id") {
+		page, size, err := common.ParsePagination(query)
+		if err != nil {
+			common.RespondError(c, common.CodeBadRequest, err.Error())
+			return
+		}
+		members, total, err := h.tenantService.ListWorkspaceMembers(ctx, tenantID, c.Query("keywords"), c.Query("department_id"), page, size)
+		if err != nil {
+			respondWorkspace(c, nil, err)
+			return
+		}
+		common.RespondSuccessList(c, members, "success", total)
+		return
+	}
 	members, code, err := h.tenantService.ListMembers(ctx, tenantID)
 	if err != nil {
 		common.RespondError(c, code, err.Error())

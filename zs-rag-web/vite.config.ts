@@ -183,7 +183,7 @@ function compilationWorkspace(): Plugin {
   const pipelineCompilationForm = resolve(original, 'src/pages/agent/form/compilation-form/index.tsx');
   const pipelineCompilationSelect = resolve(root, 'src/settings/pipeline-compilation-select.tsx');
   const chats = resolve(original, 'src/pages/next-chats/index.tsx');
-  const chatRequests = resolve(original, 'src/hooks/use-chat-request.ts');
+  const chatGroups = resolve(root, 'src/settings/chat-groups.tsx');
   const searches = resolve(original, 'src/pages/next-searches/index.tsx');
   const searchRequests = resolve(original, 'src/pages/next-searches/hooks.ts');
   const filter = resolve(root, 'src/settings/compilation-filter.tsx');
@@ -301,19 +301,14 @@ const SelectedTemplateIndex = 0;`)
           .replace('owner_ids: filterValue.owner,', 'owner_ids: searchOwner ? [searchOwner] : filterValue.owner,');
       }
       if (id === chats) {
-        return `import { ChatOwnerFilter } from ${JSON.stringify(pipelineFilter)};\n`
+        return `import { ChatGroups, PersonalChatHeading } from ${JSON.stringify(chatGroups)};\n`
           + source
+            .replace("import { CardContainer } from '@/components/card-container';\n", '')
+            .replace('<CardContainer className="flex-1 overflow-auto px-5">\n                {data?.chats.map((x) => (', '<ChatGroups chats={data.chats} renderChat={(x) => (')
+            .replace('                ))}\n              </CardContainer>', '                )} />')
             .replace("import { Spin } from '@/components/ui/spin';\n", '')
-            .replace('title={t(\'chat.chatApps\')}\n              icon="chats"', 'leftPanel={<ChatOwnerFilter />}')
-            .replace(/\{loading && !data\?\.chats\?\.length \? \([\s\S]*?\) : data/, "{loading && !data?.chats?.length && !searchParams.has('chat_owner') ? null : data")
-            .replace('data?.chats?.length || searchString ?', 'data?.chats?.length || searchString || searchParams.has(\'chat_owner\') ?')
-            .replace('data-testid="chats-list"\n        >\n          <EmptyAppCard', 'data-testid="chats-list"\n        >\n          <div className="absolute left-5 top-4"><ChatOwnerFilter /></div>\n          <EmptyAppCard');
-      }
-      if (id === chatRequests) {
-        return source
-          .replace('export const useFetchChatList = () => {', "export const useFetchChatList = () => {\n  const [searchParams] = useSearchParams();\n  const chatOwner = searchParams.get('chat_owner');")
-          .replace('        debouncedSearchString,\n        filterValue,', '        debouncedSearchString,\n        chatOwner,\n        filterValue,')
-          .replace('owner_ids: filterValue.owner,', 'owner_ids: chatOwner ? [chatOwner] : filterValue.owner,');
+            .replace('title={t(\'chat.chatApps\')}\n              icon="chats"', 'leftPanel={<PersonalChatHeading />}')
+            .replace(/\{loading && !data\?\.chats\?\.length \? \([\s\S]*?\) : data/, '{loading && !data?.chats?.length ? null : data');
       }
       if (id === homeCard) {
         return source

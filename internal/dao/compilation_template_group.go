@@ -52,14 +52,16 @@ func (dao *CompilationTemplateGroupDAO) ListSaved(ctx context.Context, db *gorm.
 	return groups, nil
 }
 
-// CountSavedByTenant counts the tenant's own valid groups, mirroring the
-// group_count query in Python get_owner_filter / get_category_filter.
-func (dao *CompilationTemplateGroupDAO) CountSavedByTenant(ctx context.Context, db *gorm.DB, tenantID string) (int64, error) {
-	var count int64
+// ListOwnerFilters counts saved groups by creator in the given workspace.
+func (dao *CompilationTemplateGroupDAO) ListOwnerFilters(ctx context.Context, db *gorm.DB, tenantID string) ([]*OwnerFilterItem, error) {
+	const creator = "COALESCE(NULLIF(compilation_template_group.user_id, ''), compilation_template_group.tenant_id)"
+	var owners []*OwnerFilterItem
 	err := db.WithContext(ctx).Model(&entity.CompilationTemplateGroup{}).
-		Where("tenant_id = ? AND status = ?", tenantID, string(entity.StatusValid)).
-		Count(&count).Error
-	return count, err
+		Select(creator+" AS id, user.nickname AS label, COUNT(compilation_template_group.id) AS count").
+		Joins("LEFT JOIN user ON user.id = "+creator).
+		Where("compilation_template_group.tenant_id = ? AND compilation_template_group.status = ?", tenantID, string(entity.StatusValid)).
+		Group(creator + ", user.nickname").Order("id").Scan(&owners).Error
+	return owners, err
 }
 
 // GetSaved returns a single valid group for the tenant, or nil.

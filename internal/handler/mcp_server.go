@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -196,10 +197,26 @@ func (h *MCPServerHandler) ChatMCPPublication(c *gin.Context) {
 
 // ListPublishedEndpoints describes the MCP endpoints available to API clients.
 func (h *MCPServerHandler) ListPublishedEndpoints(c *gin.Context) {
-	common.RespondSuccess(c, []gin.H{
+	c.Header("Cache-Control", "no-store")
+	assistants, err := h.chats.ListPublishedChatAssistants(c.Request.Context())
+	if err != nil {
+		code, normalizedErr := permissionresponse.Normalize(err)
+		common.RespondError(c, code, normalizedErr.Error())
+		return
+	}
+	endpoints := []gin.H{
 		{"name": "zs-rag", "path": "/api/v1/mcp", "tools": mcp.PublishedTools(false)},
 		{"name": "zs-rag-chat", "path": "/api/v1/mcp/chat", "tools": mcp.PublishedTools(true)},
-	}, "success")
+	}
+	for _, assistant := range assistants {
+		endpoints = append(endpoints, gin.H{
+			"name":  "zs-rag-chat-" + assistant.ID,
+			"label": strings.TrimSpace(assistant.Name),
+			"path":  "/api/v1/mcp/chat/" + url.PathEscape(assistant.ID),
+			"tools": []any{mcp.PublishedAssistantTool(assistant.Name, assistant.Description)},
+		})
+	}
+	common.RespondSuccess(c, endpoints, "success")
 }
 
 func (h *MCPServerHandler) handleAPI(c *gin.Context, opts mcp.Options) {

@@ -577,17 +577,25 @@ func (s *databaseSource) ListResourceRefs(ctx context.Context, kind ResourceKind
 		if parent.ID != "" || parent.Kind != "" {
 			return nil, fmt.Errorf("%w: search apps cannot have a parent scope", ErrInvalidPermission)
 		}
-		if err := s.db.WithContext(ctx).Model(&entity.Search{}).
-			Where("status = ? AND created_by = ?", string(entity.StatusValid), userID).
-			Pluck("id", &ids).Error; err != nil {
+		query := s.db.WithContext(ctx).Model(&entity.Search{}).Where("status = ?", string(entity.StatusValid))
+		if selected := WorkspaceTeamFromContext(ctx); selected != "" {
+			query = query.Where("tenant_id = ?", selected)
+		} else {
+			query = query.Where("created_by = ?", userID)
+		}
+		if err := query.Pluck("id", &ids).Error; err != nil {
 			return nil, err
 		}
 	case ResourceKindChat:
 		if parent.ID != "" || parent.Kind != "" {
 			return nil, fmt.Errorf("%w: chats cannot have a parent scope", ErrInvalidPermission)
 		}
+		tenantID := WorkspaceTeamFromContext(ctx)
+		if tenantID == "" {
+			tenantID = userID
+		}
 		if err := s.db.WithContext(ctx).Model(&entity.Chat{}).
-			Where("tenant_id = ? AND status = ?", userID, string(entity.StatusValid)).
+			Where("tenant_id = ? AND status = ?", tenantID, string(entity.StatusValid)).
 			Pluck("id", &ids).Error; err != nil {
 			return nil, err
 		}
@@ -1058,6 +1066,9 @@ func datasetResource(dataset *entity.Knowledgebase, ownerIDsByTenant map[string]
 	case string(entity.TenantPermissionTeam):
 		visibility = VisibilityTenant
 	}
+	if visibility == VisibilityPrivate {
+		ownerUserID = dataset.CreatedBy
+	}
 	return Resource{
 		Ref:               ResourceRef{Kind: ResourceKindDataset, ID: dataset.ID},
 		TenantID:          dataset.TenantID,
@@ -1073,11 +1084,15 @@ func datasetResource(dataset *entity.Knowledgebase, ownerIDsByTenant map[string]
 
 func documentResource(document *entity.Document, dataset *entity.Knowledgebase, ownerIDsByTenant map[string]string) Resource {
 	datasetAccess := datasetResource(dataset, ownerIDsByTenant)
+	ownerUserID := document.CreatedBy
+	if datasetAccess.Visibility == VisibilityPrivate {
+		ownerUserID = datasetAccess.OwnerUserID
+	}
 	return Resource{
 		Ref:               ResourceRef{Kind: ResourceKindDocument, ID: document.ID},
 		TenantID:          datasetAccess.TenantID,
 		CreatedBy:         document.CreatedBy,
-		OwnerUserID:       document.CreatedBy,
+		OwnerUserID:       ownerUserID,
 		Visibility:        datasetAccess.Visibility,
 		TenantRequirement: datasetAccess.TenantRequirement,
 		OwnerOperations:   datasetAccess.OwnerOperations,
@@ -1137,13 +1152,27 @@ func memoryResource(memory *entity.Memory) Resource {
 }
 
 func chatResource(chat *entity.Chat) Resource {
+	owner := chat.TenantID
+	visibility := VisibilityTenant
+	requirement := TenantOwner
+	tenantOperations := []Operation{}
+	switch chat.Permission {
+	case string(entity.TenantPermissionMe):
+		owner, visibility = chat.UserID, VisibilityPrivate
+	case string(entity.TenantPermissionTeam):
+		requirement = TenantMember
+		tenantOperations = []Operation{OperationRead, OperationCreate, OperationUpdate, OperationRun, OperationUse}
+	}
 	return Resource{
-		Ref:             ResourceRef{Kind: ResourceKindChat, ID: chat.ID},
-		TenantID:        chat.TenantID,
-		OwnerUserID:     chat.TenantID,
-		Visibility:      VisibilityPrivate,
-		OwnerOperations: []Operation{OperationRead, OperationCreate, OperationUpdate, OperationDelete, OperationRun, OperationUse},
-		Active:          chat.Status != nil && *chat.Status == string(entity.StatusValid),
+		Ref:               ResourceRef{Kind: ResourceKindChat, ID: chat.ID},
+		TenantID:          chat.TenantID,
+		CreatedBy:         chat.UserID,
+		OwnerUserID:       owner,
+		Visibility:        visibility,
+		TenantRequirement: requirement,
+		OwnerOperations:   []Operation{OperationRead, OperationCreate, OperationUpdate, OperationDelete, OperationRun, OperationUse},
+		TenantOperations:  tenantOperations,
+		Active:            chat.Status != nil && *chat.Status == string(entity.StatusValid),
 	}
 }
 
@@ -1164,12 +1193,16 @@ func chatSessionResource(session *entity.ChatSession, chat *entity.Chat) Resourc
 	if session.UserID != nil {
 		createdBy = *session.UserID
 	}
+	owner, visibility := chat.TenantID, VisibilityTenant
+	if chat.Permission == string(entity.TenantPermissionMe) {
+		owner, visibility = chat.UserID, VisibilityPrivate
+	}
 	return Resource{
 		Ref:               ResourceRef{Kind: ResourceKindChatSession, ID: session.ID},
 		TenantID:          chat.TenantID,
 		CreatedBy:         createdBy,
-		OwnerUserID:       chat.TenantID,
-		Visibility:        VisibilityTenant,
+		OwnerUserID:       owner,
+		Visibility:        visibility,
 		TenantRequirement: TenantMember,
 		OwnerOperations:   []Operation{OperationRead, OperationUpdate, OperationDelete, OperationRun, OperationUse},
 		TenantOperations:  []Operation{OperationRead},

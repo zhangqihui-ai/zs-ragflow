@@ -1,7 +1,6 @@
 export const settingsPages = [
   { id: 'data-source', label: '数据源' },
   { id: 'chat-channel', label: '聊天渠道' },
-  { id: 'mcp', label: 'MCP' },
   { id: 'profile', label: '概要' },
   { id: 'api', label: 'API' },
 ] as const;
@@ -12,7 +11,8 @@ export const dataSourceDetail = settingsPath + '/data-source/data-source-detail-
 
 export const managementPages = [
   { id: 'model', label: '模型管理' },
-  { id: 'team', label: '团队' },
+  { id: 'mcp', label: 'MCP' },
+  { id: 'team', label: '团队空间' },
 ] as const;
 
 export function managementPage(path: string) {

@@ -25,7 +25,11 @@ export function clearSession(authorization: string) {
 
 export async function apiEnvelope<T>(path: string, options: RequestInit = {}, authorization?: string) {
   const headers = new Headers(options.headers);
-  if (authorization) headers.set('Authorization', authorization);
+  if (authorization) {
+    headers.set('Authorization', authorization);
+    const workspace = sessionStorage.getItem('ragflow.activeWorkspace');
+    if (workspace && !path.endsWith('/switch')) headers.set('X-RAGFlow-Workspace', workspace);
+  }
   if (options.body) headers.set('Content-Type', 'application/json');
 
   const response = await fetch(path, { ...options, headers, cache: 'no-store' });
@@ -33,7 +37,7 @@ export async function apiEnvelope<T>(path: string, options: RequestInit = {}, au
   if (response.status === 403) throw new ApiError(403, '当前账户没有访问权限。');
   if (!response.ok) throw new ApiError(response.status, '服务暂时不可用，请重试。');
 
-  const body: { code: number; message?: string; data: T; total_datasets?: number } = await response.json();
+  const body: { code: number; message?: string; data: T; total?: number; total_datasets?: number } = await response.json();
   if (body.code !== 0) throw new ApiError(response.status, body.message || '请求失败，请重试。');
   return body;
 }

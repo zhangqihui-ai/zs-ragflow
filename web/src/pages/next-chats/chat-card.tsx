@@ -4,16 +4,16 @@ import { SharedBadge } from '@/components/shared-badge';
 import { useNavigatePage } from '@/hooks/logic-hooks/navigate-hooks';
 import { IDialog } from '@/interfaces/database/chat';
 import { ChatDropdown } from './chat-dropdown';
-import { useRenameChat } from './hooks/use-rename-chat';
+import { useEditChat } from './hooks/use-edit-chat';
 
 export type IProps = {
   data: IDialog;
   showPrivilegeModal(): void;
-} & Pick<ReturnType<typeof useRenameChat>, 'showChatRenameModal'>;
+} & Pick<ReturnType<typeof useEditChat>, 'showChatEditModal'>;
 
 export function ChatCard({
   data,
-  showChatRenameModal,
+  showChatEditModal,
   showPrivilegeModal,
 }: IProps) {
   const { navigateToChat } = useNavigatePage();
@@ -29,7 +29,7 @@ export function ChatCard({
       moreDropdown={
         <ChatDropdown
           chat={data}
-          showChatRenameModal={showChatRenameModal}
+          showChatEditModal={showChatEditModal}
           showPrivilegeModal={showPrivilegeModal}
         >
           <MoreButton></MoreButton>

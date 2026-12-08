@@ -11,25 +11,21 @@ export function pipelineOwner(search: URLSearchParams) {
 }
 
 export function PipelineOwnerFilter() {
-  return <OwnerFilter param="pipeline_owner" resource="数据管道" />;
-}
-
-export function ChatOwnerFilter() {
-  return <OwnerFilter param="chat_owner" resource="聊天" />;
+  return <OwnerFilter param="pipeline_owner" labelSuffix="可修改的数据管道" />;
 }
 
 export function SearchOwnerFilter() {
-  return <OwnerFilter param="search_owner" resource="搜索" />;
+  return <OwnerFilter param="search_owner" labelSuffix="创建的搜索" />;
 }
 
-function useOwnerLabel(resource: string) {
+function useOwnerLabel(labelSuffix: string) {
   const { data: { id, nickname, email } } = useFetchUserInfo();
   const name = nickname || email;
-  return { id, label: id && name ? `${name} 创建的${resource}` : '' };
+  return { id, label: id && name ? `${name} ${labelSuffix}` : '' };
 }
 
 export function CompilationOwnerHeading() {
-  const { label } = useOwnerLabel('编译算子');
+  const { label } = useOwnerLabel('可修改的编译算子');
   if (!label) return null;
   return (
     <div className="compilation-filter workspace-owner-filter">
@@ -38,9 +34,9 @@ export function CompilationOwnerHeading() {
   );
 }
 
-function OwnerFilter({ param, resource }: { param: string; resource: string }) {
+function OwnerFilter({ param, labelSuffix }: { param: string; labelSuffix: string }) {
   const [search, setSearch] = useSearchParams();
-  const { id, label } = useOwnerLabel(resource);
+  const { id, label } = useOwnerLabel(labelSuffix);
   if (!id || !label) return null;
   const selected = search.get(param) === id;
   return (

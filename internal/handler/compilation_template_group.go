@@ -65,6 +65,10 @@ func (h *CompilationTemplateGroupHandler) List(c *gin.Context) {
 	scope := c.Query("scope")
 	tenantID := c.Query("tenant_id")
 	ctx := c.Request.Context()
+	if selected := permission.WorkspaceTeamFromContext(ctx); selected != "" && tenantID != "" && tenantID != selected {
+		respondPermissionError(c, permission.ErrPermissionDenied, false)
+		return
+	}
 	if tenantID == "" {
 		tenantID = permission.TenantIDFromContext(ctx)
 		if tenantID == "" {

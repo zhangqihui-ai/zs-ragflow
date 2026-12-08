@@ -283,3 +283,12 @@ declare module '@/hooks/use-document-request' {
     isPlaceholderData: boolean;
   };
 }
+
+declare module '@/components/create-button' {
+  import type { ButtonHTMLAttributes, ComponentType } from 'react';
+  export const CreateButton: ComponentType<ButtonHTMLAttributes<HTMLButtonElement>>;
+}
+
+declare module '@/components/ui/input' {
+  export const Input: import('react').ComponentType<import('react').InputHTMLAttributes<HTMLInputElement>>;
+}

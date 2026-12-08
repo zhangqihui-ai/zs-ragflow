@@ -27,9 +27,10 @@ function initialFilters() {
   };
 }
 
-export function DatasetsPage({ active, profile, detailHref, onOpen, modelsHref }: {
+export function DatasetsPage({ active, profile, workspaceName, detailHref, onOpen, modelsHref }: {
   active: boolean;
   profile: AccountProfile | null | undefined;
+  workspaceName?: string;
   detailHref: (id: string) => string;
   onOpen: (href: string) => void;
   modelsHref: string;
@@ -200,7 +201,7 @@ export function DatasetsPage({ active, profile, detailHref, onOpen, modelsHref }
   const isEmpty = displayed?.total === 0 && !displayed.error && !search.trim() && owners.length === 0;
   const userID = profile?.id;
   const username = accountName(profile ?? undefined);
-  const personalTitle = view === 'cards' && userID && !isEmpty ? `${username} 创建的个人知识库` : '';
+  const personalTitle = view === 'cards' && userID && !isEmpty ? `${username} 个人知识库` : '';
   const isPersonalDataset = (dataset: DatasetRow) => dataset.created_by === userID && dataset.permission !== 'team';
   const groups = view === 'cards' && userID && displayed ? [
     {
@@ -210,7 +211,7 @@ export function DatasetsPage({ active, profile, detailHref, onOpen, modelsHref }
     },
     {
       key: 'team',
-      title: `${username} 团队知识库`,
+      title: workspaceName ? `${workspaceName}知识库` : '团队知识库',
       rows: displayed.rows.filter((dataset) => !isPersonalDataset(dataset)),
     },
   ] : null;

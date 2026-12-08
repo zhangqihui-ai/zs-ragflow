@@ -28,9 +28,37 @@ type AskRequest struct {
 }
 
 type PublishedAskRequest struct {
-	Question  string `json:"question" jsonschema:"Question to ask the published assistant"`
-	SessionID string `json:"session_id,omitempty" jsonschema:"Session ID from a previous call to this endpoint"`
+	Question  string `json:"question" jsonschema:"向当前已绑定的聊天助手提出的本轮问题。"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"首次向当前助手提问或用户开启新会话时省略。同一会话继续向该助手提问时，必须传入最近一次成功返回的 session_id。即使更换话题或改写问题，也要复用该值。"`
 }
+
+const publishedAskOutputSchema = `{
+  "type": "object",
+  "required": ["chat_id", "session_id", "message_id", "answer", "citations"],
+  "properties": {
+    "chat_id": {"type": "string", "description": "当前入口绑定的聊天助手标识。"},
+    "session_id": {"type": "string", "description": "会话标识。请保存此值，并在同一会话下次调用该助手时传回。"},
+    "message_id": {"type": "string", "description": "本轮回答的消息标识。"},
+    "answer": {"type": "string", "description": "Markdown 格式的答案正文。保留 [1] 等引用编号，编号对应 citations 中的 number。"},
+    "citations": {
+      "type": "array",
+      "description": "正文引用的来源列表。空数组表示本轮未返回引文。",
+      "items": {
+        "type": "object",
+        "required": ["number", "document_name", "chunk_id", "excerpt"],
+        "properties": {
+          "number": {"type": "integer", "minimum": 1, "description": "对应 answer 正文中的 [N] 引用编号。"},
+          "document_name": {"type": "string", "description": "展示给用户的来源文档名称。"},
+          "excerpt": {"type": "string", "description": "引用切片中的原文摘录。"},
+          "url": {"type": "string", "description": "可用时提供原文链接。展示时保留完整地址和全部查询参数。"},
+          "chunk_id": {"type": "string", "description": "引用切片标识。"},
+          "document_id": {"type": "string", "description": "来源文档标识。"},
+          "dataset_id": {"type": "string", "description": "来源知识库标识。"}
+        }
+      }
+    }
+  }
+}`
 
 type RetrievalRequest struct {
 	DatasetIDs             []string `json:"dataset_ids"`
@@ -70,6 +98,31 @@ func PublishedTools(questionAnsweringOnly bool) []*sdk.Tool {
 	return toolsForEndpoint(loadTools(), questionAnsweringOnly)
 }
 
+// PublishedAssistantTool describes the ask tool for a single published assistant.
+func PublishedAssistantTool(name, assistantDescription string) *sdk.Tool {
+	name = strings.TrimSpace(name)
+	title := "聊天助手问答"
+	description := "向当前已绑定的聊天助手提问，返回答案和可用的引文。"
+	if name != "" {
+		title = name + "问答"
+		description = fmt.Sprintf("向「%s」聊天助手提问，返回答案和可用的引文。", name)
+	}
+	if scope := strings.TrimSpace(assistantDescription); scope != "" {
+		description += "\n\n助手描述：" + scope
+	}
+	description += "\n\n传入 question 提问。首次提问或用户开启新会话时省略 session_id。" +
+		"同一会话继续向当前助手提问时，每轮都要传入最近一次成功返回的 session_id。" +
+		"即使更换话题或改写问题，也要复用该值。取不到 session_id 时，请勿猜测。"
+	description += "\n\n展示 answer 时保留正文中的引用编号。将 [N] 与 citations[].number 对应，并列出来源的 document_name 和 excerpt。" +
+		"有 url 时，将文档名显示为可点击的链接，保留完整地址和全部查询参数。citations 为空时省略来源区。"
+	return &sdk.Tool{
+		Name:         "zs-rag_ask",
+		Title:        title,
+		Description:  description,
+		OutputSchema: json.RawMessage(publishedAskOutputSchema),
+	}
+}
+
 func textResult(text string) *sdk.CallToolResult {
 	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}
 }
@@ -81,24 +134,9 @@ func newServer(ctx context.Context, connector Connector, opts Options) *sdk.Serv
 	})
 	var tools []*sdk.Tool
 	if assistant := opts.PublishedAssistant; assistant != nil {
-		name := strings.TrimSpace(assistant.Name)
-		title := "Ask published assistant"
-		description := "Ask this published chat assistant and return the answer with citations when available."
-		if name != "" {
-			title = "Ask " + name
-			description = fmt.Sprintf("Ask the published chat assistant %q and return the answer with citations when available.", name)
-		}
-		if scope := strings.TrimSpace(assistant.Description); scope != "" {
-			description += "\n\nAssistant description: " + scope
-		}
-		description += "\n\nSend question to ask. Reuse the returned session_id to continue the conversation."
-		sdk.AddTool(server, &sdk.Tool{
-			Name:        "zs-rag_ask",
-			Title:       title,
-			Description: description,
-		}, func(ctx context.Context, _ *sdk.CallToolRequest, input PublishedAskRequest) (*sdk.CallToolResult, any, error) {
+		sdk.AddTool(server, PublishedAssistantTool(assistant.Name, assistant.Description), func(ctx context.Context, _ *sdk.CallToolRequest, input PublishedAskRequest) (*sdk.CallToolResult, json.RawMessage, error) {
 			result, err := assistant.Ask(ctx, input)
-			return askToolResult(result, err)
+			return nil, result, err
 		})
 	} else {
 		tools = registerTools(server, connector, opts.QuestionAnsweringOnly)

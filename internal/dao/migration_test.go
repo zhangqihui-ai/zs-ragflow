@@ -243,3 +243,57 @@ func TestDiscardOrphanedColumnValuesIsNoopWithoutKeepLength(t *testing.T) {
 		t.Errorf("tenant_llm_id = %q, want untouched 3", survivor)
 	}
 }
+
+func TestBackfillPersonalWorkspaceNames(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&entity.User{}, &entity.Tenant{}, &entity.UserTenant{}); err != nil {
+		t.Fatal(err)
+	}
+	joined := entity.TenantMembershipStatusJoined
+	personalName, sharedName := "Personal's Kingdom", "zqh个人空间"
+	previousName, customName, enterpriseName := "Earlier 工作空间", "私人资料", "Enterprise's Kingdom"
+	for _, row := range []interface{}{
+		&entity.User{ID: "personal", Nickname: "Personal", Email: "personal@example.test"},
+		&entity.User{ID: "shared", Nickname: "zhangqihui", Email: "shared@example.test"},
+		&entity.Tenant{ID: "personal", Name: &personalName, Status: &joined},
+		&entity.Tenant{ID: "shared", Name: &sharedName, Status: &joined},
+		&entity.User{ID: "previous", Email: "previous@example.test"},
+		&entity.User{ID: "custom", Email: "custom@example.test"},
+		&entity.User{ID: "enterprise", Email: "enterprise@example.test"},
+		&entity.Tenant{ID: "previous", Name: &previousName, Status: &joined, WorkspaceType: entity.WorkspacePersonal},
+		&entity.Tenant{ID: "custom", Name: &customName, Status: &joined, WorkspaceType: entity.WorkspacePersonal},
+		&entity.Tenant{ID: "enterprise", Name: &enterpriseName, Status: &joined, WorkspaceType: entity.WorkspaceEnterprise},
+		&entity.UserTenant{ID: "previous-owner", UserID: "previous", TenantID: "previous", Role: "owner", Status: &joined},
+		&entity.UserTenant{ID: "custom-owner", UserID: "custom", TenantID: "custom", Role: "owner", Status: &joined},
+		&entity.UserTenant{ID: "enterprise-owner", UserID: "enterprise", TenantID: "enterprise", Role: "owner", Status: &joined},
+		&entity.UserTenant{ID: "personal-owner", UserID: "personal", TenantID: "personal", Role: "owner", Status: &joined},
+		&entity.UserTenant{ID: "shared-owner", UserID: "shared", TenantID: "shared", Role: "owner", Status: &joined},
+		&entity.UserTenant{ID: "shared-member", UserID: "personal", TenantID: "shared", Role: "normal", Status: &joined},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := backfillPersonalWorkspaces(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []struct {
+		id, name, workspaceType string
+	}{
+		{"personal", "Personal个人空间", entity.WorkspacePersonal},
+		{"shared", "zqh个人空间", entity.WorkspacePersonal},
+		{"previous", "Earlier个人空间", entity.WorkspacePersonal},
+		{"custom", customName, entity.WorkspacePersonal},
+		{"enterprise", enterpriseName, entity.WorkspaceEnterprise},
+	} {
+		workspace, err := NewTenantDAO().GetByID(t.Context(), db, want.id)
+		if err != nil || workspace.WorkspaceType != want.workspaceType || workspace.Name == nil || *workspace.Name != want.name {
+			t.Fatalf("workspace %s = %+v, %v; want name %q and type %q", want.id, workspace, err, want.name, want.workspaceType)
+		}
+	}
+}

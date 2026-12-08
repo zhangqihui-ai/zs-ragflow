@@ -31,6 +31,12 @@ jest.mock('@/hooks/use-user-setting-request', () => ({
     data: [
       { token: 'other-token-9876', user_id: 'other', create_time: 1 },
       { token: 'own-private-token-1234', user_id: 'owner', create_time: 2 },
+      {
+        token: 'chat-scoped-token-5678',
+        user_id: 'owner',
+        dialog_id: 'chat-id',
+        create_time: 3,
+      },
     ],
   }),
   useCreateSystemToken: () => ({ createToken: jest.fn() }),
@@ -101,6 +107,32 @@ it('publishes and revokes the current assistant from the MCP tab', async () => {
     ),
   ).toBeVisible();
   expect(screen.getByText(/Bearer <RAGFLOW_API_KEY>/)).toBeVisible();
+  expect(screen.getByText('API Key ••••1234')).toBeVisible();
+  expect(screen.queryByText(/own-private-token/)).toBeNull();
+  const copyKey = screen.getByRole('button', { name: 'chat.apiKey' });
+  expect(copyKey).toHaveAttribute('type', 'button');
+  const originalCommand = Object.getOwnPropertyDescriptor(
+    document,
+    'execCommand',
+  );
+  let copiedText: string | undefined;
+  const copy = jest.fn(() => {
+    copiedText = document.getSelection()?.toString();
+    return true;
+  });
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: copy,
+  });
+  try {
+    fireEvent.click(copyKey);
+    expect(copy).toHaveBeenCalledWith('copy');
+    expect(copiedText).toBe('own-private-token-1234');
+  } finally {
+    if (originalCommand)
+      Object.defineProperty(document, 'execCommand', originalCommand);
+    else Reflect.deleteProperty(document, 'execCommand');
+  }
   fireEvent.click(
     screen.getByRole('button', { name: 'mcp.revokePublication' }),
   );

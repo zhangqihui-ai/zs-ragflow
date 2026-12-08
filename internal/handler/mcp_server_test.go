@@ -13,20 +13,32 @@ import (
 
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 	"ragflow/internal/server/config"
 	"ragflow/internal/service"
 )
 
 func TestMCPPublishedEndpoints(t *testing.T) {
+	db := setupChatHandlerTestDB(t)
+	createChatHandlerTestChat(t, db, "published", "user-1")
+	createChatHandlerTestChat(t, db, "draft", "user-1")
+	createChatHandlerTestChat(t, db, "hidden", "other-tenant")
+	if err := db.Model(&entity.Chat{}).Where("id IN ?", []string{"published", "hidden"}).
+		UpdateColumn("mcp_publication_id", "published-version").Error; err != nil {
+		t.Fatal(err)
+	}
+	h := &MCPServerHandler{chats: service.NewChatService()}
 	recorder := httptest.NewRecorder()
 	router := gin.New()
-	router.GET("/api/v1/mcp/published", (&MCPServerHandler{}).ListPublishedEndpoints)
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/mcp/published", nil))
+	router.GET("/api/v1/mcp/published", h.ListPublishedEndpoints)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/mcp/published", nil)
+	router.ServeHTTP(recorder, request.WithContext(permission.WithIdentity(t.Context(), "user-1", "user-1")))
 
 	var response struct {
 		Code int `json:"code"`
 		Data []struct {
 			Path  string `json:"path"`
+			Label string `json:"label"`
 			Tools []struct {
 				Name string `json:"name"`
 			} `json:"tools"`
@@ -35,7 +47,7 @@ func TestMCPPublishedEndpoints(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Code != 0 || len(response.Data) != 2 {
+	if response.Code != 0 || len(response.Data) != 3 {
 		t.Fatalf("unexpected endpoint response: %s", recorder.Body.String())
 	}
 	general, chat := response.Data[0], response.Data[1]
@@ -43,6 +55,11 @@ func TestMCPPublishedEndpoints(t *testing.T) {
 		chat.Path != "/api/v1/mcp/chat" || len(chat.Tools) != 2 ||
 		chat.Tools[0].Name != "zs-rag_list_chats" || chat.Tools[1].Name != "zs-rag_ask" {
 		t.Fatalf("unexpected endpoint catalog: %+v", response.Data)
+	}
+	assistant := response.Data[2]
+	if assistant.Path != "/api/v1/mcp/chat/published" || assistant.Label != "chat-published" ||
+		len(assistant.Tools) != 1 || assistant.Tools[0].Name != "zs-rag_ask" {
+		t.Fatalf("unexpected published assistant: %+v", assistant)
 	}
 }
 

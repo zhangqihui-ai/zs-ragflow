@@ -3,7 +3,6 @@ import { EmptyCardType } from '@/components/empty/constant';
 import { EmptyAppCard } from '@/components/empty/empty';
 import ListFilterBar from '@/components/list-filter-bar';
 import { PrivilegeManagementDialog } from '@/ee/components/privilege-management/privilege-management-dialog';
-import { RenameDialog } from '@/components/rename-dialog';
 import { CreateButton } from '@/components/create-button';
 import { RAGFlowPagination } from '@/components/ui/ragflow-pagination';
 import { Spin } from '@/components/ui/spin';
@@ -12,12 +11,13 @@ import { useGoToPreviousPageOnEmpty } from '@/hooks/logic-hooks';
 import { useFetchChatList } from '@/hooks/use-chat-request';
 import { buildOwnersFilter } from '@/utils/list-filter-util';
 import { pick } from 'lodash';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { ChatCard } from './chat-card';
+import { ChatSettingsDialog } from './chat-settings-dialog';
 import { useCreateChatDialog } from './hooks/use-create-chat';
-import { useRenameChat } from './hooks/use-rename-chat';
+import { useEditChat } from './hooks/use-edit-chat';
 import { useShowPrivilegeDialog } from '@/ee/pages/next-chats/use-show-privilege-dialog';
 
 export default function ChatList() {
@@ -36,14 +36,7 @@ export default function ChatList() {
   const { t } = useTranslation();
   const { t: tc } = useTranslation('common');
   const owners = [buildOwnersFilter(data?.chats ?? [], undefined, tc('owner'))];
-  const {
-    initialChatName,
-    chatRenameVisible,
-    showChatRenameModal,
-    hideChatRenameModal,
-    onChatRenameOk,
-    chatRenameLoading,
-  } = useRenameChat();
+  const editChat = useEditChat();
   const {
     createChatVisible,
     showCreateChatModal,
@@ -87,40 +80,6 @@ export default function ChatList() {
     privilegeModalVisible,
   } = useShowPrivilegeDialog();
 
-  const renameDialogProps = useMemo(() => {
-    if (chatRenameVisible) {
-      return {
-        hideModal: hideChatRenameModal,
-        onOk: onChatRenameOk,
-        initialName: initialChatName,
-        loading: chatRenameLoading,
-        title: initialChatName,
-      };
-    }
-    if (createChatVisible) {
-      return {
-        hideModal: hideCreateChatModal,
-        onOk: onCreateChatOk,
-        initialName: '',
-        loading: createChatLoading,
-        isCreate: true,
-        title: t('chat.createChat'),
-      };
-    }
-    return null;
-  }, [
-    chatRenameVisible,
-    createChatVisible,
-    hideChatRenameModal,
-    onChatRenameOk,
-    initialChatName,
-    chatRenameLoading,
-    hideCreateChatModal,
-    onCreateChatOk,
-    createChatLoading,
-    t,
-  ]);
-
   return (
     <>
       {loading && !data?.chats?.length ? (
@@ -161,7 +120,7 @@ export default function ChatList() {
                   <ChatCard
                     key={x.id}
                     data={x}
-                    showChatRenameModal={showChatRenameModal}
+                    showChatEditModal={editChat.showChatEditModal}
                     showPrivilegeModal={handleShowPrivilegeModal(x)}
                   />
                 ))}
@@ -204,8 +163,22 @@ export default function ChatList() {
         </article>
       )}
 
-      {renameDialogProps && (
-        <RenameDialog {...renameDialogProps}></RenameDialog>
+      {editChat.chat && (
+        <ChatSettingsDialog
+          key={editChat.chat.id}
+          chat={editChat.chat}
+          canChangePermission={editChat.canChangePermission}
+          loading={editChat.loading}
+          onClose={editChat.hideChatEditModal}
+          onSubmit={editChat.saveChat}
+        />
+      )}
+      {createChatVisible && (
+        <ChatSettingsDialog
+          loading={createChatLoading}
+          onClose={hideCreateChatModal}
+          onSubmit={onCreateChatOk}
+        />
       )}
       {privilegeModalVisible && (
         <PrivilegeManagementDialog

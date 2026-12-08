@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useChatMcpPublication } from '@/hooks/use-chat-request';
 import { publishedChatMcpPath } from '@/utils/api';
 import { useTranslation } from 'react-i18next';
+import { ChatApiKeyAccess } from './chat-api-key-access';
 
 export function ChatMcpAccess({ chatId }: { chatId: string }) {
   const { t } = useTranslation();
@@ -72,6 +73,7 @@ export function ChatMcpAccess({ chatId }: { chatId: string }) {
               aria-label={t('mcp.copyChatAddress')}
             />
           </div>
+          <ChatApiKeyAccess />
           <div>
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-medium text-text-primary">

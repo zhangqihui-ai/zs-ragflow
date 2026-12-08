@@ -15,28 +15,28 @@ import { IDialog } from '@/interfaces/database/chat';
 import { PenLine, Trash2 } from 'lucide-react';
 import { MouseEventHandler, PropsWithChildren, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useRenameChat } from './hooks/use-rename-chat';
+import { useEditChat } from './hooks/use-edit-chat';
 
 export function ChatDropdown({
   chat,
   children,
-  showChatRenameModal,
+  showChatEditModal,
   showPrivilegeModal,
 }: PropsWithChildren &
-  Pick<ReturnType<typeof useRenameChat>, 'showChatRenameModal'> & {
+  Pick<ReturnType<typeof useEditChat>, 'showChatEditModal'> & {
     chat: IDialog;
     showPrivilegeModal(): void;
   }) {
   const { t } = useTranslation();
   const { deleteChat } = useDeleteChat();
 
-  const handleShowChatRenameModal: MouseEventHandler<HTMLDivElement> =
+  const handleShowChatEditModal: MouseEventHandler<HTMLDivElement> =
     useCallback(
       (e) => {
         e.stopPropagation();
-        showChatRenameModal(chat);
+        showChatEditModal(chat);
       },
-      [chat, showChatRenameModal],
+      [chat, showChatEditModal],
     );
 
   const handleDelete: MouseEventHandler<HTMLDivElement> = useCallback(() => {
@@ -51,8 +51,8 @@ export function ChatDropdown({
           chat={chat}
           showPrivilegeModal={showPrivilegeModal}
           manageItems={
-            <DropdownMenuItem onClick={handleShowChatRenameModal}>
-              {t('common.rename')} <PenLine />
+            <DropdownMenuItem onClick={handleShowChatEditModal}>
+              {t('chat.modify')} <PenLine />
             </DropdownMenuItem>
           }
           deleteItems={

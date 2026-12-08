@@ -14,9 +14,9 @@ Use this file as the local operating guide for the current codebase. Prefer the 
    docker compose -f docker-compose-dev.yml up --build -d
    ```
    前后端必须挂载本机源码，保留前端 Vite HMR，以及 Go 后端源码变化后的自动编译和重启。开发验证以该环境为准，不得用生产部署或另起本机前后端服务替代该开发方式。准备依赖、端口和日志命令见 `docker/dev/README.md`。
-2. **UI 必须统一为蓝色 + 白色基调。** 新增或修改的页面、组件、按钮、菜单、选中态和背景必须延续简约企业风格；不得改为黑色、紫色、绿色等其他主色调。统一使用项目字体及字号、字重、行高层级，复用共享组件和样式令牌，避免页面各自定义不一致的字体、背景、圆角和按钮尺寸。主操作及选中态沿用现有蓝色令牌（例如 `nav-active-text`，亮色模式为 `#1677ff`），主体使用白色和统一的浅色背景。创建入口优先复用 `web/src/components/create-button.tsx`。状态提示和图表分类色只能作为辅助色，不得取代蓝白主视觉。
+2. **UI 统一采用 Paperclip 风格，以 9223 的新版前端为基准。** 新增或修改的页面沿用 `zs-rag-web/` 现有的布局、浅色与深色主题、字体层级、间距、圆角和组件样式。页面背景、按钮、菜单和选中态复用共享主题令牌，例如 `--surface`、`--border`、`--nav-active-text` 和 `--creation-primary`。创建入口优先复用 `web/src/components/create-button.tsx`。状态和图表使用相应的辅助色。Paperclip 参考见 `zs-rag-web/reference/paperclip/README.md`。
 
-修改部署配置或 UI 前先核对以上两条；交付时确认源码热加载仍有效，视觉仍符合蓝白及字体、背景统一规范。前端工作还必须遵守 `web/AGENTS.md`。
+修改部署配置或 UI 前先核对以上两条。交付时确认源码热加载有效，页面与 9223 新版前端的布局和主题一致。前端工作还必须遵守 `web/AGENTS.md`。
 
 ## Core Stance
 - Treat legacy code as liability, not as a compatibility target.
