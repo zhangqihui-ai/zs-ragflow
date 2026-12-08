@@ -1544,19 +1544,6 @@ func (e *Engine) Search(ctx context.Context, req *types.SearchRequest) (*types.S
 	}, nil
 }
 
-// esIndexNameForTenant maps one tenant id to its physical ES index. Regexp
-// search deliberately has no multi-tenant mode.
-func esIndexNameForTenant(tenantID string) (string, error) {
-	tenantID = strings.TrimSpace(tenantID)
-	if tenantID == "" {
-		return "", fmt.Errorf("tenant id cannot be empty")
-	}
-	if strings.Contains(tenantID, ",") {
-		return "", fmt.Errorf("regexp search supports exactly one tenant")
-	}
-	return "ragflow_" + tenantID, nil
-}
-
 // SearchByRegexp executes a regex-match-only search over chunk content. It
 // reuses the same scope-filter builder and response converter as Search but
 // emits a Lucene `regexp` query on the chunk content field instead of text /
@@ -1569,11 +1556,8 @@ func (e *Engine) SearchByRegexp(ctx context.Context, req *types.RegexpSearchRequ
 	if req == nil {
 		return nil, fmt.Errorf("regexp search request cannot be nil")
 	}
-	// Map the engine-agnostic tenant to this engine's physical index. ES
-	// stores one index per tenant (ragflow_<tenant>).
-	indexName, err := esIndexNameForTenant(req.TenantID)
-	if err != nil {
-		return nil, err
+	if len(req.IndexNames) == 0 {
+		return nil, fmt.Errorf("index names cannot be empty")
 	}
 	if strings.TrimSpace(req.Pattern) == "" {
 		return nil, fmt.Errorf("regexp pattern cannot be empty")
@@ -1654,34 +1638,16 @@ func (e *Engine) SearchByRegexp(ctx context.Context, req *types.RegexpSearchRequ
 
 	payload := append([]byte(nil), buf.Bytes()...)
 
-	res, err := e.client.Search(
-		e.client.Search.WithContext(ctx),
-		e.client.Search.WithIndex(indexName),
-		e.client.Search.WithBody(bytes.NewReader(payload)),
-		e.client.Search.WithTrackTotalHits(true),
-	)
-	if err != nil {
-		common.Warn("Elasticsearch regexp query failed", zap.String("index", indexName), zap.Error(err))
-		return nil, err
+	var allResults []map[string]interface{}
+	var totalHits int64
+	for _, indexName := range req.IndexNames {
+		chunks, total, err := e.searchOneIndex(ctx, indexName, payload)
+		if err != nil {
+			return nil, fmt.Errorf("elasticsearch regexp index %q: %w", indexName, err)
+		}
+		totalHits += total
+		allResults = append(allResults, chunks...)
 	}
-
-	if res.IsError() {
-		bodyBytes, _ := io.ReadAll(res.Body)
-		res.Body.Close()
-		common.Warn("Elasticsearch regexp error response", zap.String("index", indexName), zap.String("body", string(bodyBytes)))
-		return nil, fmt.Errorf("elasticsearch regexp error on index %q: %s", indexName, strings.TrimSpace(string(bodyBytes)))
-	}
-
-	var esResp SearchResponse
-	decodeErr := json.NewDecoder(res.Body).Decode(&esResp)
-	res.Body.Close()
-	if decodeErr != nil {
-		common.Warn("Elasticsearch regexp failed to parse response", zap.String("index", indexName), zap.Error(decodeErr))
-		return nil, fmt.Errorf("elasticsearch regexp parse error on index %q: %w", indexName, decodeErr)
-	}
-
-	allResults := convertESResponse(&esResp, "")
-	totalHits := esResp.Hits.Total.Value
 	if req.Sort != nil && len(req.Sort.Fields) > 0 {
 		allResults = sortByFields(allResults, req.Sort)
 	} else {
@@ -1937,6 +1903,7 @@ func searchAfterPaginate(
 			if chunk == nil {
 				chunk = map[string]interface{}{}
 			}
+			mergeHitFields(chunk, hit.Fields)
 			chunk["_score"] = hit.Score
 			chunk["_id"] = hit.ID
 			chunk["id"] = hit.ID // shim id to _id, matching Python es_conn.py behavior
@@ -2591,6 +2558,7 @@ func (e *Engine) GetChunk(ctx context.Context, baseName, chunkID string, dataset
 }
 
 func (e *Engine) searchChunkInDataset(ctx context.Context, baseName, chunkID, datasetID string) (map[string]interface{}, bool, error) {
+	// ES 9.x omits dense_vector fields from a default _source, so project explicitly.
 	searchReq := map[string]interface{}{
 		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
@@ -2600,6 +2568,7 @@ func (e *Engine) searchChunkInDataset(ctx context.Context, baseName, chunkID, da
 				},
 			},
 		},
+		"_source": []string{"*"},
 	}
 
 	body, err := json.Marshal(searchReq)
@@ -3549,6 +3518,7 @@ func convertESResponse(esResp *SearchResponse, vectorFieldName string) []map[str
 		if chunks[i] == nil {
 			chunks[i] = make(map[string]interface{})
 		}
+		mergeHitFields(chunks[i], hit.Fields)
 		chunks[i]["_score"] = hit.Score
 		chunks[i]["_id"] = hit.ID
 		chunks[i]["id"] = hit.ID // shim id to _id, matching Python es_conn.py behavior
@@ -3558,6 +3528,24 @@ func convertESResponse(esResp *SearchResponse, vectorFieldName string) []map[str
 		}
 	}
 	return chunks
+}
+
+// mergeHitFields copies values Elasticsearch returns only under the hit's
+// `fields` projection (dense_vector on ES 9.x, where _source drops them) into
+// the chunk. _source wins on duplicate keys, and the extra array level around
+// a vector value ([[v1, v2, ...]]) is unwrapped, matching Python get_fields.
+func mergeHitFields(chunk, fields map[string]interface{}) {
+	for name, value := range fields {
+		if _, ok := chunk[name]; ok {
+			continue
+		}
+		if values, ok := value.([]interface{}); ok && len(values) == 1 {
+			if _, nested := values[0].([]interface{}); nested {
+				value = values[0]
+			}
+		}
+		chunk[name] = value
+	}
 }
 
 // parseOrderByExpr parses the OrderBy expression into ES sort format

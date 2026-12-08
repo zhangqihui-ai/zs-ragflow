@@ -28,11 +28,11 @@ const (
 	graphExpansionCap      = 4096 // hub-node expansion cap
 )
 
-var graphEntityFields = []string{"id", "content_with_weight", "name_kwd", "mention_count_int", "source_chunk_ids", "doc_id", "doc_ids_kwd", "source_doc_ids"}
-var graphRelationFields = []string{"id", "content_with_weight", "from_entity_kwd", "to_entity_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids"}
+var graphEntityFields = []string{"id", "content_with_weight", "name_kwd", "mention_count_int", "source_chunk_ids", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd"}
+var graphRelationFields = []string{"id", "content_with_weight", "from_entity_kwd", "to_entity_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd"}
 var graphAllFields = []string{
 	"id", "content_with_weight", "name_kwd", "mention_count_int", "source_chunk_ids",
-	"from_entity_kwd", "to_entity_kwd", "type_kwd", "knowledge_graph_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids",
+	"from_entity_kwd", "to_entity_kwd", "type_kwd", "knowledge_graph_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd",
 	"compile_kwd", "compilation_template_ids", "compilation_template_kind_kwd",
 }
 
@@ -178,6 +178,7 @@ func projectEntity(row map[string]interface{}) StructureGraphNode {
 		"mention_count":    1,
 		"name":             name,
 		"source_chunk_ids": chunkIDs,
+		"source_doc_ids":   graphSourceDocIDs(payload, row),
 		"type":             typ,
 		"description":      desc,
 	}
@@ -283,11 +284,11 @@ func projectRelation(row map[string]interface{}) StructureGraphRelation {
 		fallbackSrc := strings.TrimSpace(firstStringValue(row["from_entity_kwd"]))
 		fallbackTgt := strings.TrimSpace(firstStringValue(row["to_entity_kwd"]))
 		if fallbackSrc != "" && fallbackTgt != "" {
-			return StructureGraphRelation{"from": fallbackSrc, "to": fallbackTgt, "type": typ}
+			return StructureGraphRelation{"from": fallbackSrc, "to": fallbackTgt, "type": typ, "source_doc_ids": graphSourceDocIDs(payload, row)}
 		}
 		return nil
 	}
-	return StructureGraphRelation{"from": src, "to": tgt, "type": typ}
+	return StructureGraphRelation{"from": src, "to": tgt, "type": typ, "source_doc_ids": graphSourceDocIDs(payload, row)}
 }
 
 // dedupEntities preserves the first entity for each lowercased name.

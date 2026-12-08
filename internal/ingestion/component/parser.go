@@ -126,8 +126,9 @@ type ParserComponent struct {
 // Response language is deliberately absent: it belongs to the knowledge base,
 // which also drives tokenization, so the two can never disagree.
 type visionSettings struct {
-	modelID      string
-	systemPrompt string
+	modelID              string
+	systemPrompt         string
+	docxImageContextSize int
 }
 
 // NewParserComponent constructs a Parser from a DSL param map.
@@ -165,6 +166,9 @@ func NewParserComponent(params map[string]any) (runtime.Component, error) {
 		}
 	}
 	var vision visionSettings
+	if size, ok := schema.NumericFromAny(params[schema.DOCXImageContextSize]); ok {
+		vision.docxImageContextSize = int(size)
+	}
 	if raw, exists := params["vlm"]; exists {
 		vlm, ok := raw.(map[string]any)
 		if !ok {

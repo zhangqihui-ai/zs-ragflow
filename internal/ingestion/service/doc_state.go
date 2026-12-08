@@ -56,8 +56,8 @@ func (u *docStateUpdater) apply(ctx context.Context, r *taskpkg.PipelineResult) 
 	if r == nil {
 		return
 	}
-	if len(r.Metadata) > 0 {
-		if err := mergeDocMetadata(ctx, u.docSvc, r.DocID, r.Metadata); err != nil {
+	if len(r.Metadata) > 0 || len(r.ManagedMetadataKeys) > 0 {
+		if err := mergeDocMetadata(ctx, u.docSvc, r.DocID, r.Metadata, r.ManagedMetadataKeys); err != nil {
 			common.Warn(fmt.Sprintf("failed to update document metadata: %v", err))
 		}
 	}
@@ -80,7 +80,7 @@ func (u *docStateUpdater) apply(ctx context.Context, r *taskpkg.PipelineResult) 
 // regardless of value type, and retains stored keys absent from this run.
 // It splits combined string-list values before writing the complete map back.
 // A read failure aborts the merge to avoid losing keys during replacement.
-func mergeDocMetadata(ctx context.Context, svc docStateSvc, docID string, metadata map[string]any) error {
+func mergeDocMetadata(ctx context.Context, svc docStateSvc, docID string, metadata map[string]any, managedKeys []string) error {
 	existing, err := svc.GetDocumentMetadataByID(ctx, docID)
 	if err != nil {
 		return err
@@ -89,8 +89,18 @@ func mergeDocMetadata(ctx context.Context, svc docStateSvc, docID string, metada
 	for key, value := range existing {
 		merged[key] = value
 	}
+	removed := false
+	for _, key := range managedKeys {
+		if _, exists := merged[key]; exists {
+			delete(merged, key)
+			removed = true
+		}
+	}
 	for key, value := range metadata {
 		merged[key] = value
+	}
+	if len(metadata) == 0 && !removed {
+		return nil
 	}
 	merged = common.SplitCombinedMetadataValues(merged)
 	return svc.SetDocumentMetadata(ctx, docID, merged)
@@ -121,5 +131,5 @@ func applyBuiltInMetadata(ctx context.Context, svc docStateSvc, docID, docName s
 	if len(builtIn) == 0 {
 		return nil
 	}
-	return mergeDocMetadata(ctx, svc, docID, builtIn)
+	return mergeDocMetadata(ctx, svc, docID, builtIn, nil)
 }

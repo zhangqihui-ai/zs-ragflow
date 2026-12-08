@@ -300,7 +300,7 @@ func TestDatasetNavigation_MaxDocsCannotExceedCap(t *testing.T) {
 }
 
 // TestCanvasTenantID_FromCanvasState asserts the tenant id resolves from canvas
-// state, falling back to user_id.
+// state without treating a user identity as a workspace.
 func TestCanvasTenantID_FromCanvasState(t *testing.T) {
 	state := runtime.NewCanvasState("run-1", "task-1")
 	state.Sys["tenant_id"] = "canvas-tenant"
@@ -309,12 +309,12 @@ func TestCanvasTenantID_FromCanvasState(t *testing.T) {
 		t.Errorf("canvasTenantID = %q, want canvas tenant canvas-tenant", got)
 	}
 
-	// Fall back to user_id when tenant_id is absent.
+	// A user identity alone does not establish a workspace.
 	state2 := runtime.NewCanvasState("run-1", "task-1")
 	state2.Sys["user_id"] = "user-1"
 	ctx2 := runtime.WithState(context.Background(), state2)
-	if got := canvasTenantID(ctx2); got != "user-1" {
-		t.Errorf("canvasTenantID = %q, want fallback user-1", got)
+	if got := canvasTenantID(ctx2); got != "" {
+		t.Errorf("canvasTenantID = %q, want empty without workspace identity", got)
 	}
 
 	// No canvas state at all → empty.

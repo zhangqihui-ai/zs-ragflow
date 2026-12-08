@@ -136,8 +136,11 @@ func InsertCitationMarkers(final string, chunkIDs []string) string {
 // id the model could invent. The two helpers below turn those handles into the
 // reference list the client resolves.
 
-// citedRefRE matches the `[ID:n]` handle the model writes.
-var citedRefRE = regexp.MustCompile(`\[ID:(\d+)\]`)
+// citedRefRE matches the canonical `[ID:n]` handle and the bare `[n]` form
+// accepted by the agentic citation contract. Bare numeric markers are bounded
+// by the evidence registry before they can resolve, so ordinary bracketed
+// numbers such as years remain untouched when they do not name a passage.
+var citedRefRE = regexp.MustCompile(`(?i)\[(?:id\s*:\s*)?(\d+)\]`)
 
 var chunkCitationRE = regexp.MustCompile(`\[ID:([A-Za-z0-9_-]+)\]`)
 
@@ -247,11 +250,17 @@ func ResolveCitations(answer string, registry *EvidenceRegistry, publishable []s
 		sub := citedRefRE.FindStringSubmatch(m)
 		n, err := strconv.Atoi(sub[1])
 		if err != nil || n < 0 || n >= len(ids) {
-			return ""
+			if strings.Contains(strings.ToLower(m), "id") {
+				return ""
+			}
+			return m
 		}
 		k, ok := pos[ids[n]]
 		if !ok {
-			return ""
+			if strings.Contains(strings.ToLower(m), "id") {
+				return ""
+			}
+			return m
 		}
 		if _, dup := seen[k]; !dup {
 			seen[k] = struct{}{}
@@ -259,5 +268,17 @@ func ResolveCitations(answer string, registry *EvidenceRegistry, publishable []s
 		}
 		return fmt.Sprintf("[ID:%d]", k)
 	})
-	return out, cited
+	if !strings.Contains(out, "doc_id:") {
+		return out, cited
+	}
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		lines[i] = rewriteDocumentTuples(line, func(chunkID, markers string) string {
+			if chunkID != "" {
+				return ""
+			}
+			return markers
+		})
+	}
+	return strings.Join(lines, "\n"), cited
 }

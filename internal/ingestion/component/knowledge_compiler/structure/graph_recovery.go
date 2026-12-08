@@ -58,7 +58,11 @@ func (g *graphExtraction) extract(ctx context.Context, chat common.ChatInvoker, 
 	if !split {
 		result, err := g.generate(ctx, chat, req, label)
 		if err == nil {
-			items = unwrapItems(result)
+			if stage == "relations" {
+				items = unwrapItems(result, relationItemFallbackKeys...)
+			} else {
+				items = unwrapItems(result, entityItemFallbackKeys...)
+			}
 			if depth > 0 {
 				for _, item := range items {
 					item["source_chunk_ids"] = payloadChunkIDs(item, ids)

@@ -115,7 +115,8 @@ func (s *ChatPipelineService) buildAgenticReference(ctx context.Context, tenantI
 	// the thinking stretch is cited exactly like one in the visible prose.
 	//
 	normalized := agentic_rag.NormalizeCitationHandles(
-		RepairBadCitationFormats(final), len(registry.IDs()))
+		final, len(registry.IDs()))
+	normalized = RepairBadCitationFormats(normalized)
 	normalized = agentic_rag.NormalizeChunkCitations(normalized, registry)
 	// A model may cite a web result with a Markdown link instead of its
 	// handle. Only links to sources actually shown during this run qualify.

@@ -69,53 +69,9 @@ func (g *GrepAdapter) ListByDocIDs(ctx context.Context, req runtime.GrepRequest)
 	if len(docIDs) == 0 {
 		return nil, nil
 	}
-	// Use a derived engine context with no per-query timeout, same rationale
-	// as Grep.
-	ectx, ecancel := engineCallContext(ctx)
-	defer ecancel()
-
-	se, ok := g.docEngine.(regexpSearchable)
-	if !ok {
-		return nil, runtime.ErrRegexpNotSupported
-	}
-	// Match-all on the (now keyword) content_with_weight, scoped to the docs,
-	// restricted to ordinary text chunks (available_int=1, no compile_kwd). When
-	// the caller requests a sort (e.g. reading order), push it down so the engine
-	// returns the deterministic first page.
-	res, err := se.SearchByRegexp(ectx, &enginetypes.RegexpSearchRequest{
-		TenantID:     req.TenantID,
-		KbIDs:        req.DatasetIDs,
-		Pattern:      ".*",
-		Sort:         sortExprFromFields(req.Sort), // reading order: doc_id, page_num_int, chunk_order_int
-		SelectFields: req.SelectFields,
-		ReturnAll:    true,
-		Filter: map[string]interface{}{
-			"available_int": 1,
-			"doc_id":        docIDs,
-			"must_not":      map[string]interface{}{"exists": "compile_kwd"},
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list_chunks: deep-read recall: %w", err)
-	}
-
-	out := make([]runtime.RetrievalChunk, 0, len(res.Chunks))
-	for _, raw := range res.Chunks {
-		content := contentWithWeightFromRaw(raw)
-		if content == "" || isGraphChunkContent(content) {
-			continue
-		}
-		out = append(out, runtime.RetrievalChunk{
-			ID:           runtime.FirstStringFromMap(raw, "id", "_id"),
-			Content:      content,
-			DocumentID:   runtime.StringFromMap(raw, "doc_id"),
-			DocumentName: runtime.StringFromMap(raw, "docnm_kwd"),
-			DatasetID:    runtime.StringFromMap(raw, "kb_id"),
-			ChunkIndex:   runtime.IntFromMap(raw, "chunk_order_int"),
-			PageNum:      runtime.IntFromMap(raw, "page_num_int"),
-		})
-	}
-	return out, nil
+	req.DocScope = docIDs
+	req.ChunkScope = nil
+	return g.fetchScoped(ctx, req, req.SelectFields, true)
 }
 
 // resolveDocumentOwner looks up a document row by id via MySQL. It is a
@@ -189,8 +145,7 @@ const deepReadPathFilterSearch = "filter_search"
 const deepReadFetchLimit = common.MAX_RESULT_WINDOW
 
 // fetchScoped reads the chunks of one document — optionally narrowed to a set of
-// chunk ids. It prefers the engine's regexp pushdown and degrades to a pure
-// metadata filter when the engine rejects it; see the two paths below.
+// chunk ids. Metadata filters retain long content omitted from keyword indexes.
 // selectFields controls the _source payload, and withFullContent=false leaves
 // RetrievalChunk.Content empty so the index pass stays lightweight. Results come
 // back in reading order (page_num_int, chunk_order_int).
@@ -250,45 +205,8 @@ func (g *GrepAdapter) fetchScoped(
 		return out
 	}
 
-	// Path 1: native regexp pushdown, a match-all over content_with_weight. On a
-	// current mapping the field is a searchable keyword, so this is the cheapest
-	// read: the scope filter and the reading-order sort both go to the engine.
-	if se, ok := g.docEngine.(regexpSearchable); ok {
-		res, err := se.SearchByRegexp(ectx, &enginetypes.RegexpSearchRequest{
-			TenantID:     req.TenantID,
-			KbIDs:        req.DatasetIDs,
-			Pattern:      ".*",
-			Sort:         sortExprFromFields(grepChunksSortFields),
-			SelectFields: selectFields,
-			ReturnAll:    true,
-			Filter:       filter,
-		})
-		if err == nil {
-			return toChunks(res.Chunks), nil
-		}
-		// A cancelled or timed-out run must not pay for a second query against
-		// the same engine: the degradation below is for a query the engine
-		// rejected, not for one that never had a chance to run.
-		if cerr := ectx.Err(); cerr != nil {
-			return nil, fmt.Errorf("list_chunks: deep-read recall: %w", err)
-		}
-		// Fall through, not fatal: the field's mapping is not guaranteed. An index
-		// built before content_with_weight became a searchable keyword has it as
-		// text with index:false, and the engine rejects the query outright —
-		//
-		//	Cannot search on field [content_with_weight] since it is not indexed
-		//
-		// — while an engine may simply not implement the pushdown.
-		common.WarnCtx(ctx, "agentic_rag: list_chunks regexp pushdown rejected, degrading to metadata filter",
-			zap.String("path", deepReadPathFilterSearch), zap.Error(err))
-	}
-
-	// Path 2: a PURE METADATA FILTER. It answers the same question on every index
-	// generation, keeps chunks longer than a keyword's ignore_above limit
-	// visible, and needs no regex support from the engine. Reading order is
-	// restored in Go by toChunks.
 	res, err := g.docEngine.Search(ectx, &enginetypes.SearchRequest{
-		IndexNames:   []string{indexNameFor(req.TenantID, "")},
+		IndexNames:   IndexNamesFor(ctx, req.DatasetIDs),
 		KbIDs:        req.DatasetIDs,
 		Limit:        deepReadFetchLimit,
 		Filter:       filter,
@@ -352,7 +270,7 @@ func (g *GrepAdapter) Grep(ctx context.Context, req runtime.GrepRequest) ([]runt
 	// not silently "no matches").
 	if se, ok := g.docEngine.(regexpSearchable); ok {
 		res, err := se.SearchByRegexp(ectx, &enginetypes.RegexpSearchRequest{
-			TenantID:     req.TenantID,
+			IndexNames:   IndexNamesFor(ctx, req.DatasetIDs),
 			KbIDs:        req.DatasetIDs,
 			Pattern:      req.Pattern,
 			Sort:         sortExprFromFields(req.Sort), // same reading order as list_chunks

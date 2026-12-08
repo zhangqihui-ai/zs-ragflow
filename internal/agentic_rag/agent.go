@@ -336,6 +336,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 	if in.DocIDs != nil {
 		ctx = withDocumentScope(ctx, in.DocIDs)
 	}
+	ctx = WithDatasetTenants(ctx, ResolveDatasetTenants(ctx, in.DatasetIDs))
 	var progress *retrievalProgress
 	if in.OnDelta != nil && (len(in.DatasetIDs) > 0 || webSearchFrom(ctx) != nil) {
 		progress = &retrievalProgress{onDelta: in.OnDelta}
@@ -392,9 +393,22 @@ func Run(ctx context.Context, in Input) (string, error) {
 	// With no explicit tools, use the requested template. The config reloads
 	// when its mtime changes so operators can change the tool list and prompt.
 	tools := toolsForRun(ctx, tmpl, in, engine.Get())
-	agentModel, err := modelForTools(ctx, in.Model, tools, in.DatasetIDs)
-	if err != nil {
-		return "", err
+	hasCorpusSearch := false
+	for _, t := range tools {
+		info, err := t.Info(ctx)
+		if err != nil {
+			return "", fmt.Errorf("agentic_rag: retrieval tool info: %w", err)
+		}
+		if info == nil {
+			continue
+		}
+		switch info.Name {
+		case searchBm25ChunksToolName, searchChunksToolName, grepChunksToolName, searchSemanticChunksToolName:
+			hasCorpusSearch = true
+		}
+	}
+	if len(in.DatasetIDs) > 0 && !hasCorpusSearch {
+		return "", errors.New("agentic_rag: datasets configured but no corpus search tool is enabled")
 	}
 
 	maxIter := agenticMaxIterations(in.MaxIterations)
@@ -496,7 +510,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 	cfg := &adk.ChatModelAgentConfig{
 		Name:          "smart-reasoning",
 		Instruction:   tmpl.Content,
-		Model:         agentModel,
+		Model:         in.Model,
 		MaxIterations: maxIter,
 		// Retry transient provider failures (MiniMax 529 overload, 429, 5xx,
 		// network hiccups) with seconds-scale backoff on EVERY model call of

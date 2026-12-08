@@ -21,7 +21,9 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	markdownlib "github.com/gomarkdown/markdown"
@@ -132,6 +134,7 @@ func (p *MarkdownParser) parseWithState(ctx context.Context, filename string, da
 		for index, child := range node.GetChildren() {
 			if paragraph, ok := child.(*ast.Paragraph); ok && bytes.Contains(paragraph.Content, []byte("|")) {
 				_, inList := node.(*ast.ListItem)
+				_, topLevel := node.(*ast.Document)
 				afterList := false
 				if index > 0 {
 					_, afterList = node.GetChildren()[index-1].(*ast.List)
@@ -139,6 +142,9 @@ func (p *MarkdownParser) parseWithState(ctx context.Context, filename string, da
 				content := paragraph.Content
 				if afterList {
 					content = dedentMarkdownTable(content)
+				}
+				if topLevel && bytes.Equal(content, paragraph.Content) {
+					content = dedentTopLevelTable(content)
 				}
 				if !inList && bytes.Equal(content, paragraph.Content) {
 					children = append(children, child)
@@ -207,6 +213,56 @@ func (p *MarkdownParser) parseWithState(ctx context.Context, filename string, da
 
 func (p *MarkdownParser) String() string {
 	return "MarkdownParser"
+}
+
+// preserveMarkdownTableLink keeps the destination through the HTML-to-TableData
+// conversion, which extracts only the visible text of each cell.
+func preserveMarkdownTableLink(node ast.Node, entering bool) ast.WalkStatus {
+	link, ok := node.(*ast.Link)
+	if !entering || !ok {
+		return ast.GoToNext
+	}
+	literal := strings.TrimSpace(markdownLinkEntity.ReplaceAllStringFunc(string(link.Destination), html.UnescapeString))
+	destination := literal
+	scheme, address, hasScheme := strings.Cut(destination, ":")
+	if destination == "" || (hasScheme && strings.EqualFold(scheme, "data")) {
+		return ast.SkipChildren
+	}
+	var text bytes.Buffer
+	for _, child := range link.GetChildren() {
+		walkLeaf(child, &text)
+	}
+	label := strings.TrimSpace(text.String())
+	if label == destination || (hasScheme && strings.EqualFold(scheme, "mailto") && label == address) {
+		return ast.SkipChildren
+	}
+	// A raw HTML span escapes once; link text rendering may decode entities
+	// before escaping and would turn a literal URL such as ?a=1&copy=2 into ©.
+	if label != "" {
+		literal = " (" + literal + ")"
+	}
+	ast.AppendChild(link, &ast.HTMLSpan{Leaf: ast.Leaf{Literal: []byte(html.EscapeString(literal))}})
+	return ast.SkipChildren
+}
+
+// markdownRendererPool reuses HTML renderer instances across table renders.
+// Each call takes and returns its own instance, so concurrent parses never
+// share one renderer (RenderNode mutates per-instance counters). A recycled
+// renderer carries heading-ID, front-matter and last-output-length counters,
+// but table node trees contain no headings, front matter, or leading soft
+// breaks, so those counters cannot change the produced markup.
+var markdownLinkEntity = regexp.MustCompile(`&(?:#[0-9]+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);`)
+
+var markdownRendererPool = sync.Pool{
+	New: func() any {
+		return mdhtml.NewRenderer(mdhtml.RendererOptions{})
+	},
+}
+
+func renderMarkdownNode(n ast.Node) []byte {
+	r := markdownRendererPool.Get().(*mdhtml.Renderer)
+	defer markdownRendererPool.Put(r)
+	return markdownlib.Render(n, r)
 }
 
 // markdownNew is a thin constructor so the extension set is owned
@@ -330,6 +386,35 @@ func dedentMarkdownTable(data []byte) []byte {
 		lines[i] = strings.TrimPrefix(lines[i], prefix)
 	}
 	return mdparser.NormalizeNewlines([]byte(strings.Join(lines, "\n")))
+}
+
+// GFM allows up to three spaces of indentation before each line of a table. At the top level
+// gomarkdown reads such a table as a paragraph that keeps the indentation of its continuation
+// lines, also when a line of text comes first. Normalize the lines from the first header and
+// delimiter row on, when each of them is indented by at most three spaces; a tab or four spaces
+// leave the paragraph to the parser's own rules, and the text before the table stays as it is.
+func dedentTopLevelTable(data []byte) []byte {
+	lines := strings.Split(string(data), "\n")
+	start := -1
+	for i := 0; i+1 < len(lines); i++ {
+		if isMarkdownTableRow(lines[i]) && isMarkdownTableSeparator(lines[i+1]) {
+			start = i
+			break
+		}
+	}
+	if start == -1 {
+		return data
+	}
+	for i := start; i < len(lines); i++ {
+		trimmed := strings.TrimLeft(lines[i], " ")
+		if strings.HasPrefix(trimmed, "\t") || len(lines[i])-len(trimmed) > 3 {
+			return data
+		}
+		lines[i] = trimmed
+	}
+	// Paragraph content has no final newline, and the block parser reads a delimiter row only
+	// when one ends it, as in a file.
+	return append(mdparser.NormalizeNewlines([]byte(strings.Join(lines, "\n"))), '\n')
 }
 
 // balanceTableColumns pads the header row and its separator up to the widest row's cell
@@ -511,7 +596,8 @@ func walkMarkdownBlocksWithImages(ctx context.Context, doc ast.Node, out *[]map[
 
 		switch n := child.(type) {
 		case *ast.Table:
-			markup := markdownlib.Render(n, mdhtml.NewRenderer(mdhtml.RendererOptions{}))
+			ast.WalkFunc(n, preserveMarkdownTableLink)
+			markup := renderMarkdownNode(n)
 			tableDoc, _ := html.Parse(bytes.NewReader(markup))
 			walkHTMLBlocksWithState(tableDoc, out, htmlState)
 			continue
@@ -848,6 +934,24 @@ func walkLeaf(n ast.Node, buf *bytes.Buffer) {
 		for _, c := range t.GetChildren() {
 			walkLeaf(c, buf)
 		}
+		buf.WriteString("](")
+		buf.Write(t.Destination)
+		buf.WriteByte(')')
+	case *ast.Link:
+		// gomarkdown keeps the URL on Destination, not in a child Text node, so
+		// the default branch dropped it. Keep the Markdown form, as for images.
+		// An autolink's text already is its URL.
+		var label bytes.Buffer
+		for _, c := range t.GetChildren() {
+			walkLeaf(c, &label)
+		}
+		dest := bytes.TrimPrefix(t.Destination, []byte("mailto:"))
+		if len(dest) == 0 || bytes.Equal(label.Bytes(), dest) {
+			buf.Write(label.Bytes())
+			return
+		}
+		buf.WriteByte('[')
+		buf.Write(label.Bytes())
 		buf.WriteString("](")
 		buf.Write(t.Destination)
 		buf.WriteByte(')')

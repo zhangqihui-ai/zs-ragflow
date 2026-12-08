@@ -28,7 +28,21 @@ import (
 var docExtract = deepdocoffice.OpenAndExtract
 
 type DOCParser struct {
-	textOnly bool
+	textOnly           bool
+	RemoveTOC          bool
+	RemoveHeaderFooter bool
+}
+
+func (p *DOCParser) ConfigureFromSetup(setup map[string]any) {
+	if p == nil {
+		return
+	}
+	if value, ok := setup["remove_toc"].(bool); ok {
+		p.RemoveTOC = value
+	}
+	if value, ok := setup["remove_header_footer"].(bool); ok {
+		p.RemoveHeaderFooter = value
+	}
 }
 
 func NewDOCParser() *DOCParser {
@@ -49,11 +63,6 @@ func (p *DOCParser) ParseWithResult(ctx context.Context, filename string, data [
 		return ParseResult{Err: fmt.Errorf("doc extract: %w", err)}
 	}
 
-	text, _, err := extractDocText(irJSON, mdText, plainText)
-	if err != nil {
-		return ParseResult{Err: fmt.Errorf("doc extract: %w", err)}
-	}
-
 	// Prefer the structured IR, which office_oxide recovers table
 	// (and list) structure for. Emitting structured sections lets the chunker
 	// render tables as HTML (#20918) instead of losing them to plain text — the
@@ -66,9 +75,14 @@ func (p *DOCParser) ParseWithResult(ctx context.Context, filename string, data [
 		if !p.textOnly {
 			sink = newOfficeMediaSink(ctx, officeMediaFormatDOCX)
 		}
-		if sections := buildDOCXJSONSections(irJSON, sink); len(sections) > 0 {
+		sections := buildDOCXJSONSectionsCore(irJSON, sink, docxSectionOptions{includeHeaderFooter: !p.RemoveHeaderFooter, removeTOC: p.RemoveTOC})
+		filtered := (p.RemoveHeaderFooter || p.RemoveTOC) && len(buildDOCXJSONSections(irJSON, nil)) > 0
+		if len(sections) > 0 || filtered {
 			if sink != nil && sink.err != nil {
 				return ParseResult{Err: sink.err}
+			}
+			if len(sections) == 0 {
+				sections = []map[string]any{{"text": "", "doc_type_kwd": "text"}}
 			}
 			return ParseResult{
 				File:     map[string]any{"name": filename, "format": "doc"},
@@ -79,6 +93,10 @@ func (p *DOCParser) ParseWithResult(ctx context.Context, filename string, data [
 		if sink != nil && sink.err != nil {
 			return ParseResult{Err: sink.err}
 		}
+	}
+	text, _, err := extractDocText(irJSON, mdText, plainText)
+	if err != nil {
+		return ParseResult{Err: fmt.Errorf("doc extract: %w", err)}
 	}
 	if strings.TrimSpace(text) == "" {
 		return ParseResult{Err: fmt.Errorf("doc extract: no text content")}

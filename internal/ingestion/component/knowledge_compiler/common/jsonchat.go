@@ -66,6 +66,15 @@ func RetryDelayFromCtx(ctx context.Context) (time.Duration, bool) {
 // (used where the caller already budgets external calls itself, e.g. the
 // entity-merge disambiguator — retrying there would blow through the budget).
 func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ...int) (map[string]any, error) {
+	return genJSON(ctx, chat, req, false, retryMax...)
+}
+
+// GenJSONOrArray accepts a homogeneous item array in addition to an object.
+func GenJSONOrArray(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ...int) (map[string]any, error) {
+	return genJSON(ctx, chat, req, true, retryMax...)
+}
+
+func genJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, allowArray bool, retryMax ...int) (map[string]any, error) {
 	maxRetries := jsonRetryMax
 	if len(retryMax) > 0 {
 		maxRetries = retryMax[0]
@@ -95,7 +104,7 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 			// with a fresh LLM call.
 			lastErr = err
 		} else {
-			result, parseErr := parseJSONOutput(ctx, resp, req.JSONOutput, attempt)
+			result, parseErr := parseJSONOutput(ctx, resp, req.JSONOutput, attempt, allowArray)
 			if parseErr == nil {
 				if message, ok := failureReporter.RecoveryMessage(attempt + 1); ok {
 					runtime.ReportProgressMessage(ctx, "Compiler", message)
@@ -131,7 +140,7 @@ func GenJSON(ctx context.Context, chat ChatInvoker, req ChatRequest, retryMax ..
 	return nil, lastErr
 }
 
-func parseJSONOutput(ctx context.Context, resp *ChatResponse, output *JSONOutput, attempt int) (map[string]any, error) {
+func parseJSONOutput(ctx context.Context, resp *ChatResponse, output *JSONOutput, attempt int, allowArray ...bool) (map[string]any, error) {
 	if resp == nil {
 		return nil, fmt.Errorf("%w: LLM returned no JSON response", ErrInvalidJSONReply)
 	}
@@ -148,6 +157,12 @@ func parseJSONOutput(ctx context.Context, resp *ChatResponse, output *JSONOutput
 	}
 	for i, candidate := range candidates {
 		result, err := tryUnmarshalJSONErr(candidate)
+		if err != nil && ((len(allowArray) > 0 && allowArray[0]) || (output != nil && output.AcceptArray)) {
+			var items []any
+			if arrayErr := json.Unmarshal([]byte(candidate), &items); arrayErr == nil && strings.HasPrefix(strings.TrimSpace(candidate), "[") {
+				result, err = map[string]any{"items": items}, nil
+			}
+		}
 		if err != nil {
 			// The response body can contain source document content.
 			appcommon.Info("knowledge_compiler: GenJSON unparseable candidate",
@@ -155,6 +170,9 @@ func parseJSONOutput(ctx context.Context, resp *ChatResponse, output *JSONOutput
 			continue
 		}
 		if output != nil {
+			if output.Normalize != nil {
+				result = output.Normalize(result)
+			}
 			if err := output.validator.Validate(result); err != nil {
 				captureJSONMismatch(ctx, output, resp, attempt+1, err)
 				return nil, &JSONSchemaError{Stage: output.Name, Detail: err}
@@ -202,7 +220,7 @@ func GraphJSONAttempt(ctx context.Context, chat ChatInvoker, req ChatRequest, at
 			return nil, err
 		}
 	}
-	return parseJSONOutput(ctx, resp, req.JSONOutput, attempt-1)
+	return parseJSONOutput(ctx, resp, req.JSONOutput, attempt-1, true)
 }
 
 func incompleteJSON(content string) bool {

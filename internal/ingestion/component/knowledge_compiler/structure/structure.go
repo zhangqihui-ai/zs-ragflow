@@ -342,6 +342,8 @@ func Run(ctx context.Context, deps common.Deps, param common.Param, inputs commo
 	dedupProgress := &dedupProgressReporter{chat: deps.Chat, total: rowCount}
 	decider := NewLLMMergeDecider(dedupProgress, llmID, deps.Embed, param.SimilarityThreshold)
 	decider.checkpoints = checkpoints
+	srcField, tgtField := RelationMemberFields(cfg.ParserConfig)
+	decider.SetRelationMembers(srcField, tgtField)
 	deduper := NewGroupedDeduper(decider)
 	dedupDone := remainingWindow.Sub(1, 4).Counter(ctx, rowCount)
 	for i, rows := range perBatch {

@@ -49,13 +49,14 @@ import (
 // indexed, and these bookkeeping inputs remain for the caller to apply to
 // document state (metadata merge + chunk/token counter bumps).
 type PipelineResult struct {
-	DocID            string
-	KbID             string
-	Metadata         map[string]any
-	Chunks           []map[string]any // populated only in debug (dry-run) mode
-	ChunkCount       int
-	TokenConsumption int
-	Duration         float64 // pipeline wall-clock seconds
+	DocID               string
+	KbID                string
+	Metadata            map[string]any
+	ManagedMetadataKeys []string
+	Chunks              []map[string]any // populated only in debug (dry-run) mode
+	ChunkCount          int
+	TokenConsumption    int
+	Duration            float64 // pipeline wall-clock seconds
 	// DocName, BuiltInMetadataConfig and AutoMetadataEnabled carry what the
 	// document-state finalizer needs to apply built-in metadata
 	// (update_time / file_name), mirroring Python apply_built_in_metadata.
@@ -323,6 +324,7 @@ func (s *PipelineExecutor) processOutput(ctx context.Context, pipelineOutput map
 	}
 
 	embeddingTokenConsumption := indexdoc.GetEmbeddingTokenConsumption(pipelineOutput)
+	managedMetadataKeys := collectManagedMetadataKeys(chunks)
 	metadata, err := indexdoc.ProcessChunksForPipeline(
 		chunks,
 		s.taskCtx.Doc.ID,
@@ -414,6 +416,7 @@ func (s *PipelineExecutor) processOutput(ctx context.Context, pipelineOutput map
 		DocID:                 s.taskCtx.Doc.ID,
 		KbID:                  s.taskCtx.Doc.KbID,
 		Metadata:              metadata,
+		ManagedMetadataKeys:   managedMetadataKeys,
 		ChunkCount:            chunkCount,
 		TokenConsumption:      embeddingTokenConsumption,
 		Duration:              s.terminalDuration(start),

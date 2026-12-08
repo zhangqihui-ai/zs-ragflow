@@ -408,7 +408,7 @@ func TestNLPRetrievalAdapter_SearchRejectsDatasetsFromMultipleTenants(t *testing
 			},
 		},
 	}
-	_, err := a.Search(t.Context(), nil, RetrievalRequest{
+	_, err := a.Search(permission.WithIdentity(t.Context(), "member", "tenant-a"), nil, RetrievalRequest{
 		Query:      "hi",
 		DatasetIDs: []string{"kb-1", "kb-2"},
 	})

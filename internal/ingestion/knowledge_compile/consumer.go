@@ -1376,7 +1376,7 @@ func rewriteMergedWikiPages(ctx context.Context, tenant string, pages []kccommon
 			if response == nil {
 				return fmt.Errorf("rewrite Wiki page %q returned no response", kccommon.MetaString(page.Meta, "slug"))
 			}
-			content := strings.TrimSpace(response.Content)
+			content := kccommon.DeduplicateMarkdownBlocks(response.Content)
 			if content == "" {
 				return fmt.Errorf("rewrite Wiki page %q returned empty content", kccommon.MetaString(page.Meta, "slug"))
 			}
@@ -1400,6 +1400,10 @@ func wikiPageMergeKey(product kccommon.Product) string {
 
 type mergedWikiPageDeleter interface {
 	DeleteMergedWikiPages(ctx context.Context, tenant, kb string, ids []string) error
+}
+
+type mergedWikiPageLinkUpdater interface {
+	removeMergedWikiLinksToPages(ctx context.Context, tenant, kb string, pages []kccommon.Product) error
 }
 
 func (c *Consumer) deleteMissingScopedWikiPages(ctx context.Context, tenant, kb, token string, affected map[string]struct{}, current []kccommon.Product) error {
@@ -1428,11 +1432,35 @@ func (c *Consumer) deleteMissingScopedWikiPages(ctx context.Context, tenant, kb,
 			ids = append(ids, page.ID)
 		}
 	}
-	if len(ids) == 0 {
+	// The contribution snapshot retains page identities after a successful
+	// delete, so a failed backlink update can be retried without the old row.
+	deletedPages := make([]kccommon.Product, 0, len(affected))
+	for key := range affected {
+		if _, remains := present[key]; remains {
+			continue
+		}
+		pageType, slug, ok := strings.Cut(key, "\x00")
+		if ok && pageType != "id" && slug != "" {
+			deletedPages = append(deletedPages, kccommon.Product{Meta: map[string]any{"page_type": pageType, "slug": slug}})
+		}
+	}
+	if len(ids) == 0 && len(deletedPages) == 0 {
 		return nil
 	}
 	return c.withWriteLock(ctx, kb, token, func() error {
-		return deleter.DeleteMergedWikiPages(ctx, tenant, kb, ids)
+		if len(ids) > 0 {
+			if err := deleter.DeleteMergedWikiPages(ctx, tenant, kb, ids); err != nil {
+				return err
+			}
+		}
+		if len(deletedPages) == 0 {
+			return nil
+		}
+		updater, ok := c.writer.(mergedWikiPageLinkUpdater)
+		if !ok {
+			return fmt.Errorf("knowledge_compile: Wiki page link cleanup is unsupported")
+		}
+		return updater.removeMergedWikiLinksToPages(ctx, tenant, kb, deletedPages)
 	})
 }
 

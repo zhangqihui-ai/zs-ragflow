@@ -189,13 +189,6 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 		topN = 8
 	}
 
-	datasets, err := a.resolveDatasets(ctx, db, req)
-	if err != nil {
-		return nil, err
-	}
-	if len(datasets.tenantIDs) != 1 {
-		return nil, fmt.Errorf("retrieval: datasets span multiple tenants")
-	}
 	// Dataset authorization must use the caller identity established by the
 	// agent run, not req.UserID, which is a configurable per-user memory filter.
 	userID := permission.UserIDFromContext(ctx)
@@ -213,6 +206,9 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 		return nil, permission.ErrUnauthenticated
 	}
 	tenantID := canvasTenantID(ctx)
+	if tenantID == "" {
+		return nil, fmt.Errorf("retrieval: tenant context is required: %w", permission.ErrPermissionDenied)
+	}
 	contextTenantID := permission.TenantIDFromContext(ctx)
 	if contextTenantID != "" && tenantID != "" && contextTenantID != tenantID {
 		return nil, permission.ErrIdentityMismatch
@@ -222,6 +218,13 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 			contextTenantID = tenantID
 		}
 		ctx = permission.WithIdentity(ctx, userID, contextTenantID)
+	}
+	datasets, err := a.resolveDatasets(ctx, db, req)
+	if err != nil {
+		return nil, err
+	}
+	if len(datasets.tenantIDs) != 1 {
+		return nil, fmt.Errorf("retrieval: datasets span multiple tenants")
 	}
 	checker := permission.NewDatabaseChecker(db)
 	if err := CheckCanvasDependencies(ctx, db, permission.ResourceKindDataset, datasets.kbIDs); err != nil {

@@ -19,6 +19,7 @@ package agentic_rag
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"ragflow/internal/agent/runtime"
@@ -33,11 +34,11 @@ func deepReadFixture() []map[string]interface{} {
 	}
 }
 
-// TestFetchScopedPrefersRegexpPushdown pins the healthy path: when the engine
-// implements regexp pushdown and accepts the query, the deep read must not issue
-// a second, slower filtered search.
-func TestFetchScopedPrefersRegexpPushdown(t *testing.T) {
-	fe := &grepFakeEngine{regexpChunks: deepReadFixture()}
+// Metadata reads must retain content beyond the keyword index's length limit.
+func TestFetchScopedUsesMetadataEvenWhenRegexpWorks(t *testing.T) {
+	rows := deepReadFixture()
+	rows[0]["content_with_weight"] = strings.Repeat("long content ", 4000)
+	fe := &grepFakeEngine{searchChunks: rows, regexpChunks: rows[1:]}
 	adapter := NewGrepAdapter(fe)
 
 	got, err := adapter.fetchScoped(context.Background(), runtime.GrepRequest{
@@ -48,19 +49,19 @@ func TestFetchScopedPrefersRegexpPushdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetchScoped: %v", err)
 	}
-	if fe.searchCalls != 0 {
-		t.Errorf("Search called %d times; the pushdown succeeded so the filter path must not run", fe.searchCalls)
+	if fe.searchCalls != 1 {
+		t.Errorf("Search called %d times; want exactly one metadata read", fe.searchCalls)
 	}
 	if len(got) != 2 || got[0].ID != "c1" || got[1].ID != "c2" {
 		t.Fatalf("chunks = %v, want [c1 c2] in reading order", chunkIDs(got))
 	}
+	if got[1].Content != rows[0]["content_with_weight"] {
+		t.Fatal("long chunk content was lost")
+	}
 }
 
-// TestFetchScopedFallsBackToMetadataFilter is the reason the fallback exists: an
-// index whose content_with_weight is not a searchable keyword rejects the
-// match-all regexp, and the deep read has to still return the document's chunks
-// rather than failing the tool call.
-func TestFetchScopedFallsBackToMetadataFilter(t *testing.T) {
+// A metadata read must also work when regex is unavailable.
+func TestFetchScopedDoesNotRequireRegexp(t *testing.T) {
 	fe := &grepFakeEngine{
 		searchByRegexpErr: errors.New(`Cannot search on field [content_with_weight] since it is not indexed`),
 		searchChunks:      deepReadFixture(),
@@ -73,10 +74,10 @@ func TestFetchScopedFallsBackToMetadataFilter(t *testing.T) {
 		DocScope:   []string{"d1"},
 	}, []string{"id", "content_with_weight", "doc_id", "docnm_kwd", "kb_id", "chunk_order_int"}, true)
 	if err != nil {
-		t.Fatalf("fetchScoped must degrade, not fail: %v", err)
+		t.Fatalf("fetchScoped: %v", err)
 	}
 	if fe.searchCalls != 1 {
-		t.Errorf("Search called %d times, want exactly 1 after the pushdown was rejected", fe.searchCalls)
+		t.Errorf("Search called %d times, want exactly 1 metadata read", fe.searchCalls)
 	}
 	if len(got) != 2 || got[0].ID != "c1" || got[1].ID != "c2" {
 		t.Fatalf("chunks = %v, want [c1 c2] in reading order", chunkIDs(got))

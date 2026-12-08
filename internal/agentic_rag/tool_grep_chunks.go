@@ -81,14 +81,13 @@ const grepChunksMaxResults = 30
 // tenant and dataset scope are injected at construction from the session, so the
 // tool never needs a canvas runtime.
 type GrepChunksTool struct {
-	tenantID   string
 	datasetIDs []string
 }
 
 // NewGrepChunksTool returns a GrepChunksTool scoped to the given tenant and
 // datasets, implementing eino's runtime.InvokableTool.
-func NewGrepChunksTool(tenantID string, datasetIDs []string) *GrepChunksTool {
-	return &GrepChunksTool{tenantID: tenantID, datasetIDs: datasetIDs}
+func NewGrepChunksTool(datasetIDs []string) *GrepChunksTool {
+	return &GrepChunksTool{datasetIDs: datasetIDs}
 }
 
 // Info returns the tool's metadata for the chat model. The parameter schema is
@@ -178,14 +177,12 @@ func (g *GrepChunksTool) invokableRun(ctx context.Context, argumentsInJSON strin
 	}
 
 	svc := runtime.GetGrepService()
-	tenantID := g.tenantID
 	req := runtime.GrepRequest{
 		Pattern:      query,
 		DatasetIDs:   datasetIDs,
 		DocScope:     docScope,
 		Sort:         grepChunksSortFields, // order by doc_id, page_num_int, chunk_order_int
 		SelectFields: grepChunksSelectFields,
-		TenantID:     tenantID,
 	}
 	reportRetrievalStart(ctx, "正在查找原文措辞")
 	chunks, err := svc.Grep(ctx, req)

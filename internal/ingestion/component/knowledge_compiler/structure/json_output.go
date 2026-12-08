@@ -81,7 +81,49 @@ func graphOutput(name string, config map[string]any, lang string, typed, relatio
 	if len(fields) == 0 {
 		return nil, nil
 	}
-	return common.NewJSONOutput(name, common.ObjectSchema(map[string]any{"items": common.ArraySchema(common.ObjectSchema(fields))}))
+	output, err := common.NewJSONOutput(name, common.ObjectSchema(map[string]any{"items": common.ArraySchema(common.ObjectSchema(fields))}))
+	if err != nil {
+		return nil, err
+	}
+	output.AcceptArray = true
+	output.Normalize = func(raw map[string]any) map[string]any {
+		fallback := entityItemFallbackKeys
+		if relation {
+			fallback = relationItemFallbackKeys
+		}
+		items := unwrapItems(raw, fallback...)
+		if items == nil {
+			return raw
+		}
+		for _, item := range items {
+			for canonical, aliases := range map[string][]string{
+				"name":   {"name", "entity", "entity_name", "label", "title"},
+				"source": sourceEndpointAliases, "target": targetEndpointAliases, "type": relationTypeAliases,
+			} {
+				if _, expected := fields[canonical]; !expected {
+					continue
+				}
+				if value, exists := item[canonical]; exists && value != "" {
+					continue
+				}
+				for _, alias := range aliases {
+					if value, exists := item[alias]; exists && value != "" {
+						item[canonical] = value
+						if _, expected := fields[alias]; !expected {
+							delete(item, alias)
+						}
+						break
+					}
+				}
+			}
+		}
+		wire := make([]any, len(items))
+		for i := range items {
+			wire[i] = items[i]
+		}
+		return map[string]any{"items": wire}
+	}
+	return output, nil
 }
 
 func exampleSchema(example any) map[string]any {

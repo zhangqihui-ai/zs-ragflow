@@ -10,9 +10,11 @@ import (
 
 // JSONOutput defines a compiler stage's structured response.
 type JSONOutput struct {
-	Name      string
-	Schema    map[string]any
-	validator *jsonschema.Resolved
+	Name        string
+	Schema      map[string]any
+	AcceptArray bool
+	Normalize   func(map[string]any) map[string]any
+	validator   *jsonschema.Resolved
 }
 
 // NewJSONOutput prepares the response schema and a local validator.

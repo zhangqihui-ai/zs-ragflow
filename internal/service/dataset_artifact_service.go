@@ -220,7 +220,10 @@ func (scope wikiPageScope) filter() map[string]interface{} {
 func (s *DatasetArtifactService) listWikiPages(ctx context.Context, tenantID, datasetID string, scope wikiPageScope, pageType, topic, keywords string, page, pageSize int) ([]WikiPageItem, int64, error) {
 	filter := scope.filter()
 	if pageType != "" {
-		filter["page_type_kwd"] = []string{pageType}
+		filter["or"] = []map[string]interface{}{
+			{"entity_type_kwd": []string{pageType}},
+			{"page_type_kwd": []string{pageType}},
+		}
 	}
 	if topic != "" {
 		filter["topic_kwd"] = []string{kccommon.NormalizeWikiTopicPath(topic)}
@@ -353,7 +356,6 @@ func (s *DatasetArtifactService) getWikiPage(ctx context.Context, tenantID, data
 	// filter matches the stored value exactly.
 	slugKwd := pageType + "/" + slug
 	filter := scope.filter()
-	filter["page_type_kwd"] = []string{pageType}
 	filter["slug_kwd"] = []string{slugKwd}
 	chunks, _, err := s.searchCompiled(ctx, tenantID, datasetID, filter,
 		[]string{"id", "slug_kwd", "title_kwd", "page_type_kwd", "compile_kwd", "entity_type_kwd", "type_kwd", "topic_kwd",
@@ -420,7 +422,6 @@ func (s *DatasetArtifactService) UpdateWikiPage(ctx context.Context, tenantID, d
 	slugKwd := pageType + "/" + slug
 	filter := map[string]interface{}{
 		"type_kwd":      []string{CompileKwdWikiPage},
-		"page_type_kwd": []string{pageType},
 		"slug_kwd":      []string{slugKwd},
 		"available_int": 1, // merged dataset-level page only
 	}
@@ -469,8 +470,11 @@ type WikiTopicItem struct {
 // title/slug/summary, mirroring Python list_wiki_topics.
 func (s *DatasetArtifactService) ListWikiTopics(ctx context.Context, tenantID, datasetID, keywords string) ([]WikiTopicItem, int64, error) {
 	filter := map[string]interface{}{
-		"type_kwd":      []string{CompileKwdWikiPage},
-		"page_type_kwd": []string{"concept", "entity", "topic"},
+		"type_kwd": []string{CompileKwdWikiPage},
+		"or": []map[string]interface{}{
+			{"entity_type_kwd": []string{"concept", "entity", "topic"}},
+			{"page_type_kwd": []string{"concept", "entity", "topic"}},
+		},
 		"available_int": 1, // count only merged pages, not per-doc source rows
 	}
 	const batchSize = 1000
@@ -513,8 +517,11 @@ func (s *DatasetArtifactService) ListWikiTopics(ctx context.Context, tenantID, d
 // contains the keyword.
 func (s *DatasetArtifactService) wikiTopicsWithKeywordPages(ctx context.Context, tenantID, datasetID, lowerKeyword string) (map[string]bool, error) {
 	filter := map[string]interface{}{
-		"type_kwd":      []string{CompileKwdWikiPage},
-		"page_type_kwd": []string{"concept", "entity"},
+		"type_kwd": []string{CompileKwdWikiPage},
+		"or": []map[string]interface{}{
+			{"entity_type_kwd": []string{"concept", "entity"}},
+			{"page_type_kwd": []string{"concept", "entity"}},
+		},
 	}
 	fields := []string{"topic_kwd", "title_kwd", "slug_kwd", "summary_with_weight"}
 	matching := make(map[string]bool)
