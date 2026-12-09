@@ -477,20 +477,31 @@ func (s *DatasetArtifactService) ListWikiTopics(ctx context.Context, tenantID, d
 		},
 		"available_int": 1, // count only merged pages, not per-doc source rows
 	}
-	const batchSize = 1000
-	fields := []string{"topic_kwd"}
-	chunks := make([]map[string]interface{}, 0, batchSize)
-	for offset := 0; ; offset += batchSize {
-		batch, total, err := s.searchCompiled(ctx, tenantID, datasetID, filter, fields, offset, batchSize, nil)
-		if err != nil {
-			return nil, 0, err
+	topics := make(map[string]WikiTopicItem)
+	err := engine.VisitChunkGroups(ctx, engine.Get(), types.ChunkGroupRequest{
+		IndexName: wikiIndexName(tenantID), DatasetID: datasetID,
+		Fields: []string{"topic_kwd"}, Filter: filter, GroupByMember: true,
+	}, 0, func(group types.ChunkGroup) error {
+		topic := kccommon.NormalizeWikiTopicPath(firstStringValue(group.Fields["topic_kwd"]))
+		if topic == "" {
+			return nil
 		}
-		chunks = append(chunks, batch...)
-		if len(batch) == 0 || int64(len(chunks)) >= total {
-			break
+		key := strings.ToLower(topic)
+		item, exists := topics[key]
+		if !exists {
+			item = WikiTopicItem{Topic: topic, Title: kccommon.WikiTopicLeaf(topic), Slug: topic}
 		}
+		item.PageCount += int(group.Count)
+		topics[key] = item
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
 	}
-	items := aggregateWikiTopicItems(chunks)
+	items := make([]WikiTopicItem, 0, len(topics))
+	for _, item := range topics {
+		items = append(items, item)
+	}
 	if keywords != "" {
 		// The topic tree must survive searching by a page that lives under a
 		// topic (e.g. "Daisy" under "General"), so topics also match when any

@@ -39,7 +39,7 @@ import (
 var (
 	Logger      *zap.Logger
 	Sugar       *zap.SugaredLogger
-	atomicLevel zap.AtomicLevel
+	atomicLevel = zap.NewAtomicLevel()
 
 	stdLogOnce sync.Once
 	stdLogger  *log.Logger
