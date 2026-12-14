@@ -1177,6 +1177,12 @@ func (s *ChatSessionService) chatCompletions(
 	ctx = common.WithSessionID(ctx, sessionID)
 
 	common.Info("ChatCompletions started")
+	channel := "web"
+	if agenticAsk {
+		channel = "mcp"
+	} else if ctx.Value(apiChatKey{}) == true {
+		channel = "api"
+	}
 
 	// --- 1. Normalize messages ---
 	storeHistoryMessages, err := ResolveStoreHistoryMessages(kwargs)
@@ -1352,6 +1358,9 @@ func (s *ChatSessionService) chatCompletions(
 			}
 			if result.Final {
 				failed := strings.Contains(result.Answer, "**ERROR**")
+				if session == nil && channel == "api" && !failed && successfulReply(fullAnswer.String()+result.Answer) {
+					countStatelessReply(ctx, dialog.TenantID, chatID)
+				}
 				if session != nil && !failed {
 					// Store with <think>thinking content</think>
 					content := fullAnswer.String()
@@ -1365,6 +1374,7 @@ func (s *ChatSessionService) chatCompletions(
 						if result.Prompt != "" {
 							message["prompt"] = result.Prompt
 						}
+						message["reply_channel"] = channel
 						attachTurnCost(message, result)
 					}
 					saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1549,6 +1559,7 @@ func (s *ChatSessionService) chatCompletions(
 			if agenticAsk {
 				turn := s.getSessionMessagesAsSlice(session)
 				reply := turn[len(turn)-1]
+				reply["reply_channel"] = channel
 				reply["reference"] = reference[len(reference)-1]
 				if newAskSession {
 					// Create the session and its first complete turn in one transaction.
@@ -1568,10 +1579,17 @@ func (s *ChatSessionService) chatCompletions(
 				}
 			} else if ctx.Err() == nil && !strings.Contains(stringValue(ans["answer"]), "**ERROR**") {
 				saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
-				s.updateSessionMessages(saveCtx, session, s.getSessionMessagesAsSlice(session), reference)
+				turn := s.getSessionMessagesAsSlice(session)
+				if len(turn) > 0 {
+					turn[len(turn)-1]["reply_channel"] = channel
+				}
+				s.updateSessionMessages(saveCtx, session, turn, reference)
 				saveCancel()
 			}
 			return sanitizeJSONFloats(result).(map[string]interface{}), nil
+		}
+		if channel == "api" && final && successfulReply(stringValue(ans["answer"])) {
+			countStatelessReply(ctx, dialog.TenantID, chatID)
 		}
 		ans["id"] = messageID
 		ans["session_id"] = sessionID
@@ -1677,7 +1695,7 @@ func (s *ChatSessionService) normalizeCompletionMessages(
 	for _, msg := range messages {
 		message := make(map[string]interface{}, len(msg))
 		for key, value := range msg {
-			if key == "prompt" || key == "usage" || key == "elapsed_ms" || key == "reference" {
+			if key == "reply_channel" || key == "prompt" || key == "usage" || key == "elapsed_ms" || key == "reference" {
 				continue
 			}
 			message[key] = value
@@ -1852,7 +1870,7 @@ func (s *ChatSessionService) filterSystemAndLeadingAssistant(session *entity.Cha
 		}
 		message := make(map[string]interface{}, len(msg))
 		for key, value := range msg {
-			if key == "prompt" || key == "usage" || key == "elapsed_ms" || key == "reference" {
+			if key == "reply_channel" || key == "prompt" || key == "usage" || key == "elapsed_ms" || key == "reference" {
 				continue
 			}
 			message[key] = value

@@ -37,12 +37,11 @@ const combine = (points: Bucket[]) =>
   points.reduce(
     (a, b) => ({
       calls: a.calls + b.calls,
-      api_replies: a.api_replies + b.api_replies,
       total: a.total + b.total,
       input: a.input + b.input,
       output: a.output + b.output,
     }),
-    { calls: 0, api_replies: 0, total: 0, input: 0, output: 0 },
+    { calls: 0, total: 0, input: 0, output: 0 },
   );
 const remainder = (p: Bucket) => p.total - p.input - p.output;
 
@@ -166,6 +165,84 @@ function UsagePanel({
   period: Period;
   setPeriod: (value: Period) => void;
 }) {
+  return (
+    <section className="panel token-panel">
+      <header>
+        <h2>调用统计</h2>
+        <div className="segments metric-picker" role="group" aria-label="统计维度">
+          {(Object.keys(metrics) as Metric[]).map((key) => (
+            <button
+              key={key}
+              aria-pressed={metric === key}
+              onClick={() => setMetric(key)}
+            >
+              {metrics[key]}
+            </button>
+          ))}
+        </div>
+        <div className="segments" role="group" aria-label="统计时段">
+          {periods.map((o) => (
+            <button
+              key={o.value}
+              aria-pressed={period === o.value}
+              onClick={() => setPeriod(o.value)}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </header>
+      {metric === "replies" ? (
+        <ReplyStats summary={summary} />
+      ) : (
+        <ModelStats key={metric} summary={summary} metric={metric} />
+      )}
+    </section>
+  );
+}
+
+const channels = [
+  { key: "web", name: "网页对话", color: "var(--chart-green)" },
+  { key: "share", name: "分享对话", color: "var(--chart-amber)" },
+  { key: "api", name: "API 对话", color: "var(--chart-blue)" },
+  { key: "mcp", name: "MCP 对话", color: "var(--chart-violet)" },
+] as const;
+
+function ReplyStats({ summary }: { summary: Dashboard }) {
+  const series = channels.map(({ key, name, color }) => ({
+    name, color, values: summary.trend.map(point => point.replies[key]),
+  }));
+  const total = sum(series.map(s => sum(s.values)));
+  return (
+    <>
+      <div className="token-body">
+        <div>
+          <div className="token-figures reply-figures">
+            <span>对话总数<strong>{number.format(total)}</strong></span>
+            {series.map(s => <span key={s.name}>{s.name}<strong>{number.format(sum(s.values))}</strong></span>)}
+          </div>
+          <UsageChart metric="replies" trend={summary.trend} series={series} />
+        </div>
+        <div className="model-ranking">
+          <header><h3>聊天应用调用排行</h3></header>
+          {!summary.assistants.length && <p>暂无可见的聊天应用记录</p>}
+          {summary.assistants.map((app, index) => (
+            <div className="app-rank" key={app.id}>
+              <small>{index + 1}</small>
+              <span title={app.name}>{app.name}</span>
+              <b>{number.format(app.count)} 次</b>
+              <small>{number.format(app.count * 100 / total)}%</small>
+              <div><div style={{ width: app.count * 100 / total + "%", background: "var(--chart-green)" }} /></div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p>每次成功回复计一次，排行仅显示可见的聊天应用。历史普通会话缺少来源标记时计入网页对话，未保存的 API 对话从上线后开始统计。</p>
+    </>
+  );
+}
+
+function ModelStats({ summary, metric }: { summary: Dashboard; metric: Exclude<Metric, "replies"> }) {
   const [selection, select] = useState("");
   const models = summary.model_usage
     .map((m) => {
@@ -229,35 +306,7 @@ function UsagePanel({
         ].filter((s) => sum(s.values))
       : visible.map((m) => ({ ...m, values: m.daily.map((d) => d[metric]) }));
   return (
-    <section className="panel token-panel">
-      <header>
-        <h2>调用统计</h2>
-        <div className="segments metric-picker" role="group" aria-label="统计维度">
-          {(Object.keys(metrics) as Metric[]).map((key) => (
-            <button
-              key={key}
-              aria-pressed={metric === key}
-              onClick={() => {
-                select("");
-                setMetric(key);
-              }}
-            >
-              {metrics[key]}
-            </button>
-          ))}
-        </div>
-        <div className="segments" role="group" aria-label="统计时段">
-          {periods.map((o) => (
-            <button
-              key={o.value}
-              aria-pressed={period === o.value}
-              onClick={() => setPeriod(o.value)}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-      </header>
+    <>
       <div className="token-body">
         <div>
           <div className="chart-heading">
@@ -265,7 +314,7 @@ function UsagePanel({
               {metric !== "total" ? (
                 <>
                   <span>
-                    {metric === "calls" ? "调用次数" : "API 回复数"}
+                    调用次数
                     <strong>{number.format(callTotal)}</strong>
                   </span>
                   {metric === "calls" && !selected && (
@@ -353,11 +402,7 @@ function UsagePanel({
         <div className="model-ranking">
           <header>
             <h3>
-              {metric === "total"
-                ? "模型用量排行"
-                : metric === "calls"
-                  ? "模型调用排行"
-                  : "API 回复排行"}
+              {metric === "total" ? "模型用量排行" : "模型调用排行"}
             </h3>
             {selected && <button onClick={() => select("")}>查看全部</button>}
           </header>
@@ -383,12 +428,9 @@ function UsagePanel({
       <p>
         {metric === "calls" ? (
           "LLM 按已保存的问答记录统计，有多次调用明细时逐次计数。Embedding 按成功的向量请求批次计数。"
-        ) : metric === "api_replies" ? (
-          "按已保存的 API 回复计数，排除开场白和智能体会话。涉及多个模型的回复计入未归属。"
         ) : (
           <>
-            统计已保存的网页和 API
-            问答及向量调用，含估算值。橙色表示向量输入，仅统计功能上线后的调用。
+            统计已保存的问答及向量调用，含估算值。橙色表示向量输入，仅统计功能上线后的调用。
             {estimated > 0 && "其中 " + number.format(estimated) + " 个向量 Token 为估算值。"}
             {unknown && "缺少模型信息的用量列为未归属。"}
             {summary.period_missing_usage > 0 &&
@@ -396,7 +438,7 @@ function UsagePanel({
           </>
         )}
       </p>
-    </section>
+    </>
   );
 }
 

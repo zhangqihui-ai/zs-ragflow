@@ -9,11 +9,10 @@ export const periods: { value: Period; label: string }[] = [
   { value: "30d", label: "近 30 天" },
 ];
 
-export const metrics = { calls: "模型调用", total: "Token 消耗", api_replies: "对话 API" } as const;
+export const metrics = { calls: "模型调用", total: "Token 消耗", replies: "对话统计" } as const;
 export type Metric = keyof typeof metrics;
 export type Bucket = {
   calls: number;
-  api_replies: number;
   input: number;
   output: number;
   total: number;
@@ -29,7 +28,8 @@ export type Dashboard = {
   knowledge_bases: number;
   documents: number;
   chats: number;
-  trend: { time: string; llm: number }[];
+  trend: { time: string; llm: number; replies: { web: number; share: number; api: number; mcp: number } }[];
+  assistants: { id: string; name: string; count: number }[];
   storage_bytes: number;
   model_usage: ModelSeries[];
   period_missing_usage: number;
@@ -54,12 +54,14 @@ const day = 86_400_000;
 function demoData(period: Period): DashboardState {
   const count = { "24h": 24, "7d": 7, "30d": 30 }[period];
   const end = new Date();
-  const trend = Array.from({ length: count }, (_, i) => ({
-    time: new Date(
+  const trend = Array.from({ length: count }, (_, i) => {
+    const llm = [46, 72, 58, 95, 70, 114, 89][i % 7];
+    return { time: new Date(
       end.getTime() - (count - i - 1) * (period === "24h" ? day / 24 : day),
     ).toISOString(),
-    llm: [46, 72, 58, 95, 70, 114, 89][i % 7],
-  }));
+    llm, replies: { web: llm - 24, share: 8, api: 12, mcp: 4 },
+    };
+  });
   return {
     status: "demo",
     summary: {
@@ -67,6 +69,7 @@ function demoData(period: Period): DashboardState {
       documents: 826,
       chats: 6,
       trend,
+      assistants: [{id:"demo",name:"产品助手",count:trend.reduce((n,p) => n + p.llm,0)}],
       storage_bytes: 360000000,
       updated_at: end.toISOString(),
       period_missing_usage: 0,
@@ -81,7 +84,6 @@ function demoData(period: Period): DashboardState {
           const calls = j === 2 ? llm * 2 : j === 3 ? llm % 3 : Math.floor(llm / 3) * (2 - j);
           return {
             calls,
-            api_replies: j === 2 ? 0 : Math.floor(calls / 4),
             input,
             output,
             total: input + output,

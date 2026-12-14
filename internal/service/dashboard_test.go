@@ -14,7 +14,7 @@ func TestDashboardTenantScopeAndUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&entity.EmbeddingUsage{}); err != nil {
+	if err := db.AutoMigrate(&entity.EmbeddingUsage{}, &entity.APIReplyUsage{}); err != nil {
 		t.Fatal(err)
 	}
 	statements := []string{
@@ -33,6 +33,7 @@ func TestDashboardTenantScopeAndUsage(t *testing.T) {
 		`INSERT INTO api_4_conversation VALUES('api-chat','own',1735722000000,'dialog'),('api-agent','own',1735722000000,'agent')`,
 		`INSERT INTO api_4_conversation_message VALUES('api-chat','assistant',1735722000,'{"model":"test-model","input_tokens":4,"output_tokens":6,"total_tokens":10}',NULL,1),('api-agent','assistant',1735722000,'{"total_tokens":999}',NULL,1)`,
 	}
+	statements = append(statements, "ALTER TABLE conversation ADD COLUMN mcp_scope TEXT", "ALTER TABLE conversation_message ADD COLUMN metadata TEXT")
 	for _, sql := range statements {
 		if err := db.Exec(sql).Error; err != nil {
 			t.Fatal(err)
@@ -81,7 +82,7 @@ func TestDashboardTenantScopeAndUsage(t *testing.T) {
 	if _, err = loadDashboard(context.Background(), db, "tenant-a", "invalid", now); err == nil {
 		t.Fatal("invalid period accepted")
 	}
-	if result.Chats != 1 || len(result.ModelUsage) != 2 || result.ModelUsage[0].Model != "" || result.ModelUsage[1].Model != "test-model" || result.ModelUsage[1].Daily[20].Calls != 1 || result.ModelUsage[1].Daily[20].APIReplies != 1 || result.ModelUsage[0].Daily[20].APIReplies != 0 || result.ModelUsage[1].Daily[20].Total != 10 {
+	if result.Chats != 1 || len(result.ModelUsage) != 2 || result.ModelUsage[0].Model != "" || result.ModelUsage[1].Model != "test-model" || result.ModelUsage[1].Daily[20].Calls != 1 || result.Trend[20].Replies != (replyCounts{Web: 1, Share: 1}) || result.ModelUsage[1].Daily[20].Total != 10 {
 		t.Fatalf("models: %+v", result.ModelUsage)
 	}
 	for _, table := range []string{"dialog", "knowledgebase"} {
@@ -121,6 +122,21 @@ func TestDashboardTenantScopeAndUsage(t *testing.T) {
 		t.Fatalf("bad embedding usage: %+v", r)
 	}
 
+	if err := db.Exec("UPDATE dialog SET permission='team' WHERE id='own'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO conversation_message VALUES ('s1','assistant',1735722000,NULL,NULL,2,'{"reply_channel":"api"}'),('s1','assistant',1735722000,NULL,NULL,3,'{"reply_channel":"mcp"}'),('s1','assistant',1735722000,NULL,NULL,0,NULL)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []string{"tenant-a", "tenant-a", "tenant-b"} {
+		if err := incrementAPIReplies(db, tenant, "own", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	channels, err := loadDashboard(context.Background(), db, "tenant-a", "7d", now)
+	if err != nil || channels.Trend[6].Replies != (replyCounts{Web: 1, API: 3, MCP: 1}) || channels.Trend[6].Calls != 5 || len(channels.Assistants) != 1 || channels.Assistants[0].Count != 5 {
+		t.Fatalf("reply channels %+v %v", channels, err)
+	}
 }
 
 func TestDashboardUsageTotalsAndInvalidData(t *testing.T) {

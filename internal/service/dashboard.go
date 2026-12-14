@@ -14,14 +14,22 @@ import (
 	"ragflow/internal/permission"
 )
 
+type replyCounts struct {
+	Web   int64 `json:"web"`
+	Share int64 `json:"share"`
+	API   int64 `json:"api"`
+	MCP   int64 `json:"mcp"`
+}
+
 type dashboardPoint struct {
-	Time         string `json:"time"`
-	Calls        int64  `json:"llm"`
-	Embedding    *int64 `json:"embedding"`
-	Input        int64  `json:"input"`
-	Output       int64  `json:"output"`
-	Total        int64  `json:"total"`
-	Unclassified int64  `json:"unclassified"`
+	Replies      replyCounts `json:"replies"`
+	Time         string      `json:"time"`
+	Calls        int64       `json:"llm"`
+	Embedding    *int64      `json:"embedding"`
+	Input        int64       `json:"input"`
+	Output       int64       `json:"output"`
+	Total        int64       `json:"total"`
+	Unclassified int64       `json:"unclassified"`
 }
 type dashboardRank struct {
 	ID    string `json:"id"`
@@ -41,11 +49,11 @@ type modelSeries struct {
 	Daily     []tokenBucket `json:"daily"`
 }
 type tokenBucket struct {
-	Calls      int64 `json:"calls"`
-	APIReplies int64 `json:"api_replies"`
-	Input      int64 `json:"input"`
-	Output     int64 `json:"output"`
-	Total      int64 `json:"total"`
+	Calls int64 `json:"calls"`
+
+	Input  int64 `json:"input"`
+	Output int64 `json:"output"`
+	Total  int64 `json:"total"`
 }
 
 // DashboardResponse contains tenant-scoped inventory and saved chat-message statistics.
@@ -148,14 +156,24 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 		return &series[key].Daily[index]
 	}
 	assistantCounts := map[string]dashboardRank{}
+	addRank := func(id, name, owner, visibility string, n int64) {
+		if visibility != string(entity.TenantPermissionTeam) && (viewer == "" || owner != viewer) {
+			return
+		}
+		a := assistantCounts[id]
+		a.ID = id
+		a.Name = name
+		a.Count += n
+		assistantCounts[id] = a
+	}
 	recalls := map[string]int64{}
 	for _, source := range []struct {
 		session, message string
-		api              bool
+		shared           bool
 	}{{"conversation", "conversation_message", false}, {"api_4_conversation", "api_4_conversation_message", true}} {
 		sessions := func() *gorm.DB {
 			q := db.Table(source.session+" AS c").Joins("JOIN dialog AS d ON d.id = c.dialog_id").Where("d.tenant_id = ? AND d.status = ?", tenantID, "1")
-			if source.api {
+			if source.shared {
 				q = q.Where("(c.source IS NULL OR c.source <> ?)", "agent")
 			}
 			return q
@@ -172,13 +190,19 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 			return nil, err
 		}
 		r.Messages += n
-		rows, err := messages().Where("m.role = ?", "assistant").Select("d.id, d.name, d.user_id, d.permission, m.created_at, c.create_time, m.usage, m.reference, m.position").Rows()
+		fields := "d.id, d.name, d.user_id, d.permission, m.created_at, c.create_time, m.usage, m.reference, m.position"
+		if !source.shared {
+			fields += ", c.mcp_scope IS NOT NULL AS published_mcp, m.metadata"
+		}
+		rows, err := messages().Where("m.role = ?", "assistant").Select(fields).Rows()
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var row struct {
 				ID, Name, UserID, Permission string
+				PublishedMCP                 bool
+				Metadata                     []byte
 				CreatedAt                    *float64
 				CreateTime                   *int64
 				Usage, Reference             []byte
@@ -233,24 +257,23 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 						b.Output += int64(part.CompletionTokens)
 						b.Total += int64(part.TotalTokens)
 					}
-					// A saved API reply counts once, even if several models contributed.
-					if source.api {
-						model, provider := parts[0].Model, parts[0].Provider
-						for _, part := range parts[1:] {
-							if model != part.Model || provider != part.Provider {
-								model, provider = "", ""
-								break
-							}
-						}
-						bucketFor(model, provider, index).APIReplies++
+					var meta struct {
+						Channel string `json:"reply_channel"`
 					}
-				}
-				if row.Permission == string(entity.TenantPermissionTeam) || (viewer != "" && row.UserID == viewer) {
-					a := assistantCounts[row.ID]
-					a.ID = row.ID
-					a.Name = row.Name
-					a.Count++
-					assistantCounts[row.ID] = a
+					if len(row.Metadata) > 0 {
+						_ = json.Unmarshal(row.Metadata, &meta)
+					}
+					switch {
+					case source.shared:
+						p.Replies.Share++
+					case row.PublishedMCP || meta.Channel == "mcp":
+						p.Replies.MCP++
+					case meta.Channel == "api":
+						p.Replies.API++
+					default:
+						p.Replies.Web++
+					}
+					addRank(row.ID, row.Name, row.UserID, row.Permission, 1)
 				}
 				for id := range dashboardReferenceIDs(row.Reference) {
 					if _, ok := kbNames[id]; ok {
@@ -272,6 +295,24 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 		rows.Close()
 		if err != nil {
 			return nil, err
+		}
+	}
+	// OpenAI-compatible and history-free API calls have no saved message.
+	var apiRows []struct {
+		ID, Name, UserID, Permission string
+		HourStart, Replies           int64
+	}
+	if err := db.Table("api_reply_usage AS u").Joins("JOIN dialog AS d ON d.id = u.dialog_id AND d.tenant_id = u.tenant_id").
+		Where("u.tenant_id = ? AND d.status = ? AND u.hour_start BETWEEN ? AND ?", tenantID, "1", start.Unix(), now.Unix()).
+		Select("d.id, d.name, d.user_id, d.permission, u.hour_start, u.replies").Scan(&apiRows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range apiRows {
+		i := int(time.Unix(row.HourStart, 0).Sub(start) / step)
+		if i >= 0 && i < len(r.Trend) {
+			r.Trend[i].Calls += row.Replies
+			r.Trend[i].Replies.API += row.Replies
+			addRank(row.ID, row.Name, row.UserID, row.Permission, row.Replies)
 		}
 	}
 	if err := r.addEmbeddingUsage(db, tenantID, start, dailyStart, now, step); err != nil {

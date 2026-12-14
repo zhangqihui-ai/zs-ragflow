@@ -536,6 +536,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 		// citation renumbering or Agentic synthesis.
 		deferContent := byName && (needReference || effectiveReasoning == reasoningLevelAgentic)
 		events := make(chan OpenAIStreamEvent, 16)
+		completed := make(chan bool, 1)
 		go func() {
 			defer close(events)
 
@@ -615,6 +616,7 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 						!sendEvent(OpenAIStreamEvent{Kind: OpenAIEventContent, Delta: finalContent}) {
 						return
 					}
+					completed <- successfulReply(finalContent) || (finalContent == "" && successfulReply(fullContent))
 					fullContent = finalContent
 					completionTok = tokenizer.NumTokensFromString(finalContent)
 					if reasoningText.Len() > 0 {
@@ -706,6 +708,14 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			if !byName || !c.Writer.Written() {
 				writeDataError(err.Error())
 			}
+		} else {
+			select {
+			case ok := <-completed:
+				if ok {
+					countStatelessReply(ctx, dialog.TenantID, dialog.ID)
+				}
+			default:
+			}
 		}
 	} else {
 		var finalResult AsyncChatResult
@@ -794,6 +804,9 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, chatID string,
 			},
 			"choices": choices,
 		})
+		if successfulReply(content) && len(c.Errors) == 0 {
+			countStatelessReply(ctx, dialog.TenantID, dialog.ID)
+		}
 	}
 	common.Info("OpenAIChatCompletions completed", zap.String("chat_id", chatID))
 }

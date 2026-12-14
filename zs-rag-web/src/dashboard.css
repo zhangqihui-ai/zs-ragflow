@@ -376,6 +376,9 @@
   background: transparent;
   padding: 0;
 }
+.token-figures.reply-figures { gap: 12px 5%; }
+.app-rank { font-size: 12px; color: var(--muted); }
+.app-rank,
 .model-ranking > button {
   display: grid;
   width: 100%;
@@ -397,6 +400,7 @@
   text-align: right;
   font-size: 11px;
 }
+.app-rank > div,
 .model-ranking button > div,
 .quota-track {
   height: 4px;
@@ -404,6 +408,7 @@
   background: var(--accent-light);
   border-radius: 5px;
 }
+.app-rank > div > div,
 .model-ranking button > div > div,
 .quota-track div {
   height: 100%;

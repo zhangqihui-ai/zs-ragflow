@@ -255,6 +255,10 @@ func (h *ChatSessionHandler) ChatCompletions(c *gin.Context) {
 		delete(rawBody, key)
 	}
 	kwargs := rawBody
+	requestCtx := c.Request.Context()
+	if c.GetBool("auth_via_api_token") {
+		requestCtx = service.WithAPIChat(requestCtx)
+	}
 
 	// Determine stream mode
 	streamMode := true
@@ -269,7 +273,7 @@ func (h *ChatSessionHandler) ChatCompletions(c *gin.Context) {
 		c.Header("Connection", "keep-alive")
 		c.Header("X-Accel-Buffering", "no")
 
-		ctx, cancel := context.WithCancel(c.Request.Context())
+		ctx, cancel := context.WithCancel(requestCtx)
 		defer cancel()
 
 		streamChan := make(chan string, 32)
@@ -307,7 +311,7 @@ func (h *ChatSessionHandler) ChatCompletions(c *gin.Context) {
 		clearResponseWriteDeadline(c)
 		var result map[string]interface{}
 		result, err = h.chatSessionService.ChatCompletions(
-			c.Request.Context(),
+			requestCtx,
 			req.ChatID, sessionID,
 			req.Messages, req.Question, req.Files,
 			req.LLMID, genConfig, kwargs,
