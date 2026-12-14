@@ -390,7 +390,14 @@ func (s *ChatPipelineService) agenticRag(
 		// exists: nothing else tells the client. The chat page renders it under
 		// the answer, and a caller comparing runs reads it instead of grepping
 		// the server log.
-		promptTokens, completionTokens, totalTokens, _ := tokenizer.GetRunUsage(runCtx).Snapshot()
+		runUsage := tokenizer.GetRunUsage(runCtx)
+		promptTokens, completionTokens, totalTokens, _ := runUsage.Snapshot()
+		var models []ChatTurnUsage
+		for _, c := range runUsage.CallSnapshot() {
+			if c.TotalTokens > 0 || c.PromptTokens+c.CompletionTokens > 0 {
+				models = append(models, ChatTurnUsage{Model: c.Model, PromptTokens: c.PromptTokens, CompletionTokens: c.CompletionTokens, TotalTokens: max(c.TotalTokens, c.PromptTokens+c.CompletionTokens)})
+			}
+		}
 
 		// Persist the same thinking and final answer the stream renders, with
 		// the final answer's citation handles compacted against its reference.
@@ -401,6 +408,7 @@ func (s *ChatPipelineService) agenticRag(
 			Final:                 true,
 			AnswerIsAuthoritative: true,
 			Usage: &ChatTurnUsage{
+				Models:           models,
 				PromptTokens:     promptTokens,
 				CompletionTokens: completionTokens,
 				TotalTokens:      totalTokens,

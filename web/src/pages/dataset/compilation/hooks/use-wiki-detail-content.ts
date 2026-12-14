@@ -48,18 +48,33 @@ export function useWikiDetailContent({
   // Keep the current stack entry's title in sync with pageData.
   useEffect(() => {
     if (!currentEntry || !pageData) return;
-    if (currentEntry.slug !== pageData.slug) return;
+    if (
+      currentEntry.slug !== pageData.slug ||
+      currentEntry.pageType !== pageData.page_type
+    )
+      return;
     updateCurrentTitle(pageData.title);
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [currentEntry?.slug, pageData?.slug, pageData?.title, updateCurrentTitle]);
+  }, [
+    currentEntry?.slug,
+    currentEntry?.pageType,
+    pageData?.slug,
+    pageData?.page_type,
+    pageData?.title,
+    updateCurrentTitle,
+  ]);
 
   // When selectedArtifact changes from the left panel (not from our own
   // wiki-link navigation), reset the stack.  Wiki-link clicks call push()
-  // before onSelectArtifact(), so currentEntry.slug already matches by the
+  // before onSelectArtifact(), so the current entry already matches by the
   // time this effect runs and we bail out.
   useEffect(() => {
     if (isVersionView) return;
-    if (currentEntry?.slug === selectedArtifact.slug) return;
+    if (
+      currentEntry?.slug === selectedArtifact.slug &&
+      currentEntry.pageType === (selectedArtifact.page_type ?? '')
+    )
+      return;
 
     reset({
       slug: selectedArtifact.slug,
@@ -73,6 +88,7 @@ export function useWikiDetailContent({
     selectedArtifact.title,
     selectedArtifact.page_type,
     currentEntry?.slug,
+    currentEntry?.pageType,
     reset,
   ]);
 
@@ -97,9 +113,10 @@ export function useWikiDetailContent({
 
   const previousEntryTitle = previousEntry?.title || previousEntry?.slug;
 
+  const artifactKey = `${selectedArtifact.page_type}/${selectedArtifact.slug}`;
   const editorKey = isVersionView
-    ? `${selectedArtifact.slug}@${selectedVersion?.id}`
-    : selectedArtifact.slug;
+    ? `${artifactKey}@${selectedVersion?.id}`
+    : artifactKey;
 
   const handleMarkdownLinkClick = useCallback(
     (pageType: WikiPageType, slug: string) => {
@@ -113,6 +130,7 @@ export function useWikiDetailContent({
         currentEntry &&
         pageData &&
         pageData.slug === currentEntry.slug &&
+        pageData.page_type === currentEntry.pageType &&
         pageData.title
       ) {
         updateCurrentTitle(pageData.title);
@@ -163,13 +181,11 @@ export function useWikiDetailContent({
   const { documents } = useFetchDocumentsByIds(pageData?.source_doc_ids ?? []);
 
   const referenceDocuments = useMemo<Docagg[]>(() => {
-    return documents.map(
-      (doc): Docagg => ({
-        doc_id: doc.id,
-        doc_name: doc.name,
-        count: 0,
-      }),
-    );
+    return documents.map((doc): Docagg => ({
+      doc_id: doc.id,
+      doc_name: doc.name,
+      count: 0,
+    }));
   }, [documents]);
 
   const handleExport = useCallback(() => {

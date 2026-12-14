@@ -501,7 +501,7 @@ func (s *BotService) streamChatbotTurn(
 						persisted = fullAnswer
 					}
 					saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					if pErr := s.persistChatbotTurn(saveCtx, session, question, persisted, messageID, finalRef, completedAt); pErr != nil {
+					if pErr := s.persistChatbotTurn(saveCtx, session, question, persisted, messageID, finalRef, completedAt, res.Usage); pErr != nil {
 						common.Error("bot: ChatbotCompletion session update failed", pErr, zap.String("dialog_id", session.DialogID), zap.String("session_id", session.ID))
 					}
 					cancel()
@@ -640,13 +640,16 @@ func (s *BotService) persistChatbotQuestion(ctx context.Context, session *entity
 // assistant message and immutable retrieval reference.
 func (s *BotService) persistChatbotTurn(
 	ctx context.Context, session *entity.API4Conversation, question, answer, messageID string, reference map[string]any,
-	completedAt float64,
+	completedAt float64, usage *ChatTurnUsage,
 ) error {
 	if reference == nil {
 		reference = map[string]any{"chunks": []any{}, "doc_aggs": []any{}}
 	}
 	message := map[string]interface{}{"role": "assistant", "content": answer, "id": messageID, "created_at": completedAt}
 	message["reference"] = reference
+	if usage != nil {
+		message["usage"] = usage
+	}
 	return s.api4ConversationDAO.UpdateHistory(ctx, dao.DB, session.ID, session.DialogID, session.UserID, nil, dao.ConversationHistoryUpdate{Message: message, QuestionID: messageID})
 }
 

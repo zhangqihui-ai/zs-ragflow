@@ -439,8 +439,9 @@ func (o *OllamaModel) Embed(ctx context.Context, modelName *string, request Embe
 	}
 
 	var embedResp struct {
-		Model      string      `json:"model"`
-		Embeddings [][]float64 `json:"embeddings"`
+		Model       string      `json:"model"`
+		Embeddings  [][]float64 `json:"embeddings"`
+		PromptCount int         `json:"prompt_eval_count"`
 	}
 
 	if err = json.Unmarshal(body, &embedResp); err != nil {
@@ -464,6 +465,9 @@ func (o *OllamaModel) Embed(ctx context.Context, modelName *string, request Embe
 		})
 	}
 
+	if embedResp.PromptCount > 0 {
+		recordResponseUsage(modelUsage, "", &TokenUsage{PromptTokens: embedResp.PromptCount, TotalTokens: embedResp.PromptCount}, "embedding")
+	}
 	return embeddings, nil
 }
 

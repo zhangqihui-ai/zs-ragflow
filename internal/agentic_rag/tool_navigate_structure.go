@@ -50,7 +50,7 @@ import (
 const navigateStructureToolName = "navigate_structure"
 
 const navigateStructureToolDescription = `Drill into documents' COMPILED STRUCTURE (the entity/relation outline built at compile time) and return a query-focused outline of where the answer sits, with chunk pointers you can pass to list_chunks to deep-read.
-Call it with just a query: it routes the query over the datasets' compiled navigation trees itself, so no prior navigate_tree call is needed. To drill ONE document the model already chose, pass the doc_id from a <tree_navigation> result; that path returns the document's internal structure (entities and how they relate).
+Pass a doc_id from ordinary chunk search or a <tree_navigation> result to read a document's internal structure. With only a query, the tool can pick documents when the dataset has a compiled navigation index.
 Returns an XML <structure_navigation> document: one <doc> element per readable structure, each with a <structure> outline of lines "- name (type): description [chunks: c1,c2]". Feed the chunk pointers to list_chunks (anchor_chunk_ids).
 An empty result (<structure_navigation count="0" error="...">) is a verdict, and the error attribute says which: "route first with navigate_tree" (no doc_id), "no documents in the conversation scope" (the turn is restricted to no documents), or "no compiled structure for this kind" (absent in THOSE documents - fall back to grep_chunks / search_*_chunks; the verdict is per document, so the tool stays available for other documents).`
 
@@ -161,8 +161,7 @@ type chunkWithText struct {
 	text string
 }
 
-// structureRow is one compiled-structure row: the doc-store fields the structure
-// reader reads.
+// structureRow holds the compilation kind and the independent row shape.
 type structureRow struct {
 	TemplateKind      string
 	KnowledgeGraphKwd string
@@ -204,7 +203,7 @@ func (engineStructureReader) ReadStructure(ctx context.Context, tenantID, kbID, 
 	req := &enginetypes.SearchRequest{
 		IndexNames:         IndexNamesFor(ctx, []string{kbID}),
 		KbIDs:              []string{kbID},
-		SelectFields:       []string{"content_with_weight", "compilation_template_kind_kwd", "type_kwd", "knowledge_graph_kwd"},
+		SelectFields:       []string{"content_with_weight", "compile_kwd", "compilation_template_kind_kwd", "type_kwd", "knowledge_graph_kwd"},
 		Filter:             map[string]interface{}{"doc_id": []string{docID}, "knowledge_graph_kwd": shapeKwds},
 		Limit:              3000,
 		IncludeUnavailable: true,
@@ -220,7 +219,7 @@ func (engineStructureReader) ReadStructure(ctx context.Context, tenantID, kbID, 
 			kg, _ = row["knowledge_graph_kwd"].(string)
 		}
 		sr := structureRow{
-			TemplateKind:      fmt.Sprint(row["compilation_template_kind_kwd"]),
+			TemplateKind:      enginetypes.CompilationKind(row),
 			KnowledgeGraphKwd: kg,
 			Content:           fmt.Sprint(row["content_with_weight"]),
 		}
@@ -269,14 +268,12 @@ func normalizeKindKey(kind string) string {
 	return strings.ToLower(kind)
 }
 
-// rowKind derives the normalized structure kind from a compiled-structure row,
-// using its knowledge_graph_kwd (the row SHAPE: graph / entity / relation) or,
-// failing that, its compilation template kind. This is what keeps a "graph"
-// blob from being filtered out as the wrong kind.
+// rowKind prefers the compilation kind. Rows without a kind are classified
+// by their shape so older unstamped outlines can still be read.
 func rowKind(row structureRow) string {
-	kind := row.KnowledgeGraphKwd
+	kind := row.TemplateKind
 	if kind == "" {
-		kind = row.TemplateKind
+		kind = row.KnowledgeGraphKwd
 	}
 	return normalizeKindKey(kind)
 }
@@ -759,9 +756,16 @@ func structureNodeLoader(ctx context.Context, datasetIDs, ids []string) []chunkW
 	}
 	req := &enginetypes.SearchRequest{
 		IndexNames:   IndexNamesFor(ctx, datasetIDs),
+		KbIDs:        datasetIDs,
 		SelectFields: []string{"content_with_weight", "docnm_kwd", "doc_id", "id"},
 		Filter:       map[string]interface{}{"id": ids},
 		Limit:        len(ids),
+	}
+	if docScope, _ := resolveDocumentScope(ctx, nil); docScope != nil {
+		if len(docScope) == 0 {
+			return nil
+		}
+		req.Filter["doc_id"] = docScope
 	}
 	res, err := de.Search(ctx, req)
 	if err != nil {
@@ -910,7 +914,7 @@ func (g *NavigateStructureTool) Info(_ context.Context) (*schema.ToolInfo, error
     },
     "doc_id": {
       "type": "string",
-      "description": "OPTIONAL: the document to drill, taken from a navigate_tree <doc doc_id> result. Omit it to route the query yourself and drill the best-matching documents' structure directly (no navigate_tree call needed)."
+      "description": "Document ID from chunk search or navigate_tree. Omit it to route by query when a compiled navigation index is available."
     },
     "doc_ids": {
       "type": "array",

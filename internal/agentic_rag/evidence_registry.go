@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -36,11 +37,81 @@ import (
 // A passage that reaches the model twice keeps its first number, so the same
 // chunk cited on two lines is one place, cited the same way.
 type EvidenceRegistry struct {
-	mu         sync.Mutex
-	order      []string
-	numOf      map[string]int
-	webResults map[string]WebResult
-	servedText map[string]struct{}
+	mu             sync.Mutex
+	order          []string
+	numOf          map[string]int
+	webResults     map[string]WebResult
+	servedText     map[string]struct{}
+	wikiPages      map[string][]WikiReference
+	graphRelations map[string][]GraphReference
+	graphLookups   []graphLookup
+}
+
+// GraphReference identifies a directed edge in the graph associated with a citation.
+type GraphReference struct {
+	DatasetID  string `json:"dataset_id"`
+	TemplateID string `json:"template_id"`
+	DocumentID string `json:"document_id,omitempty"`
+	Focus      string `json:"focus"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Type       string `json:"type"`
+}
+
+func (r *EvidenceRegistry) recordGraphRelation(chunkID string, relation GraphReference) {
+	if r == nil || relation.DatasetID == "" || relation.TemplateID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.Contains(r.graphRelations[chunkID], relation) {
+		return
+	}
+	if r.graphRelations == nil {
+		r.graphRelations = make(map[string][]GraphReference)
+	}
+	r.graphRelations[chunkID] = append(r.graphRelations[chunkID], relation)
+}
+
+// GraphRelations returns a copy of the cited graph edges associated with a chunk.
+func (r *EvidenceRegistry) GraphRelations(chunkID string) []GraphReference {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.graphRelations[chunkID])
+}
+
+// WikiReference identifies the Wiki entry read alongside an original passage.
+type WikiReference struct {
+	DatasetID  string `json:"dataset_id"`
+	PageID     string `json:"page_id"`
+	PageType   string `json:"page_type"`
+	Slug       string `json:"slug"`
+	Title      string `json:"title"`
+	DocumentID string `json:"document_id,omitempty"`
+}
+
+func (r *EvidenceRegistry) recordWikiPage(chunkID string, page WikiReference) {
+	if r == nil || page.PageID == "" || page.PageType == "" || page.Slug == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.wikiPages == nil {
+		r.wikiPages = make(map[string][]WikiReference)
+	}
+	for _, existing := range r.wikiPages[chunkID] {
+		if existing == page {
+			return
+		}
+	}
+	r.wikiPages[chunkID] = append(r.wikiPages[chunkID], page)
+}
+
+// WikiPages returns the Wiki entries associated with the given original chunk.
+func (r *EvidenceRegistry) WikiPages(chunkID string) []WikiReference {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]WikiReference(nil), r.wikiPages[chunkID]...)
 }
 
 // NewEvidenceRegistry returns an empty registry.

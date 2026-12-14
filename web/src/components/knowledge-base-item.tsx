@@ -35,28 +35,48 @@ function buildQueryVariableOptionsByShowVariable(showVariable?: boolean) {
   return showVariable ? useBuildQueryVariableOptions : () => [];
 }
 
-function DatasetLabel({ text }: { text: string }) {
+function DatasetLabel({ text }: { text?: string | null }) {
+  const label = text?.trim();
+  if (!label) return null;
+
   return (
     <div className="text-xs px-3 p-1 bg-bg-card text-text-secondary rounded-lg border border-bg-card">
-      {text}
+      {label}
     </div>
   );
+}
+
+interface DatasetWorkspaceScope {
+  tenantId: string;
+  sharedOnly: boolean;
+  unavailableHint: string;
 }
 
 export function useDisableDifferenceEmbeddingDataset(
   name: string,
   canvasID?: string,
+  emptyDatasetHint?: string,
+  workspaceScope?: DatasetWorkspaceScope,
 ) {
   const form = useFormContext();
   const datasetId = useWatch({ name, control: form.control });
   const [searchString, setSearchString] = useState('');
   const debouncedSearchString = useDebounce(searchString, { wait: 500 });
+  const workspaceTenantId = workspaceScope?.tenantId;
+  const sharedOnly = workspaceScope?.sharedOnly;
+  const workspaceUnavailableHint = workspaceScope?.unavailableHint;
   const {
     list: datasetListOrigin,
     loading,
     handleScroll,
     hasNextPage,
-  } = useFetchKnowledgeList(false, debouncedSearchString, undefined, canvasID);
+  } = useFetchKnowledgeList(
+    false,
+    debouncedSearchString,
+    undefined,
+    canvasID,
+    workspaceTenantId,
+  );
   const selectedDatasetIds = useMemo(
     () => (Array.isArray(datasetId) ? datasetId : []),
     [datasetId],
@@ -74,26 +94,59 @@ export function useDisableDifferenceEmbeddingDataset(
   const datasetList = useMemo(() => {
     return Array.from(
       new Map(
-        [...datasetListOrigin, ...(selectedDatasets ?? [])].map((dataset) => [
-          dataset.id,
-          dataset,
-        ]),
+        [
+          ...datasetListOrigin.filter(
+            (dataset) =>
+              workspaceTenantId === undefined ||
+              dataset.tenant_id === workspaceTenantId,
+          ),
+          ...(selectedDatasets ?? []).filter((dataset) =>
+            selectedDatasetIds.includes(dataset.id),
+          ),
+        ].map((dataset) => [dataset.id, dataset]),
       ).values(),
     );
-  }, [datasetListOrigin, selectedDatasets]);
+  }, [
+    datasetListOrigin,
+    selectedDatasetIds,
+    selectedDatasets,
+    workspaceTenantId,
+  ]);
+
+  const isInScope = useCallback(
+    (dataset: IDataset) =>
+      workspaceTenantId === undefined ||
+      (workspaceTenantId !== '' &&
+        dataset.tenant_id === workspaceTenantId &&
+        (!sharedOnly || dataset.permission === 'team')),
+    [sharedOnly, workspaceTenantId],
+  );
 
   // Datasets are mutually selectable when their embedding models resolve to
   // the same base model name, even if they use different provider instances
   // (e.g. "BAAI/bge-m3@renew@SILICONFLOW" vs "BAAI/bge-m3@COPY@SILICONFLOW").
   const selectedEmbedBaseName = useMemo(() => {
-    const data = datasetList?.find((item) => item.id === datasetId?.[0]);
+    const selectedIds =
+      workspaceTenantId === undefined
+        ? selectedDatasetIds.slice(0, 1)
+        : selectedDatasetIds;
+    const data = selectedIds
+      .map((id) => datasetList.find((item) => item.id === id))
+      .find((item) => item && isInScope(item));
     return getEmbeddingBaseName(
       data?.embedding_model_name || data?.embedding_model,
     );
-  }, [datasetId, datasetList]);
+  }, [datasetList, isInScope, selectedDatasetIds, workspaceTenantId]);
 
   const nextOptions = useMemo(() => {
     return datasetList.map((item: IDataset) => {
+      const isEmpty = item.chunk_count === 0;
+      const isOutsideScope = !isInScope(item);
+      const hint = isOutsideScope
+        ? workspaceUnavailableHint
+        : isEmpty
+          ? emptyDatasetHint
+          : undefined;
       return {
         label: item.name,
         icon: () => (
@@ -104,7 +157,16 @@ export function useDisableDifferenceEmbeddingDataset(
           />
         ),
         suffix: (
-          <section className="flex gap-2">
+          <section
+            className={
+              hint ? 'flex flex-wrap items-center gap-2' : 'flex gap-2'
+            }
+          >
+            {hint && (
+              <span className="whitespace-normal break-words text-xs text-text-secondary">
+                {hint}
+              </span>
+            )}
             <DatasetLabel text={item.nickname} />
             <DatasetLabel
               text={
@@ -116,8 +178,10 @@ export function useDisableDifferenceEmbeddingDataset(
           </section>
         ),
         value: item.id,
+        shared: item.permission === 'team',
         disabled:
-          item.chunk_count === 0 ||
+          isOutsideScope ||
+          isEmpty ||
           item.chunk_method === DocumentParserType.Tag ||
           (selectedEmbedBaseName !== '' &&
             getEmbeddingBaseName(
@@ -125,7 +189,13 @@ export function useDisableDifferenceEmbeddingDataset(
             ) !== selectedEmbedBaseName),
       };
     });
-  }, [datasetList, selectedEmbedBaseName]);
+  }, [
+    datasetList,
+    emptyDatasetHint,
+    isInScope,
+    selectedEmbedBaseName,
+    workspaceUnavailableHint,
+  ]);
 
   const handleSearchChange = useCallback((value: string) => {
     setSearchString(value);
@@ -147,12 +217,16 @@ export function KnowledgeBaseFormField({
   label,
   required = false,
   canvasID,
+  emptyDatasetHint,
+  workspaceScope,
 }: {
   showVariable?: boolean;
   name?: string;
   label?: ReactNode;
   required?: boolean;
   canvasID?: string;
+  emptyDatasetHint?: string;
+  workspaceScope?: DatasetWorkspaceScope;
 }) {
   const { t } = useTranslation();
 
@@ -163,11 +237,17 @@ export function KnowledgeBaseFormField({
     searchString,
     handleScroll,
     hasNextPage,
-  } = useDisableDifferenceEmbeddingDataset(name, canvasID);
+  } = useDisableDifferenceEmbeddingDataset(
+    name,
+    canvasID,
+    emptyDatasetHint,
+    workspaceScope,
+  );
 
   const nextOptions = buildQueryVariableOptionsByShowVariable(showVariable)();
 
   const knowledgeOptions = datasetOptions;
+  const groupByWorkspace = workspaceScope !== undefined;
   const options = useMemo(() => {
     if (showVariable) {
       return [
@@ -204,8 +284,25 @@ export function KnowledgeBaseFormField({
       ];
     }
 
+    if (groupByWorkspace) {
+      return [
+        {
+          label: t('chat.personalKnowledgeBases', {
+            defaultValue: 'Personal knowledge bases',
+          }),
+          options: knowledgeOptions.filter(({ shared }) => !shared),
+        },
+        {
+          label: t('chat.workspaceKnowledgeBases', {
+            defaultValue: 'Workspace knowledge bases',
+          }),
+          options: knowledgeOptions.filter(({ shared }) => shared),
+        },
+      ].filter((group) => group.options.length > 0);
+    }
+
     return knowledgeOptions;
-  }, [knowledgeOptions, nextOptions, showVariable, t]);
+  }, [groupByWorkspace, knowledgeOptions, nextOptions, showVariable, t]);
 
   return (
     <RAGFlowFormItem

@@ -98,6 +98,31 @@ func TestGraphExploreToolRendersSubgraphAndPassages(t *testing.T) {
 	}
 }
 
+func TestGraphMatchesAssociateCitedEdgesWithTheirPassage(t *testing.T) {
+	reg := NewEvidenceRegistry()
+	ctx := WithEvidenceRegistry(t.Context(), reg)
+	result := KgExploreResult{
+		Operation: "neighbors",
+		Matches: []GraphMatch{{
+			DatasetID: "kb", TemplateID: "template", Entities: []KgEntity{{Name: "武松"}},
+			Relations: []KgRelation{
+				{From: "武松", To: "东平府", Type: "located_in", SourceChunkIDs: []string{"original"}},
+				{From: "陈文昭", To: "武松", Type: "related", SourceChunkIDs: []string{"original"}},
+				{From: "武松", To: "张青", Type: "related", SourceChunkIDs: []string{"unserved"}},
+			},
+		}},
+		Passages: []KgPassage{{DatasetID: "kb", ChunkID: "original", DocID: "doc"}},
+	}
+	renderGraphMatches(withDocumentScope(ctx, []string{"doc"}), result)
+	got := reg.GraphRelations("original")
+	if len(got) != 2 || got[0] != (GraphReference{
+		DatasetID: "kb", TemplateID: "template", DocumentID: "doc",
+		Focus: "武松", From: "武松", To: "东平府", Type: "located_in",
+	}) || got[1].From != "陈文昭" || got[1].To != "武松" || len(reg.GraphRelations("unserved")) != 0 {
+		t.Fatalf("unexpected graph citation relations: %+v", got)
+	}
+}
+
 // TestGraphExploreToolWithoutBindingsDoesNotCallTheWalk: an empty bound scope
 // must short-circuit - the tool never reads outside the conversation's scope.
 func TestGraphExploreToolWithoutBindingsDoesNotCallTheWalk(t *testing.T) {

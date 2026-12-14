@@ -68,11 +68,12 @@ func (Chat) TableName() string {
 	return "dialog"
 }
 
-// ChatListItem represents a chat list row with owner profile fields.
+// ChatListItem represents a chat list row with owner and creator profile fields.
 type ChatListItem struct {
 	Chat
-	Nickname     *string `gorm:"column:nickname" json:"nickname,omitempty"`
-	TenantAvatar *string `gorm:"column:tenant_avatar" json:"tenant_avatar,omitempty"`
+	CreatorNickname *string `gorm:"column:creator_nickname" json:"creator_nickname,omitempty"`
+	Nickname        *string `gorm:"column:nickname" json:"nickname,omitempty"`
+	TenantAvatar    *string `gorm:"column:tenant_avatar" json:"tenant_avatar,omitempty"`
 }
 
 // ChatSession chat session model. Messages are hydrated from

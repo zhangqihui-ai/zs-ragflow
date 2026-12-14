@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
@@ -42,7 +43,7 @@ func isSharedWorkspace(ctx context.Context, tenantID string) (bool, error) {
 }
 
 // CreateWorkspace creates a named enterprise workspace and its initial owner.
-func (s *TenantService) CreateWorkspace(ctx context.Context, name string) (*WorkspaceTeam, error) {
+func (s *TenantService) CreateWorkspace(ctx context.Context, name, description string) (*WorkspaceTeam, error) {
 	userID := permission.UserIDFromContext(ctx)
 	if userID == "" {
 		return nil, permission.ErrUnauthenticated
@@ -53,16 +54,23 @@ func (s *TenantService) CreateWorkspace(ctx context.Context, name string) (*Work
 	}
 
 	status := string(entity.StatusValid)
+	description = strings.TrimSpace(description)
+	if err := common.ValidateNameRunes(description, 512); description != "" && err != nil {
+		return nil, common.NewCodedError(common.CodeBadRequest, "空间描述最多 512 个字符。")
+	}
 	tenant := entity.Tenant{
 		ID: common.GenerateToken(), Name: &name, WorkspaceType: entity.WorkspaceEnterprise,
-		Credit: 512, Status: &status, InviteEnabled: true,
+		Description: description,
+		Credit:      512, Status: &status, InviteEnabled: true,
 	}
 	err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := dao.NewTenantDAO().Create(ctx, tx, &tenant); err != nil {
 			return err
 		}
+		joinedAt := time.Now().UnixMilli()
 		owner := entity.UserTenant{
-			ID: common.GenerateToken(), UserID: userID, TenantID: tenant.ID,
+			JoinedAt: &joinedAt,
+			ID:       common.GenerateToken(), UserID: userID, TenantID: tenant.ID,
 			Role: TenantRoleOwner, InvitedBy: userID, Status: &status,
 		}
 		if err := tx.Create(&owner).Error; err != nil {
@@ -77,37 +85,153 @@ func (s *TenantService) CreateWorkspace(ctx context.Context, name string) (*Work
 	if err != nil {
 		return nil, err
 	}
-	return &WorkspaceTeam{ID: tenant.ID, Name: name, WorkspaceType: tenant.WorkspaceType, Role: TenantRoleOwner}, nil
+	return &WorkspaceTeam{ID: tenant.ID, Name: name, Description: description, CreateTime: tenant.CreateTime,
+		StorageQuotaBytes: tenant.StorageQuotaBytes, WorkspaceType: tenant.WorkspaceType, Role: TenantRoleOwner}, nil
 }
 
-// RenameWorkspace changes the enterprise workspace display name.
-func (s *TenantService) RenameWorkspace(ctx context.Context, tenantID, name string) error {
-	name = strings.TrimSpace(name)
-	if err := common.ValidateNameRunes(name, common.TenantNameLimit); err != nil {
-		return common.NewCodedError(common.CodeBadRequest, err.Error())
+// UpdateWorkspace changes the workspace description and, for teams, its name.
+func (s *TenantService) UpdateWorkspace(ctx context.Context, tenantID string, name, description *string) error {
+	updates := map[string]interface{}{}
+	if name != nil {
+		value := strings.TrimSpace(*name)
+		if err := common.ValidateNameRunes(value, common.TenantNameLimit); err != nil {
+			return common.NewCodedError(common.CodeBadRequest, err.Error())
+		}
+		updates["name"] = value
 	}
-	return withManagedWorkspace(ctx, tenantID, permission.TenantAdmin, func(tx *gorm.DB) error {
-		return dao.NewTenantDAO().Update(ctx, tx, tenantID, map[string]interface{}{"name": name})
+	if description != nil {
+		value := strings.TrimSpace(*description)
+		if err := common.ValidateNameRunes(value, 512); value != "" && err != nil {
+			return common.NewCodedError(common.CodeBadRequest, "空间描述最多 512 个字符。")
+		}
+		updates["description"] = value
+	}
+	if len(updates) == 0 {
+		return common.NewCodedError(common.CodeBadRequest, "请输入要修改的空间信息。")
+	}
+	types := []string{entity.WorkspaceEnterprise}
+	if name == nil {
+		types = append(types, entity.WorkspacePersonal)
+	}
+	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, types, func(tx *gorm.DB) error {
+		return dao.NewTenantDAO().Update(ctx, tx, tenantID, updates)
+	})
+}
+
+func (s *TenantService) SetWorkspaceStorageQuota(ctx context.Context, tenantID string, quotaBytes int64) error {
+	if quotaBytes <= 0 {
+		return common.NewCodedError(common.CodeBadRequest, "存储配额必须大于 0。")
+	}
+	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, []string{entity.WorkspaceEnterprise, entity.WorkspacePersonal}, func(tx *gorm.DB) error {
+		return dao.NewTenantDAO().Update(ctx, tx, tenantID, map[string]interface{}{"storage_quota_bytes": quotaBytes})
 	})
 }
 
 // ArchiveWorkspace deactivates an enterprise workspace and retains its data.
 func (s *TenantService) ArchiveWorkspace(ctx context.Context, tenantID string) error {
 	return withManagedWorkspace(ctx, tenantID, permission.TenantOwner, func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&entity.Knowledgebase{}).Where("tenant_id = ? AND status = ?", tenantID, string(entity.StatusValid)).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return common.NewCodedError(common.CodeConflict, "请先删除空间内的全部知识库，再归档。")
+		}
 		return dao.NewTenantDAO().Update(ctx, tx, tenantID, map[string]interface{}{"status": string(entity.StatusInvalid)})
 	})
 }
 
+type workspaceDatasetRecipient struct {
+	UserID   string `json:"user_id"`
+	Nickname string `json:"nickname"`
+	Email    string `json:"email"`
+}
+
+type WorkspaceLeaveDetails struct {
+	UserID              string                      `json:"user_id"`
+	PrivateDatasetCount int64                       `json:"private_dataset_count"`
+	Recipients          []workspaceDatasetRecipient `json:"recipients"`
+}
+
+// WorkspaceLeaveDetails returns the caller's private dataset count and eligible recipients.
+func (s *TenantService) WorkspaceLeaveDetails(ctx context.Context, tenantID string) (*WorkspaceLeaveDetails, error) {
+	members, _, err := s.ListWorkspaceMembers(ctx, tenantID, WorkspaceMemberFilter{}, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	userID := permission.UserIDFromContext(ctx)
+	details := &WorkspaceLeaveDetails{UserID: userID, Recipients: make([]workspaceDatasetRecipient, 0, len(members))}
+	for _, member := range members {
+		if member.UserID == userID {
+			if member.Role == TenantRoleOwner {
+				return nil, common.NewCodedError(common.CodeBadRequest, "空间所有者不能退出空间。")
+			}
+			continue
+		}
+		if member.Status == entity.TenantMembershipStatusJoined && member.IsActive == string(entity.StatusValid) {
+			details.Recipients = append(details.Recipients, workspaceDatasetRecipient{UserID: member.UserID, Nickname: member.Nickname, Email: member.Email})
+		}
+	}
+	if err := privateWorkspaceDatasets(dao.DB.WithContext(ctx), tenantID, userID).Count(&details.PrivateDatasetCount).Error; err != nil {
+		return nil, err
+	}
+	return details, nil
+}
+
+func privateWorkspaceDatasets(db *gorm.DB, tenantID, userID string) *gorm.DB {
+	return db.Model(&entity.Knowledgebase{}).
+		Where("tenant_id = ? AND created_by = ? AND status = ? AND permission = ?", tenantID, userID, entity.StatusValid, entity.TenantPermissionMe)
+}
+
+func transferPrivateDatasets(ctx context.Context, tx *gorm.DB, tenantID, userID, recipientID string) (int64, error) {
+	if recipientID == "" {
+		var count int64
+		if err := privateWorkspaceDatasets(tx, tenantID, userID).Count(&count).Error; err != nil {
+			return 0, err
+		}
+		if count > 0 {
+			return 0, common.NewCodedError(common.CodeConflict, "请先选择一位空间成员，转交该空间内的个人知识库后再退出。")
+		}
+		return 0, nil
+	}
+
+	invalidRecipient := common.NewCodedError(common.CodeBadRequest, "请选择空间内的其他正式成员接收个人知识库。")
+	if recipientID == userID {
+		return 0, invalidRecipient
+	}
+	recipientCtx := permission.WithIdentity(ctx, recipientID, tenantID)
+	if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(recipientCtx, tenantID, permission.TenantMember); err != nil {
+		if errors.Is(err, permission.ErrMembershipNotFound) || errors.Is(err, permission.ErrPermissionDenied) {
+			return 0, invalidRecipient
+		}
+		return 0, err
+	}
+	user, err := dao.NewUserDAO().GetByID(ctx, tx, recipientID)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (user.Status == nil || *user.Status != string(entity.StatusValid))) {
+		return 0, invalidRecipient
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	result := privateWorkspaceDatasets(tx, tenantID, userID).
+		Updates(map[string]interface{}{"created_by": recipientID, "user_id": recipientID})
+	return result.RowsAffected, result.Error
+}
+
 // SetWorkspaceMemberRole changes an active member's role or transfers ownership.
 func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, targetUserID, role string) error {
-	if role != TenantRoleOwner && role != TenantRoleAdmin && role != TenantRoleNormal {
+	if role == "editor" {
+		role = TenantRoleNormal
+	}
+	if role != TenantRoleOwner && role != TenantRoleAdmin && role != TenantRoleNormal && role != TenantRoleViewer {
 		return common.NewCodedError(common.CodeBadRequest, "invalid workspace member role")
 	}
 	workspaceTypes := []string{entity.WorkspaceEnterprise}
 	if role != TenantRoleOwner {
 		workspaceTypes = append(workspaceTypes, entity.WorkspacePersonal)
 	}
-	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantOwner, workspaceTypes, func(tx *gorm.DB) error {
+	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, workspaceTypes, func(tx *gorm.DB) error {
 		var target entity.UserTenant
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, targetUserID, entity.TenantMembershipStatusJoined).
@@ -117,6 +241,11 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 		}
 		if err != nil {
 			return err
+		}
+		if role == TenantRoleOwner || role == TenantRoleAdmin || target.Role == TenantRoleAdmin {
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+				return err
+			}
 		}
 		if target.Role == role {
 			return nil

@@ -74,8 +74,8 @@ export const enum ChatApiAction {
 
 export const AgenticRagKeys = {
   all: ['agenticRag'] as const,
-  config: (chatId?: string) =>
-    [...AgenticRagKeys.all, 'config', chatId] as const,
+  config: (chatId?: string, datasetIds?: string) =>
+    [...AgenticRagKeys.all, 'config', chatId, datasetIds] as const,
 };
 
 const ChatMcpKeys = {
@@ -383,14 +383,20 @@ export const useFetchChat = (chatId?: string) => {
   return { data, loading, refetch };
 };
 
-export const useFetchAgenticRagConfig = (chatId?: string) => {
+export const useFetchAgenticRagConfig = (
+  chatId?: string,
+  datasetIds?: string,
+) => {
   const { data, isFetching: loading } = useQuery<IAgenticRagSettings>({
-    queryKey: AgenticRagKeys.config(chatId),
+    queryKey: AgenticRagKeys.config(chatId, datasetIds),
     enabled: !!chatId,
     gcTime: 0,
     refetchOnWindowFocus: false,
-    queryFn: async () => {
-      const { data } = await chatService.getAgenticRagConfig(chatId);
+    queryFn: async ({ signal }) => {
+      const { data } = await chatService.getAgenticRagConfig(
+        { chatId, params: { dataset_ids: datasetIds }, signal },
+        true,
+      );
       return data?.data;
     },
   });

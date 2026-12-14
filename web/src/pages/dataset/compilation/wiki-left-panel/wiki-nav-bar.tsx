@@ -1,23 +1,16 @@
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/ui/input';
+import { Spin } from '@/components/ui/spin';
+import { TreeView } from '@/components/ui/tree-view';
 import { IArtifact } from '@/interfaces/database/dataset';
-import { cn } from '@/lib/utils';
-import { Plus } from 'lucide-react';
-import { Fragment } from 'react';
+import { FileText, Folder } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import {
+  useWikiNavigation,
+  wikiArtifactTreeId,
+} from './hooks/use-wiki-navigation';
 
-import { CreateDirectoryDialog } from '../create-directory-dialog';
-import { useCreateDirectory } from '../hooks/use-create-directory';
-import { useWikiNavigation } from './hooks/use-wiki-navigation';
-import { WikiArtifactList } from './wiki-artifact-list';
-import { WikiTopicList } from './wiki-topic-list';
+const WikiSearchExpandAllId = 'wiki-search-expand-all';
 
 type WikiNavBarProps = {
   selectedArtifact: IArtifact | null;
@@ -30,33 +23,25 @@ export function WikiNavBar({
 }: WikiNavBarProps) {
   const { t } = useTranslation();
   const {
-    scrollRef,
     searchString,
-    selectedTopic,
-    selectedTopicPath,
-    visibleTopics,
-    showArtifacts,
-    artifacts,
-    loading,
-    hasMore,
+    keywords,
+    searching,
+    searchScrollRef,
+    browseTree,
+    topicsLoading,
+    searchTree,
+    searchLoading,
+    searchError,
+    retrySearch,
+    searchHasMore,
+    searchRemaining,
+    fetchNextSearchPage,
     handleSearchChange,
-    handleSelectTopic,
-    handleSelectTopicPath,
-    handleBackToTopics,
-    handleScroll,
-  } = useWikiNavigation();
-  const {
-    open,
-    loading: createLoading,
-    form,
-    showModal: handleShowCreateDialog,
-    hideModal: handleHideCreateDialog,
-    handleOk: handleCreateOk,
-  } = useCreateDirectory();
+  } = useWikiNavigation(onSelectArtifact);
 
-  const selectedTopicSegments = selectedTopicPath
-    ? selectedTopicPath.split('/').filter(Boolean)
-    : [];
+  const selectedId = selectedArtifact && wikiArtifactTreeId(selectedArtifact);
+  const handleLoadMore = () => void fetchNextSearchPage();
+  const handleRetrySearch = () => void retrySearch();
 
   return (
     <div className="size-full flex flex-col gap-3">
@@ -65,89 +50,63 @@ export function WikiNavBar({
         value={searchString}
         onChange={handleSearchChange}
       />
-      <section>
-        <div className="flex items-center justify-between">
-          <Breadcrumb>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink
-                  onClick={handleBackToTopics}
-                  className={cn(
-                    'text-sm',
-                    selectedTopic
-                      ? 'text-text-secondary cursor-pointer'
-                      : 'text-text-primary cursor-default',
-                  )}
-                >
-                  {t('knowledgeCompilation.topics')}
-                </BreadcrumbLink>
-              </BreadcrumbItem>
-              {selectedTopicSegments.map((segment, index) => (
-                <Fragment key={`${segment}-${index}`}>
-                  <BreadcrumbSeparator />
-                  <BreadcrumbItem>
-                    <BreadcrumbLink
-                      onClick={() =>
-                        handleSelectTopicPath(
-                          selectedTopicSegments.slice(0, index + 1).join('/'),
-                        )
-                      }
-                      className={cn(
-                        'text-sm',
-                        index === selectedTopicSegments.length - 1
-                          ? 'text-text-primary cursor-default'
-                          : 'text-text-secondary cursor-pointer',
-                      )}
-                    >
-                      {segment}
-                    </BreadcrumbLink>
-                  </BreadcrumbItem>
-                </Fragment>
-              ))}
-            </BreadcrumbList>
-          </Breadcrumb>
-          {!selectedTopic && (
-            <Button
-              data-creation-action
-              variant="secondary"
-              size="icon-xs"
-              onClick={handleShowCreateDialog}
-              className="hidden"
-            >
-              <Plus className="size-4" />
-            </Button>
-          )}
-        </div>
-      </section>
-      <CreateDirectoryDialog
-        open={open}
-        loading={createLoading}
-        form={form}
-        onOk={handleCreateOk}
-        onCancel={handleHideCreateDialog}
-      />
-      <div
-        ref={scrollRef}
-        className="flex-1 min-h-0 overflow-y-auto pb-3"
-        onScroll={handleScroll}
-      >
-        {showArtifacts ? (
-          <WikiArtifactList
-            artifacts={artifacts}
-            selectedArtifact={selectedArtifact}
-            loading={loading}
-            hasMore={hasMore}
-            onSelectArtifact={onSelectArtifact}
+      <div hidden={searching} className="flex-1 min-h-0 overflow-y-auto pb-3">
+        {browseTree.length > 0 ? (
+          <TreeView
+            data={browseTree}
+            initialSelectedItemId={selectedId ?? undefined}
+            defaultNodeIcon={Folder}
+            defaultLeafIcon={FileText}
           />
         ) : (
-          <WikiTopicList
-            topics={visibleTopics}
-            loading={loading}
-            hasMore={hasMore}
-            onSelectTopic={handleSelectTopic}
-          />
+          <div className="py-2 flex justify-center text-sm text-text-secondary">
+            {topicsLoading ? <Spin size="small" /> : t('common.noDataFound')}
+          </div>
         )}
       </div>
+      {searching && (
+        <div
+          ref={searchScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto pb-3"
+        >
+          {searchTree.length > 0 && (
+            <TreeView
+              key={keywords}
+              data={searchTree}
+              initialSelectedItemId={selectedId ?? WikiSearchExpandAllId}
+              expandAll
+              defaultNodeIcon={Folder}
+              defaultLeafIcon={FileText}
+            />
+          )}
+          {searchLoading && (
+            <div className="py-2 flex justify-center">
+              <Spin size="small" />
+            </div>
+          )}
+          {searchError && !searchLoading && (
+            <div className="flex justify-center">
+              <Button variant="ghost" size="sm" onClick={handleRetrySearch}>
+                {t('knowledgeCompilation.navLoadFailed')}
+              </Button>
+            </div>
+          )}
+          {searchHasMore && !searchLoading && !searchError && (
+            <div className="flex justify-center">
+              <Button variant="ghost" size="sm" onClick={handleLoadMore}>
+                {t('knowledgeCompilation.claimsLoadMore', {
+                  remaining: searchRemaining,
+                })}
+              </Button>
+            </div>
+          )}
+          {searchTree.length === 0 && !searchLoading && !searchError && (
+            <div className="py-2 text-center text-sm text-text-secondary">
+              {t('common.noDataFound')}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -29,6 +29,7 @@ import (
 	permissionresponse "ragflow/internal/permission/response"
 	"ragflow/internal/service/billing"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -278,10 +279,13 @@ const (
 	TenantRoleOwner  = "owner"
 	TenantRoleNormal = "normal"
 	TenantRoleAdmin  = "admin"
+	TenantRoleViewer = "viewer"
 )
 
 // TenantMemberResponse is one entry in the member list response.
 type TenantMemberResponse struct {
+	JoinedAt        *int64  `json:"joined_at,omitempty"`
+	IsSelf          bool    `json:"is_self,omitempty"`
 	DepartmentID    *string `json:"department_id"`
 	ID              string  `json:"id"`
 	UserID          string  `json:"user_id"`
@@ -305,7 +309,7 @@ func (s *TenantService) ListMembers(ctx context.Context, tenantID string) ([]*Te
 		return nil, common.CodeServerError, err
 	}
 	if sharedWorkspace {
-		members, _, err := s.ListWorkspaceMembers(ctx, tenantID, "", "", 0, 0)
+		members, _, err := s.ListWorkspaceMembers(ctx, tenantID, WorkspaceMemberFilter{}, 0, 0)
 		if err != nil {
 			return nil, tenantRoleErrorCode(err), err
 		}
@@ -332,7 +336,7 @@ func (s *TenantService) ListMembers(ctx context.Context, tenantID string) ([]*Te
 func tenantMemberFromRow(r *dao.TenantMemberItem) *TenantMemberResponse {
 	delta, _ := common.DeltaSeconds(r.UpdateDate)
 	return &TenantMemberResponse{
-		DepartmentID:    r.DepartmentID,
+		JoinedAt: r.JoinedAt, DepartmentID: r.DepartmentID,
 		ID:              r.ID,
 		UserID:          r.UserID,
 		Role:            r.Role,
@@ -351,7 +355,9 @@ func tenantMemberFromRow(r *dao.TenantMemberItem) *TenantMemberResponse {
 
 // AddMemberRequest holds the invite payload.
 type AddMemberRequest struct {
-	Email string `json:"email"`
+	Role         string  `json:"role"`
+	DepartmentID *string `json:"department_id"`
+	Email        string  `json:"email"`
 }
 
 // AddMemberResponse holds the new member's public data.
@@ -370,6 +376,13 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 	}
 	if req == nil {
 		return nil, common.CodeArgumentError, fmt.Errorf("request is required")
+	}
+	role := req.Role
+	if role == "editor" {
+		role = TenantRoleNormal
+	}
+	if role != "" && role != TenantRoleAdmin && role != TenantRoleNormal && role != TenantRoleViewer {
+		return nil, common.CodeBadRequest, errors.New("请选择有效的成员角色")
 	}
 	// Seat quota: inviting one member consumes one seat.
 	if billingService := billing.Get(); billingService != nil && billingService.Enabled() {
@@ -397,6 +410,28 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 	}
 	var membership entity.UserTenant
 	err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if req.DepartmentID != nil || role != "" {
+			tenant, err := dao.LockActiveWorkspace(ctx, tx, tenantID)
+			if err != nil {
+				return err
+			}
+			if !tenant.SharesResources() || (req.DepartmentID != nil && tenant.WorkspaceType != entity.WorkspaceEnterprise) {
+				return permission.ErrResourceNotFound
+			}
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+				return err
+			}
+			if role == TenantRoleAdmin {
+				if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+					return common.NewCodedError(common.CodeForbidden, "仅所有者可邀请管理员")
+				}
+			}
+			if req.DepartmentID != nil {
+				if err := loadWorkspaceDepartment(tx, tenantID, *req.DepartmentID); err != nil {
+					return err
+				}
+			}
+		}
 		var existing entity.UserTenant
 		loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("user_id = ? AND tenant_id = ?", invitee.ID, tenantID).Take(&existing).Error
@@ -405,7 +440,7 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 		}
 		if errors.Is(loadErr, gorm.ErrRecordNotFound) {
 			status := entity.TenantMembershipStatusInvited
-			membership = entity.UserTenant{ID: common.GenerateUUID(), UserID: invitee.ID, TenantID: tenantID, InvitedBy: userID, Status: &status}
+			membership = entity.UserTenant{Role: role, WorkspaceDepartmentID: req.DepartmentID, ID: common.GenerateUUID(), UserID: invitee.ID, TenantID: tenantID, InvitedBy: userID, Status: &status}
 			if err := tx.Create(&membership).Error; err != nil {
 				return fmt.Errorf("failed to create invitation: %w", err)
 			}
@@ -427,10 +462,10 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 		}
 		before := map[string]interface{}{"user_id": invitee.ID, "role": existing.Role, "status": oldStatus, "invited_by": existing.InvitedBy}
 		status := entity.TenantMembershipStatusInvited
-		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{"role": "", "status": status, "invited_by": userID}).Error; err != nil {
+		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{"role": role, "status": status, "invited_by": userID, "workspace_department_id": req.DepartmentID, "joined_at": nil}).Error; err != nil {
 			return fmt.Errorf("reinvite Tenant member: %w", err)
 		}
-		existing.Role, existing.InvitedBy, existing.Status = "", userID, &status
+		existing.Role, existing.InvitedBy, existing.Status = role, userID, &status
 		membership = existing
 		return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.invited", "user", invitee.ID, "tenant_membership", membership.ID, "invite", 0, 0, before,
 			map[string]interface{}{"user_id": invitee.ID, "email": invitee.Email, "role": membership.Role, "invited_by": userID, "status": status})
@@ -445,17 +480,33 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 // RemoveMember removes a user from the tenant. The owner may remove members,
 // and a member may remove themselves. An invitee may decline their own pending
 // invitation. The tenant owner cannot be removed.
-func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID string) (common.ErrorCode, error) {
+func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID, recipientID string) (common.ErrorCode, error) {
 	userID := permission.UserIDFromContext(ctx)
 	if s.userTenantDAO == nil {
 		return common.CodeServerError, fmt.Errorf("userTenantDAO not initialized")
 	}
-	if userID != targetUserID {
+	self := userID == targetUserID
+	if !self {
+		if recipientID != "" {
+			return common.CodeBadRequest, errors.New("只有成员主动退出时，才能转交自己的个人知识库。")
+		}
 		if _, _, err := tenantMemberPermission(ctx, dao.DB.WithContext(ctx), tenantID, entity.TenantPermissionManageMembers); err != nil {
 			return tenantRoleErrorCode(err), err
 		}
 	}
-	err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	shared, err := isSharedWorkspace(ctx, tenantID)
+	if err != nil {
+		return tenantRoleErrorCode(err), err
+	}
+	if recipientID != "" && !shared {
+		return common.CodeBadRequest, errors.New("只能在当前空间内转交个人知识库。")
+	}
+	err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if shared {
+			if _, err := dao.LockActiveWorkspace(ctx, tx, tenantID); err != nil {
+				return err
+			}
+		}
 		var membership entity.UserTenant
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("user_id = ? AND tenant_id = ?", targetUserID, tenantID).Take(&membership).Error; err != nil {
@@ -477,14 +528,39 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 			}
 		}
 
+		if shared && !self {
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+				return err
+			}
+			if oldStatus == entity.TenantMembershipStatusJoined {
+				var count int64
+				if err := privateWorkspaceDatasets(tx, tenantID, targetUserID).Count(&count).Error; err != nil {
+					return err
+				}
+				if count > 0 {
+					return common.NewCodedError(common.CodeConflict, "该成员仍有个人知识库，请通知本人主动退出并转交知识库。")
+				}
+			}
+		}
 		newStatus := entity.TenantMembershipStatusRemoved
 		eventType, actionType := "tenant.member.removed", "remove"
-		if userID == targetUserID {
+		var transferred int64
+		if self {
 			switch oldStatus {
 			case entity.TenantMembershipStatusInvited:
+				if recipientID != "" {
+					return common.NewCodedError(common.CodeBadRequest, "只有正式成员可以转交个人知识库。")
+				}
 				newStatus = entity.TenantMembershipStatusRejected
 				eventType, actionType = "tenant.invitation.declined", "reject"
 			case entity.TenantMembershipStatusJoined:
+				if shared {
+					var err error
+					transferred, err = transferPrivateDatasets(ctx, tx, tenantID, userID, recipientID)
+					if err != nil {
+						return err
+					}
+				}
 				newStatus = entity.TenantMembershipStatusLeft
 				eventType, actionType = "tenant.member.left", "leave"
 			default:
@@ -506,6 +582,10 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 			"user_id": membership.UserID, "role": "",
 			"invited_by": membership.InvitedBy, "status": newStatus,
 		}
+		if transferred > 0 {
+			after["dataset_recipient_user_id"] = recipientID
+			after["transferred_dataset_count"] = transferred
+		}
 		return recordTenantPermissionChange(ctx, tx, tenantID, eventType, "user", targetUserID, "tenant_membership", membership.ID, actionType, 0, 0, before, after)
 	})
 	if err != nil {
@@ -514,7 +594,7 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 	return common.CodeSuccess, nil
 }
 
-// AcceptInvite assigns the Tenant default role when a pending invitation is accepted.
+// AcceptInvite activates the invited role or the tenant default.
 func (s *TenantService) AcceptInvite(ctx context.Context, tenantID string) (common.ErrorCode, error) {
 	userID := permission.UserIDFromContext(ctx)
 	// Seat quota is enforced again at acceptance time: several pending
@@ -547,12 +627,15 @@ func (s *TenantService) AcceptInvite(ctx context.Context, tenantID string) (comm
 		if err != nil {
 			return err
 		}
+		if membership.Role == TenantRoleViewer || membership.Role == TenantRoleAdmin || membership.Role == TenantRoleNormal {
+			role = tenantInviteRole{value: membership.Role}
+		}
 		if strings.TrimSpace(role.value) == "" {
 			return common.NewCodedError(common.CodeConflict, "Tenant default role is invalid")
 		}
 		status := entity.TenantMembershipStatusJoined
 		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", membership.ID).
-			Updates(map[string]interface{}{"role": role.value, "status": status, "workspace_department_id": nil}).Error; err != nil {
+			Updates(map[string]interface{}{"role": role.value, "status": status, "joined_at": time.Now().UnixMilli()}).Error; err != nil {
 			return fmt.Errorf("accept Tenant invitation: %w", err)
 		}
 		before := map[string]interface{}{"user_id": userID, "role": membership.Role, "status": tenantMembershipStatus(membership.Status)}

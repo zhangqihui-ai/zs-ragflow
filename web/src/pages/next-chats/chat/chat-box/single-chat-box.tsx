@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { NextMessageInput } from '@/components/message-input/next';
 import MessageItem from '@/components/message-item';
 import PdfSheet from '@/components/pdf-drawer';
@@ -25,6 +26,7 @@ interface IProps {
 }
 
 export function SingleChatBox({ conversation, readOnly = false }: IProps) {
+  const viewer = useWorkspaceReadOnly();
   const { t } = useTranslation();
   const {
     value,
@@ -104,10 +106,12 @@ export function SingleChatBox({ conversation, readOnly = false }: IProps) {
               clickDocumentButton={clickDocumentButton}
               index={i}
               isLast={(messages?.length ?? 0) - 1 === i}
-              removeMessageById={readOnly ? undefined : removeMessageById}
+              removeMessageById={
+                viewer || readOnly ? undefined : removeMessageById
+              }
               deleteDisabled={message.awaitingServerId}
               regenerateMessage={readOnly ? undefined : regenerateMessage}
-              showLikeButton={!readOnly}
+              showLikeButton={!viewer && !readOnly}
               sendLoading={sendLoading}
             />
           )}

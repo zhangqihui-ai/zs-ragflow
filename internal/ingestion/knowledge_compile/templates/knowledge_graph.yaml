@@ -75,6 +75,5 @@ config:
       - type: other
         description: Any meaningful relation not covered by the above types.
         rule: |
-          - Provide an explicit label in a "relation_label" field.
-          - Direction must be clear.
+          - Set "type" to "other" and use "description" to state the specific relationship from "source" to "target".
   global_rules: ''

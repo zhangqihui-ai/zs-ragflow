@@ -1,179 +1,159 @@
+import { TreeDataItem } from '@/components/ui/tree-view';
 import {
+  useFetchArtifactFolderPages,
   useFetchArtifactList,
   useFetchArtifactTopicList,
 } from '@/hooks/use-knowledge-request';
-import { IArtifactTopic } from '@/interfaces/database/dataset';
+import { IArtifact } from '@/interfaces/database/dataset';
 import { useDebounce } from 'ahooks';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
-const normalizeTopicPath = (topic: string) =>
-  topic
-    .split('/')
-    .map((segment) => segment.trim())
-    .filter(Boolean)
-    .join('/');
-
-const topicLeaf = (topic: string) => {
-  const segments = topic.split('/');
-  return segments[segments.length - 1] ?? topic;
+type WikiFolder = {
+  id: string;
+  name: string;
+  children: Map<string, WikiFolder>;
+  pages: TreeDataItem[];
+  onClick?: () => void;
 };
 
-function getTopicChildren(topics: IArtifactTopic[], parentPath: string) {
-  const normalizedParent = normalizeTopicPath(parentPath);
-  const prefix = normalizedParent ? `${normalizedParent}/` : '';
-  const children = new Map<string, number>();
-
-  topics.forEach((topic) => {
-    const path = normalizeTopicPath(topic.topic);
-    if (!path.startsWith(prefix) || path === normalizedParent) {
-      return;
+function addFolder(
+  roots: Map<string, WikiFolder>,
+  topic: string,
+): WikiFolder | undefined {
+  let children = roots;
+  let folder: WikiFolder | undefined;
+  let path = '';
+  for (const name of topic
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)) {
+    path = path ? `${path}/${name}` : name;
+    folder = children.get(name);
+    if (!folder) {
+      folder = { id: path, name, children: new Map(), pages: [] };
+      children.set(name, folder);
     }
-
-    const remainder = path.slice(prefix.length);
-    const child = remainder.split('/')[0];
-    const childPath = `${prefix}${child}`;
-    children.set(
-      childPath,
-      (children.get(childPath) ?? 0) + (topic.page_count ?? 0),
-    );
-  });
-
-  return Array.from(children, ([path, pageCount]) => ({
-    topic: path,
-    title: topicLeaf(path),
-    slug: path,
-    page_count: pageCount,
-  })).sort((a, b) => a.title.localeCompare(b.title));
+    children = folder.children;
+  }
+  return folder;
 }
 
-export function useWikiNavigation() {
-  const scrollRef = useRef<HTMLDivElement>(null);
+export function wikiArtifactTreeId(artifact: IArtifact) {
+  return `page:${artifact.page_type ?? ''}/${artifact.slug}`;
+}
+
+function toTreeItems(folders: Map<string, WikiFolder>): TreeDataItem[] {
+  return Array.from(
+    folders.values(),
+    ({ id, name, children, pages, onClick }) => ({
+      id: `folder:${id}`,
+      name,
+      hasChildren: true,
+      children: [...toTreeItems(children), ...pages],
+      onClick,
+    }),
+  );
+}
+
+export function useWikiNavigation(
+  onSelectArtifact: (artifact: IArtifact) => void,
+) {
+  const { t } = useTranslation();
+  const searchScrollRef = useRef<HTMLDivElement>(null);
   const [searchString, setSearchString] = useState('');
-  const debouncedSearchString = useDebounce(searchString, { wait: 500 });
-  const [selectedTopicPath, setSelectedTopicPath] = useState<string | null>(
-    null,
+  const [requestedPages, setRequestedPages] = useState(
+    new Map<string, number>(),
   );
-
-  const {
-    topics,
-    loading: topicLoading,
-    handleScroll: handleTopicScroll,
-    hasMore: topicHasMore,
-  } = useFetchArtifactTopicList({
-    keywords: debouncedSearchString,
+  const keywords = searchString.trim().toLowerCase();
+  const debouncedKeywords = useDebounce(keywords, { wait: 500 });
+  const searching = Boolean(keywords);
+  const searchPending = searching && keywords !== debouncedKeywords;
+  const { topics, loading: topicsLoading } = useFetchArtifactTopicList();
+  const folders = useFetchArtifactFolderPages(requestedPages);
+  const search = useFetchArtifactList({
+    keywords: debouncedKeywords,
+    enabled: searching && !searchPending,
   });
 
-  const visibleTopics = useMemo(
-    () => getTopicChildren(topics, selectedTopicPath ?? ''),
-    [topics, selectedTopicPath],
-  );
+  const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setSearchString(event.target.value);
+    searchScrollRef.current?.scrollTo(0, 0);
+  };
 
-  const selectedTopic = useMemo<IArtifactTopic | null>(() => {
-    if (!selectedTopicPath) {
-      return null;
-    }
-    return {
-      topic: selectedTopicPath,
-      title: topicLeaf(selectedTopicPath),
-      slug: selectedTopicPath,
-    };
-  }, [selectedTopicPath]);
-
-  const showArtifacts = Boolean(
-    selectedTopicPath && visibleTopics.length === 0,
-  );
-
-  const {
-    artifacts,
-    loading: artifactLoading,
-    handleScroll: handleArtifactScroll,
-    hasMore: artifactHasMore,
-  } = useFetchArtifactList({
-    keywords: debouncedSearchString,
-    topic: showArtifacts ? (selectedTopicPath ?? undefined) : undefined,
-    enabled: showArtifacts,
-  });
-
-  const handleSearchChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setSearchString(e.target.value);
-    },
-    [],
-  );
-
-  const resetScroll = useCallback(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = 0;
-    }
+  const handleOpenFolder = useCallback((path: string) => {
+    setRequestedPages((current) =>
+      current.has(path) ? current : new Map(current).set(path, 1),
+    );
   }, []);
 
-  const handleSelectTopic = useCallback(
-    (topic: IArtifactTopic) => {
-      setSelectedTopicPath(normalizeTopicPath(topic.topic));
-      resetScroll();
-    },
-    [resetScroll],
-  );
+  function toPageItem(artifact: IArtifact): TreeDataItem {
+    return {
+      id: wikiArtifactTreeId(artifact),
+      name: artifact.title || artifact.slug,
+      entityType: artifact.page_type,
+      onClick: () => onSelectArtifact(artifact),
+    };
+  }
 
-  const handleSelectTopicPath = useCallback(
-    (path: string | null) => {
-      setSelectedTopicPath(path ? normalizeTopicPath(path) : null);
-      resetScroll();
-    },
-    [resetScroll],
-  );
+  const browseRoots = new Map<string, WikiFolder>();
+  for (const topic of topics) {
+    const folder = addFolder(browseRoots, topic.topic);
+    if (!folder) continue;
+    folder.onClick = () => handleOpenFolder(folder.id);
+    const result = folders.get(folder.id);
+    if (!result || result.loading) {
+      folder.pages.push({
+        id: `loading:${folder.id}`,
+        name: t('knowledgeCompilation.navLoading'),
+      });
+    }
+    if (!result) continue;
+    folder.pages.unshift(...result.artifacts.map(toPageItem));
+    if (result.retry) {
+      folder.pages.push({
+        id: `retry:${folder.id}`,
+        name: t('knowledgeCompilation.navChildLoadFailed'),
+        onClick: result.retry,
+      });
+    } else if (!result.loading && result.artifacts.length < result.total) {
+      const nextPage = (requestedPages.get(folder.id) ?? 0) + 1;
+      folder.pages.push({
+        id: `more:${folder.id}`,
+        name: t('knowledgeCompilation.claimsLoadMore', {
+          remaining: result.total - result.artifacts.length,
+        }),
+        onClick: () =>
+          setRequestedPages((current) =>
+            new Map(current).set(folder.id, nextPage),
+          ),
+      });
+    }
+  }
 
-  const handleBackToTopics = useCallback(() => {
-    handleSelectTopicPath(null);
-  }, [handleSelectTopicPath]);
+  const searchRoots = new Map<string, WikiFolder>();
+  const rootPages: TreeDataItem[] = [];
+  if (searching && !searchPending) {
+    for (const artifact of search.artifacts) {
+      const folder = addFolder(searchRoots, artifact.topic ?? '');
+      (folder?.pages ?? rootPages).push(toPageItem(artifact));
+    }
+  }
 
-  const handleScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      if (showArtifacts) {
-        handleArtifactScroll(e);
-      } else {
-        handleTopicScroll(e);
-      }
-    },
-    [showArtifacts, handleArtifactScroll, handleTopicScroll],
-  );
-
-  const loading = showArtifacts ? artifactLoading : topicLoading;
-  const hasMore = showArtifacts ? artifactHasMore : topicHasMore;
-
-  return useMemo(
-    () => ({
-      scrollRef,
-      searchString,
-      debouncedSearchString,
-      selectedTopic,
-      selectedTopicPath,
-      visibleTopics,
-      showArtifacts,
-      artifacts,
-      loading,
-      hasMore,
-      handleSearchChange,
-      handleSelectTopic,
-      handleSelectTopicPath,
-      handleBackToTopics,
-      handleScroll,
-    }),
-    [
-      searchString,
-      debouncedSearchString,
-      selectedTopic,
-      selectedTopicPath,
-      visibleTopics,
-      showArtifacts,
-      artifacts,
-      loading,
-      hasMore,
-      handleSearchChange,
-      handleSelectTopic,
-      handleSelectTopicPath,
-      handleBackToTopics,
-      handleScroll,
-    ],
-  );
+  return {
+    searchString,
+    keywords,
+    searching,
+    searchScrollRef,
+    browseTree: toTreeItems(browseRoots),
+    topicsLoading,
+    searchTree: [...toTreeItems(searchRoots), ...rootPages],
+    searchLoading: searchPending || search.loading,
+    searchError: !searchPending && search.error,
+    retrySearch: search.refetch,
+    searchHasMore: !searchPending && search.hasMore,
+    searchRemaining: search.total - search.artifacts.length,
+    fetchNextSearchPage: search.fetchNextPage,
+    handleSearchChange,
+  };
 }

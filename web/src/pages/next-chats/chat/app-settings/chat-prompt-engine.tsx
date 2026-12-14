@@ -24,7 +24,7 @@ import { WebSearchFormField } from '@/components/web-search-form-field';
 import { useFetchAgenticRagConfig } from '@/hooks/use-chat-request';
 import { prefixName } from '@/utils/form';
 import { getDirAttribute } from '@/utils/text-direction';
-import { useFormContext } from 'react-hook-form';
+import { useFormContext, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import { AgenticTemplateFormField } from './agentic-template-form-field';
@@ -53,7 +53,23 @@ export function ChatPromptEngine({
   const form = useFormContext();
   const { id } = useParams();
   // Keep the default config available even when the advanced panel is collapsed.
-  const { data: agenticConfig } = useFetchAgenticRagConfig(id);
+  const { data: agenticConfig, loading: loadingConfig } =
+    useFetchAgenticRagConfig(id);
+  const datasetField = prefixName(prefix, 'dataset_ids');
+  const selectedDatasetIds: string[] =
+    useWatch({ control: form.control, name: datasetField }) ?? [];
+  const savedDatasetIds: string[] =
+    form.formState.defaultValues?.dataset_ids ?? [];
+  const datasetSelection = [...new Set(selectedDatasetIds)].sort().join(',');
+  const draftSelection =
+    datasetSelection === [...new Set(savedDatasetIds)].sort().join(',')
+      ? undefined
+      : datasetSelection;
+  const isPreviewing = draftSelection !== undefined;
+  const { data: draftConfig, loading: loadingDraft } = useFetchAgenticRagConfig(
+    isPreviewing ? id : undefined,
+    draftSelection,
+  );
   const systemPromptValue = form.watch(
     prefixName(prefix, 'prompt_config.system'),
   );
@@ -175,6 +191,10 @@ export function ChatPromptEngine({
             <AgenticTemplateFormField
               name={prefixName(prefix, 'prompt_config.agentic_rag.content')}
               config={agenticConfig}
+              tools={
+                (isPreviewing ? draftConfig : agenticConfig)?.available_tools
+              }
+              loadingTools={isPreviewing ? loadingDraft : loadingConfig}
             />
           </div>
         </Collapse>

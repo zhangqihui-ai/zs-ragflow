@@ -32,6 +32,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"ragflow/internal/common"
+	"ragflow/internal/engine"
 )
 
 // Template is one agent configuration: its identity plus the tunables that were
@@ -103,6 +104,12 @@ func toolRegistry() map[string]toolFactory {
 		// query-focused TOC the model feeds to list_chunks. Registered always; a
 		// template that omits it never offers it to the model.
 		"navigate_structure": func(t string, d []string) tool.BaseTool { return NewNavigateStructureTool(t, d) },
+		searchWikiToolName: func(_ string, d []string) tool.BaseTool {
+			return &wikiTool{name: searchWikiToolName, datasetIDs: d, engine: engine.Get()}
+		},
+		readWikiPageToolName: func(_ string, d []string) tool.BaseTool {
+			return &wikiTool{name: readWikiPageToolName, datasetIDs: d, engine: engine.Get()}
+		},
 	}
 }
 

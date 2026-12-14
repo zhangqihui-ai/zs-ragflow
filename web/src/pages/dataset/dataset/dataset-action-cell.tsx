@@ -87,15 +87,19 @@ export function DatasetActionCell({
         actionClassName,
       )}
     >
-      <DocumentPrivilegeAction record={record} disabled={actionDisabled} />
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        disabled={actionDisabled}
-        onClick={handleRename}
-      >
-        <PenLine className="size-[1em]" />
-      </Button>
+      {!datasetEditButtonDisabled && (
+        <>
+          <DocumentPrivilegeAction record={record} disabled={actionDisabled} />
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={actionDisabled}
+            onClick={handleRename}
+          >
+            <PenLine className="size-[1em]" />
+          </Button>
+        </>
+      )}
       <HoverCard>
         <HoverCardTrigger>
           <Button size="icon-xs" variant="ghost" disabled={isRunning}>
@@ -123,7 +127,7 @@ export function DatasetActionCell({
         </HoverCardContent>
       </HoverCard>
 
-      {isVirtualDocument || (
+      {!datasetEditButtonDisabled && !isVirtualDocument && (
         <Button
           size="icon-xs"
           variant="ghost"
@@ -133,16 +137,18 @@ export function DatasetActionCell({
           <Download className="size-[1em]" />
         </Button>
       )}
-      <ConfirmDeleteDialog onOk={handleRemove}>
-        <Button
-          data-testid="document-delete"
-          size="icon-xs"
-          variant="ghost"
-          disabled={actionDisabled}
-        >
-          <Trash2 className="size-[1em]" />
-        </Button>
-      </ConfirmDeleteDialog>
+      {!datasetEditButtonDisabled && (
+        <ConfirmDeleteDialog onOk={handleRemove}>
+          <Button
+            data-testid="document-delete"
+            size="icon-xs"
+            variant="ghost"
+            disabled={actionDisabled}
+          >
+            <Trash2 className="size-[1em]" />
+          </Button>
+        </ConfirmDeleteDialog>
+      )}
     </div>
   );
 }

@@ -17,6 +17,7 @@
 package dataset
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 	"ragflow/internal/service"
 
 	"gorm.io/gorm"
@@ -452,6 +454,10 @@ func TestDatasetServiceGetDatasetReturnsEmptyConnectorList(t *testing.T) {
 	pushServiceDB(t, db)
 	datasetID := "11111111111141118111111111111111"
 	insertDatasetUpdateKB(t, datasetID, "tenant-1", "Original")
+	if err := db.Where("id = ?", "tenant-1").Assign(map[string]interface{}{"name": "技术研发部"}).
+		FirstOrCreate(&entity.Tenant{ID: "tenant-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	ctx := withDatasetTestContext(t.Context(), "tenant-1", "tenant-1")
 	result, code, err := testDatasetUpdateService(t).GetDataset(ctx, "11111111-1111-4111-8111-111111111111")
@@ -462,6 +468,9 @@ func TestDatasetServiceGetDatasetReturnsEmptyConnectorList(t *testing.T) {
 		t.Fatalf("expected success code, got %d", code)
 	}
 	connectors, ok := result["connectors"].([]*dao.ConnectorDatasetListItem)
+	if result["workspace_name"] != "技术研发部" {
+		t.Fatalf("expected dataset workspace name, got %#v", result["workspace_name"])
+	}
 	if !ok {
 		t.Fatalf("expected connector list, got %#v", result["connectors"])
 	}
@@ -540,6 +549,41 @@ func TestDatasetServiceUpdateDatasetRejectsTeamMemberPermissionChange(t *testing
 	}
 	if persisted.Permission != string(entity.TenantPermissionTeam) {
 		t.Fatalf("expected permission to remain %q, got %q", entity.TenantPermissionTeam, persisted.Permission)
+	}
+}
+
+func TestWorkspaceDatasetMadePrivateBelongsToTheEditor(t *testing.T) {
+	db := setupDatasetUpdateTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.Create(&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise}).Error; err != nil {
+		t.Fatal(err)
+	}
+	insertDatasetUpdateKB(t, "kb-1", "team", "Shared dataset")
+	insertDatasetUpdateTeamMember(t, "creator", "team")
+	if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", "kb-1").Updates(map[string]interface{}{
+		"permission": entity.TenantPermissionTeam, "created_by": "creator", "user_id": "creator",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownerCtx := permission.WithWorkspaceTeam(withDatasetTestContext(t.Context(), "team", "team"), "team")
+	creatorCtx := permission.WithWorkspaceTeam(withDatasetTestContext(t.Context(), "creator", "team"), "team")
+	private := string(entity.TenantPermissionMe)
+	_, code, err := testDatasetUpdateService(t).UpdateDataset(ownerCtx, "kb-1", service.UpdateDatasetRequest{Permission: &private})
+	if err != nil || code != common.CodeSuccess {
+		t.Fatalf("make dataset private: code=%v err=%v", code, err)
+	}
+	kb, err := dao.NewKnowledgebaseDAO().GetByID(ownerCtx, db, "kb-1")
+	if err != nil || kb.CreatedBy != "team" || kb.UserID != "team" || kb.Permission != private {
+		t.Fatalf("saved private dataset = %+v, %v", kb, err)
+	}
+	for _, test := range []struct {
+		ctx  context.Context
+		want int64
+	}{{ownerCtx, 1}, {creatorCtx, 0}} {
+		rows, total, code, err := testDatasetListService(t).ListDatasets(test.ctx, "", "", 1, 30, nil, "", nil, "", nil, "")
+		if err != nil || code != common.CodeSuccess || total != test.want || int64(len(rows)) != test.want {
+			t.Fatalf("list for %q: len=%d total=%d code=%v err=%v", permission.UserIDFromContext(test.ctx), len(rows), total, code, err)
+		}
 	}
 }
 
@@ -1067,6 +1111,7 @@ func testDatasetUpdateService(t *testing.T) *DatasetService {
 		kbDAO:        dao.NewKnowledgebaseDAO(),
 		documentDAO:  dao.NewDocumentDAO(),
 		connectorDAO: dao.NewConnectorDAO(),
+		tenantDAO:    dao.NewTenantDAO(),
 	}
 }
 

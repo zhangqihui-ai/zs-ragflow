@@ -15,19 +15,32 @@
  */
 
 import Image, { AuthenticatedImg } from '@/components/image';
+import {
+  GraphCitationDrawer,
+  GraphCitationLinks,
+} from '@/components/graph-citation-links';
+import {
+  WikiCitationDrawer,
+  WikiCitationLinks,
+} from '@/components/wiki-citation-links';
 import SvgIcon from '@/components/svg-icon';
 import {
   MarkdownRemarkPlugins,
   MarkdownRemarkPluginsLite,
 } from '@/constants/markdown-remark-plugins';
-import { IReference, IReferenceChunk } from '@/interfaces/database/chat';
+import {
+  IReference,
+  IReferenceChunk,
+  type IGraphReference,
+  type IWikiReference,
+} from '@/interfaces/database/chat';
 import { citationMarkerReg } from '@/utils/citation-utils';
 import { getExtension } from '@/utils/document-util';
 import { supportsSourceLocate } from '@/utils/source-locate';
 import { getDirAttribute } from '@/utils/text-direction';
 import * as HoverCardPrimitive from '@radix-ui/react-hover-card';
 import DOMPurify from 'dompurify';
-import { memo, useCallback, useEffect, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import SyntaxHighlighter from 'react-syntax-highlighter';
 import rehypeKatex from 'rehype-katex';
@@ -143,6 +156,11 @@ const MarkdownContent = ({
   disableMath?: boolean;
 }) => {
   const { t } = useTranslation();
+  const [wikiPage, setWikiPage] = useState<IWikiReference | null>(null);
+  const closeWikiPage = () => setWikiPage(null);
+  const [graphRelation, setGraphRelation] = useState<IGraphReference | null>(
+    null,
+  );
   const { setDocumentIds, data: fileThumbnails } =
     useFetchDocumentThumbnailsByIds();
   const contentWithCursor = useMemo(() => {
@@ -273,6 +291,16 @@ const MarkdownContent = ({
             </HoverCard>
           )}
           <div className={'space-y-2 max-w-[40vw]'}>
+            {Boolean(
+              chunkItem?.wiki_pages?.length ||
+              chunkItem?.graph_relations?.length,
+            ) && (
+              <h3 className="text-xs font-medium text-text-secondary">
+                {t('chat.citationOriginal', {
+                  defaultValue: 'Original source',
+                })}
+              </h3>
+            )}
             <div
               dangerouslySetInnerHTML={{
                 __html: sanitizeHtmlWithImagesAsText(chunkItem?.content ?? ''),
@@ -308,11 +336,23 @@ const MarkdownContent = ({
                 </Button>
               </section>
             )}
+            {!!chunkItem?.wiki_pages?.length && (
+              <WikiCitationLinks
+                pages={chunkItem.wiki_pages}
+                onOpen={setWikiPage}
+              />
+            )}
+            {!!chunkItem?.graph_relations?.length && (
+              <GraphCitationLinks
+                relations={chunkItem.graph_relations}
+                onOpen={setGraphRelation}
+              />
+            )}
           </div>
         </div>
       );
     },
-    [getReferenceInfo, handleDocumentButtonClick],
+    [getReferenceInfo, handleDocumentButtonClick, t],
   );
 
   const renderReference = useCallback(
@@ -388,6 +428,11 @@ const MarkdownContent = ({
       {showLoadingDots && (
         <LoadingDots className="ml-1 inline-block text-text-secondary" />
       )}
+      <WikiCitationDrawer page={wikiPage} onClose={closeWikiPage} />
+      <GraphCitationDrawer
+        relation={graphRelation}
+        onClose={() => setGraphRelation(null)}
+      />
     </div>
   );
 };

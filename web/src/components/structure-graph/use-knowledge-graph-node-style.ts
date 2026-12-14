@@ -1,3 +1,4 @@
+import { getGraphEntityType } from '@/components/artifact-force-graph/entity-type';
 import { EntityNodeColor } from '@/components/artifact-force-graph/node-style';
 import { type IArtifactGraphEntity } from '@/interfaces/database/dataset';
 import { useMemo } from 'react';
@@ -35,9 +36,8 @@ export function useKnowledgeGraphNodeColor() {
 
     return (node: IArtifactGraphEntity): string => {
       // Normalize the color key only. Do not merge synonyms or mutate data.
-      const type =
-        typeof node.type === 'string' ? node.type.trim().toLowerCase() : '';
-      if (!type || type === 'other') return otherColor;
+      const type = getGraphEntityType(node.type);
+      if (type === 'other') return otherColor;
 
       // FNV-1a over UTF-16 code units: stable across ordering and graph subsets.
       // Ten slots intentionally allow collisions; the tooltip identifies type.

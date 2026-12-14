@@ -204,6 +204,24 @@
   text-decoration: underline;
   cursor: pointer;
 }
+.wiki-citation-preview
+  .nim-link:is(
+    [href^='artifact/'],
+    [href^='/artifact/'],
+    [href^='https://artifact/'],
+    [href^='http://artifact/'],
+    [href^='entity/'],
+    [href^='/entity/'],
+    [href^='concept/'],
+    [href^='/concept/'],
+    [href^='topic/'],
+    [href^='/topic/']
+  ) {
+  color: var(--artifact-entity-accent, var(--dashboard-blue));
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 
 /* ===== CODE BLOCKS ===== */
 .nim-code {

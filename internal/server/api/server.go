@@ -190,9 +190,8 @@ func startServer(ctx context.Context, serverName string, arguments *bootstrap.Se
 	// The compiled-knowledge graph walk (graph_explore) resolves its service per
 	// call the same way. Without this registration GetKgService() returns the
 	// failing stub, so the tool could only ever report an infrastructure error.
-	// The seed encoder is left unset: the walk then seeds by keyword match on the
-	// entity rows, the documented fallback on a deployment without an embedder.
-	agentic_rag.SetKgService(agentic_rag.NewKgAdapter(docEngine))
+	// Structured queries share the knowledge artifacts page reader.
+	agentic_rag.SetKgService(service.NewGraphQueryService(docEngine))
 	common.Info("agent: smart-reasoning compiled-knowledge graph service installed")
 	// The smart-reasoning agent's corpus tools resolve the shared retrieval
 	// service per call, so the production adapter must be registered before the

@@ -21,6 +21,7 @@ import (
 
 	"ragflow/internal/common"
 	"ragflow/internal/permission"
+	"ragflow/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -54,12 +55,12 @@ func (h *TenantHandler) saveWorkspaceDepartment(c *gin.Context, departmentID str
 	if !ok {
 		return
 	}
-	var req workspaceNameRequest
+	var req service.DepartmentInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.RespondError(c, common.CodeBadRequest, "请输入部门名称")
 		return
 	}
-	department, err := h.tenantService.SaveWorkspaceDepartment(c.Request.Context(), tenantID, departmentID, req.Name)
+	department, err := h.tenantService.SaveWorkspaceDepartment(c.Request.Context(), tenantID, departmentID, req)
 	respondWorkspace(c, department, err)
 }
 
@@ -76,12 +77,13 @@ func (h *TenantHandler) AssignWorkspaceDepartment(c *gin.Context) {
 	}
 	var req struct {
 		DepartmentID json.RawMessage `json:"department_id" binding:"required"`
-		UserIDs      []string        `json:"user_ids" binding:"required"`
+		UserIDs      []string        `json:"user_ids"`
+		RemoveIDs    []string        `json:"remove_user_ids"`
 	}
 	var departmentID *string
 	if err := c.ShouldBindJSON(&req); err != nil || json.Unmarshal(req.DepartmentID, &departmentID) != nil {
 		common.RespondError(c, common.CodeBadRequest, "请选择部门和成员")
 		return
 	}
-	respondWorkspace(c, nil, h.tenantService.AssignWorkspaceDepartment(c.Request.Context(), tenantID, departmentID, req.UserIDs))
+	respondWorkspace(c, nil, h.tenantService.AssignWorkspaceDepartment(c.Request.Context(), tenantID, departmentID, req.UserIDs, req.RemoveIDs))
 }

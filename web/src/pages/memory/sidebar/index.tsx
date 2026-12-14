@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { RAGFlowAvatar } from '@/components/ragflow-avatar';
 import { Button } from '@/components/ui/button';
 import { useSecondPathName } from '@/hooks/route-hook';
@@ -12,6 +13,7 @@ import { useHandleMenuClick } from './hooks';
 
 export function SideBar() {
   const pathName = useSecondPathName();
+  const viewer = useWorkspaceReadOnly();
   const { handleMenuClick } = useHandleMenuClick();
   const { data } = useFetchMemoryBaseConfiguration();
   const { t } = useTranslation();
@@ -55,26 +57,28 @@ export function SideBar() {
       </div>
 
       <div className="w-[200px] flex flex-col gap-5">
-        {items.map((item, itemIdx) => {
-          const active = '/' + pathName === item.key;
-          return (
-            <Button
-              key={itemIdx}
-              variant={active ? 'secondary' : 'ghost'}
-              className={cn(
-                'w-full justify-start gap-2.5 px-3 relative h-10 text-text-secondary',
-                {
-                  'bg-bg-card': active,
-                  'text-text-primary': active,
-                },
-              )}
-              onClick={handleMenuClick(item.key)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </Button>
-          );
-        })}
+        {items
+          .filter((item) => !viewer || item.key !== Routes.MemorySetting)
+          .map((item, itemIdx) => {
+            const active = '/' + pathName === item.key;
+            return (
+              <Button
+                key={itemIdx}
+                variant={active ? 'secondary' : 'ghost'}
+                className={cn(
+                  'w-full justify-start gap-2.5 px-3 relative h-10 text-text-secondary',
+                  {
+                    'bg-bg-card': active,
+                    'text-text-primary': active,
+                  },
+                )}
+                onClick={handleMenuClick(item.key)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </Button>
+            );
+          })}
       </div>
     </aside>
   );

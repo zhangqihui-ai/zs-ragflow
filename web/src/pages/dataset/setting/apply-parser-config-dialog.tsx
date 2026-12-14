@@ -1,4 +1,13 @@
-import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
 import message from '@/components/ui/message';
 import { useApplyDatasetParserConfig } from '@/hooks/use-apply-dataset-parser-config';
 import { useTranslation } from 'react-i18next';
@@ -40,22 +49,40 @@ export function ApplyParserConfigDialog({
   };
 
   return (
-    <ConfirmDeleteDialog
-      open={open}
-      title={t('knowledgeConfiguration.applyParserSettingsTitle')}
-      content={{
-        title: t('knowledgeConfiguration.parserSettingsChangeWarning'),
-        node: error ? (
-          <p role="alert" className="text-state-error text-sm">
-            {t('knowledgeConfiguration.parserSettingsApplyFailed')}{' '}
-            {error.message}
-          </p>
-        ) : null,
-      }}
-      okButtonText={t('common.yes')}
-      cancelButtonText={t('common.no')}
-      onOk={handleApply}
-      onCancel={handleCancel}
-    ></ConfirmDeleteDialog>
+    <AlertDialog open={open} onOpenChange={handleCancel}>
+      <AlertDialogContent className="bg-bg-base">
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {t('knowledgeConfiguration.applyParserSettingsTitle')}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {t('knowledgeConfiguration.parserSettingsChangeWarning')}
+          </AlertDialogDescription>
+          {error && (
+            <p role="alert" className="text-state-error text-sm break-words">
+              {t('knowledgeConfiguration.parserSettingsApplyFailed')}{' '}
+              {error.message}
+            </p>
+          )}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            className="bg-bg-input"
+            disabled={isPending}
+            onClick={handleApply}
+          >
+            {t('common.yes')}
+          </Button>
+          <AlertDialogCancel
+            className="bg-text-primary text-bg-base hover:bg-text-primary/90 hover:text-bg-base focus-visible:bg-text-primary/90 focus-visible:text-bg-base"
+            disabled={isPending}
+          >
+            {t('common.no')}
+          </AlertDialogCancel>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

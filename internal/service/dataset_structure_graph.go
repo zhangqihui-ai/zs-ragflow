@@ -29,7 +29,7 @@ const (
 )
 
 var graphEntityFields = []string{"id", "content_with_weight", "name_kwd", "mention_count_int", "source_chunk_ids", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd"}
-var graphRelationFields = []string{"id", "content_with_weight", "from_entity_kwd", "to_entity_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd"}
+var graphRelationFields = []string{"id", "content_with_weight", "source_chunk_ids", "from_entity_kwd", "to_entity_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd"}
 var graphAllFields = []string{
 	"id", "content_with_weight", "name_kwd", "mention_count_int", "source_chunk_ids",
 	"from_entity_kwd", "to_entity_kwd", "type_kwd", "knowledge_graph_kwd", "doc_id", "doc_ids_kwd", "source_doc_ids", "scope_kwd",
@@ -73,14 +73,15 @@ func graphRowSearch(ctx context.Context, tenantID, datasetID string, selectField
 		limit = 1
 	}
 	res, err := docEngine.Search(ctx, &types.SearchRequest{
-		IndexNames:   []string{fmt.Sprintf("ragflow_%s", tenantID)},
-		KbIDs:        []string{datasetID},
-		Offset:       offset,
-		Limit:        limit,
-		SelectFields: selectFields,
-		Filter:       merged,
-		OrderBy:      orderBy,
-		MatchExprs:   matchExprs,
+		IndexNames:         []string{fmt.Sprintf("ragflow_%s", tenantID)},
+		KbIDs:              []string{datasetID},
+		Offset:             offset,
+		Limit:              limit,
+		SelectFields:       selectFields,
+		Filter:             merged,
+		OrderBy:            orderBy,
+		MatchExprs:         matchExprs,
+		IncludeUnavailable: firstStringValue(filter["scope_kwd"]) == "doc",
 	})
 	if err != nil {
 		return nil, 0, err
@@ -620,7 +621,7 @@ func excludedDocIDsOrEmpty(in map[string]bool) map[string]bool {
 	return in
 }
 
-func sortedKeys(m map[string]bool) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -727,6 +728,7 @@ type DocumentStructureGraphInput struct {
 	DocumentID string
 	GraphType  string
 	Keywords   string
+	TemplateID string
 }
 
 // GetDocumentGraph returns the per-template structure graph of a document,
@@ -748,7 +750,13 @@ func (s *DatasetArtifactService) GetDocumentGraph(ctx context.Context, in Docume
 
 	// keywords mode: name/BM25 matching → matched entities' subgraph.
 	if in.Keywords != "" {
-		bucketMeta, entities, relations, err := s.keywordSubgraph(ctx, in.TenantID, in.DatasetID, in.DocumentID, in.Keywords, templateMeta, nil)
+		var filter map[string]interface{}
+		if in.TemplateID != "" {
+			filter = copyFilter(entityCountFilter)
+			filter["compilation_template_ids"] = []string{in.TemplateID}
+			filter["compile_kwd"] = []string{"graph"}
+		}
+		bucketMeta, entities, relations, err := s.keywordSubgraph(ctx, in.TenantID, in.DatasetID, in.DocumentID, in.Keywords, templateMeta, filter)
 		if err != nil {
 			return nil, err
 		}
@@ -964,7 +972,8 @@ type DatasetStructureGraphInput struct {
 	DatasetID string
 	Kind      string
 	// Keywords selects the matching entity subgraph when non-empty.
-	Keywords string
+	Keywords   string
+	TemplateID string
 }
 
 // DatasetStructureGraphResponse mirrors Python get_dataset_structure's
@@ -1003,6 +1012,9 @@ func (s *DatasetArtifactService) GetDatasetStructure(ctx context.Context, in Dat
 		"scope_kwd":           []string{"dataset"},
 		"compile_kwd":         []string{types.CanonicalCompilationKind(resolved)},
 	}
+	if in.TemplateID != "" {
+		entityCountFilter["compilation_template_ids"] = []string{in.TemplateID}
+	}
 	_, entityTotal, err := graphRowSearch(ctx, in.TenantID, in.DatasetID, []string{"id"}, entityCountFilter, nil, 0, 1, nil)
 	if err != nil {
 		return nil, err
@@ -1011,6 +1023,9 @@ func (s *DatasetArtifactService) GetDatasetStructure(ctx context.Context, in Dat
 		"knowledge_graph_kwd": []string{"relation"},
 		"scope_kwd":           []string{"dataset"},
 		"compile_kwd":         []string{types.CanonicalCompilationKind(resolved)},
+	}
+	if in.TemplateID != "" {
+		relationCountFilter["compilation_template_ids"] = []string{in.TemplateID}
 	}
 	_, relationTotal, err := graphRowSearch(ctx, in.TenantID, in.DatasetID, []string{"id"}, relationCountFilter, nil, 0, 1, nil)
 	if err != nil {
@@ -1337,7 +1352,7 @@ func (s *DatasetArtifactService) keywordSubgraph(ctx context.Context, tenantID, 
 				return nil, nil, nil, err
 			}
 			for _, candidate := range validTop(nameMap) {
-				if nameMatchesQuery(candidate.node, textQuery) {
+				if graphNameRank(candidate.node, textQuery) > 0 {
 					appendCandidate(candidate)
 				}
 			}
@@ -1345,6 +1360,19 @@ func (s *DatasetArtifactService) keywordSubgraph(ctx context.Context, tenantID, 
 				break
 			}
 		}
+	}
+	if len(candidates) > 0 {
+		bestRank := 0
+		for _, candidate := range candidates {
+			bestRank = max(bestRank, graphNameRank(candidate.node, textQuery))
+		}
+		best := candidates[:0]
+		for _, candidate := range candidates {
+			if graphNameRank(candidate.node, textQuery) == bestRank {
+				best = append(best, candidate)
+			}
+		}
+		candidates = best
 	}
 	if len(candidates) == 0 && textQuery != "" {
 		// If no entity name matches, fall back to BM25 over the serialized
@@ -1407,42 +1435,27 @@ func (s *DatasetArtifactService) keywordSubgraph(ctx context.Context, tenantID, 
 	}
 	if structureKind != "tree" && structureKind != "page_index" {
 		for _, matchedNode := range matchedNodes {
-			matchedName := strings.TrimSpace(graphStr(matchedNode["name"]))
-			terms := endpointTerms(matchedName)
-			for _, field := range []string{"from_entity_kwd", "to_entity_kwd"} {
-				cond := copyFilter(scope)
-				cond["knowledge_graph_kwd"] = []string{"relation"}
-				cond[field] = terms
-				relMap, _, err := graphRowSearch(ctx, tenantID, datasetID, graphRelationFields, cond, nil, 0, graphExpansionCap, nil)
-				if err != nil {
-					return nil, nil, nil, err
+			matchedName := graphStr(matchedNode["name"])
+			edges, _, err := readGraphEdges(ctx, tenantID, datasetID, scope, matchedName, "", "")
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			for _, edge := range edges {
+				key := graphStr(edge["from"]) + "\x00" + graphStr(edge["to"]) + "\x00" + graphStr(edge["type"])
+				if seenRel[key] {
+					continue
 				}
-				for _, row := range relMap {
-					if !rowHasEnabledSource(row, map[string]bool{}) {
-						continue
-					}
-					if edge := projectRelation(row); edge != nil {
-						key := graphStr(edge["from"]) + "\x00" + graphStr(edge["to"]) + "\x00" + graphStr(edge["type"])
-						if seenRel[key] {
-							continue
-						}
-						seenRel[key] = true
-						relations = append(relations, edge)
-						for _, endpoint := range []string{graphStr(edge["from"]), graphStr(edge["to"])} {
-							if ep := strings.TrimSpace(endpoint); ep != "" && !matchedNames[strings.ToLower(ep)] {
-								neighborNamesLower[strings.ToLower(ep)] = true
-							}
-						}
-					}
-					if len(relations) >= graphExpansionCap {
-						break
-					}
+				seenRel[key] = true
+				relations = append(relations, edge)
+				other := strings.ToLower(strings.TrimSpace(graphNeighbor(edge, matchedName)))
+				if other != "" && !matchedNames[other] {
+					neighborNamesLower[other] = true
 				}
-				if len(relations) >= graphExpansionCap {
+				if len(relations) == graphExpansionCap {
 					break
 				}
 			}
-			if len(relations) >= graphExpansionCap {
+			if len(relations) == graphExpansionCap {
 				break
 			}
 		}

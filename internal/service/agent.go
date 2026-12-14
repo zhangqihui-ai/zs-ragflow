@@ -1751,6 +1751,15 @@ func (s *AgentService) RunAgent(ctx context.Context, canvasID, sessionID, versio
 		return nil, err
 	}
 	agentTenantID := canvasRow.EffectiveTenantID()
+	if permission.WorkspaceTeamFromContext(ctx) != "" && (len(files) > 0 || canvasRow.CanvasCategory != "agent_canvas") {
+		role, err := permission.WorkspaceRole(ctx, dao.DB, userID, agentTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if role == permission.RoleViewer {
+			return nil, permission.ErrPermissionDenied
+		}
+	}
 	newSession := sessionID == ""
 	if sessionID == "" {
 		sessionID = common.GenerateToken()

@@ -297,11 +297,20 @@ func (d *DatasetService) CreateDataset(ctx context.Context, req *service.CreateD
 	}
 
 	if err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := dao.LockActiveWorkspace(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantMember); err != nil {
+			return err
+		}
 		if err := d.kbDAO.Create(ctx, tx, kb); err != nil {
 			return err
 		}
 		return permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: kb.ID})
 	}); err != nil {
+		if code, normalized := permissionresponse.Normalize(err); code == common.CodeForbidden || code == common.CodeUnauthorized {
+			return nil, code, normalized
+		}
 		if dao.IsDuplicateKeyErr(err) {
 			return nil, common.CodeDataError, fmt.Errorf("dataset name '%s' already exists", name)
 		}
@@ -364,6 +373,15 @@ func (d *DatasetService) GetDataset(ctx context.Context, datasetID string) (map[
 		return nil, code, permissionErr
 	}
 	data["operator_permission"] = access.PermissionMask
+	workspace, err := d.tenantDAO.GetByID(ctx, dao.DB, kb.TenantID)
+	if err != nil && !dao.IsNotFoundErr(err) {
+		return nil, common.CodeServerError, errors.New("database operation failed")
+	}
+	if workspace != nil && workspace.Name != nil {
+		if name := strings.TrimSpace(*workspace.Name); name != "" {
+			data["workspace_name"] = name
+		}
+	}
 
 	size, err := d.documentDAO.SumSizeByDatasetID(ctx, dao.DB, datasetID)
 	if err != nil {

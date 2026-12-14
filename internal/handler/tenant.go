@@ -327,13 +327,13 @@ func (h *TenantHandler) ListTenantMembers(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	query := c.Request.URL.Query()
-	if query.Has("page") || query.Has("page_size") || query.Has("keywords") || query.Has("department_id") {
+	if query.Has("page") || query.Has("page_size") || query.Has("keywords") || query.Has("department_id") || query.Has("role") || query.Has("status") {
 		page, size, err := common.ParsePagination(query)
 		if err != nil {
 			common.RespondError(c, common.CodeBadRequest, err.Error())
 			return
 		}
-		members, total, err := h.tenantService.ListWorkspaceMembers(ctx, tenantID, c.Query("keywords"), c.Query("department_id"), page, size)
+		members, total, err := h.tenantService.ListWorkspaceMembers(ctx, tenantID, service.WorkspaceMemberFilter{Keywords: c.Query("keywords"), DepartmentID: c.Query("department_id"), Role: c.Query("role"), Status: c.Query("status")}, page, size)
 		if err != nil {
 			respondWorkspace(c, nil, err)
 			return
@@ -594,7 +594,8 @@ func (h *TenantHandler) RemoveTenantMember(c *gin.Context) {
 		return
 	}
 	var body struct {
-		UserID string `json:"user_id"`
+		UserID          string `json:"user_id"`
+		RecipientUserID string `json:"recipient_user_id"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil || body.UserID == "" {
 		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, "user_id is required")
@@ -610,7 +611,7 @@ func (h *TenantHandler) RemoveTenantMember(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	code, err := h.tenantService.RemoveMember(ctx, tenantID, body.UserID)
+	code, err := h.tenantService.RemoveMember(ctx, tenantID, body.UserID, strings.TrimSpace(body.RecipientUserID))
 	if err != nil {
 		common.RespondError(c, code, err.Error())
 		operationLog.Code = int(code)

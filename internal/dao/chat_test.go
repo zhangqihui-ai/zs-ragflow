@@ -289,6 +289,12 @@ func TestChatDAOListByResourceIDsKeepsJoinedOwnerColumnsWhenPaginated(t *testing
 	if err := db.Create(&entity.User{ID: "t1", Nickname: "owner of t1", Status: stringPtr("1")}).Error; err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
+	if err := db.Create(&entity.User{ID: "author", Email: "author@example.com", Nickname: "chat author", Status: stringPtr("1")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&entity.Chat{}).Where("id = ?", "c-3").Update("user_id", "author").Error; err != nil {
+		t.Fatal(err)
+	}
 
 	rows, total, err := NewChatDAO().ListByResourceIDs(ctx, db, []string{"c-1", "c-2", "c-3"}, nil, 1, 2, []OrderTerm{{Column: "create_time", Desc: true}}, "", "", "")
 	if err != nil {
@@ -306,6 +312,13 @@ func TestChatDAOListByResourceIDsKeepsJoinedOwnerColumnsWhenPaginated(t *testing
 		}
 		if row.Nickname == nil || *row.Nickname != "owner of t1" {
 			t.Fatalf("row %d nickname = %v, want owner of t1: the paged scan dropped the joined owner column", i, row.Nickname)
+		}
+		wantCreator := "owner of t1"
+		if row.ID == "c-3" {
+			wantCreator = "chat author"
+		}
+		if row.CreatorNickname == nil || *row.CreatorNickname != wantCreator {
+			t.Errorf("chat %s creator nickname = %v, want %q", row.ID, row.CreatorNickname, wantCreator)
 		}
 	}
 }

@@ -255,6 +255,7 @@ func autoMigrateModels() []interface{} {
 		&entity.Chat{},
 		&entity.ChatChannel{},
 		&entity.ChatSession{},
+		&entity.EmbeddingUsage{},
 		&entity.ConversationMessage{},
 		&entity.Task{},
 		&entity.APIToken{},
@@ -589,6 +590,7 @@ func autoMigrateRuntimeModels(ctx context.Context, db *gorm.DB) error {
 		&entity.MemoryTask{},
 		&entity.KnowledgeCompileBacklog{},
 		&entity.KnowledgeCompileInflight{},
+		&entity.EmbeddingUsage{},
 		&entity.ConversationMessage{},
 		&entity.API4ConversationMessage{},
 	}

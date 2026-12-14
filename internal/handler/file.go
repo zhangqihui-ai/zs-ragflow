@@ -663,6 +663,10 @@ func (h *FileHandler) LinkToDatasets(c *gin.Context) {
 // use DATA_ERROR (102), matching Python's get_data_error_result in convert();
 // any other (internal) error is reported as a server error.
 func linkToDatasetsErrorCode(err error) common.ErrorCode {
+	var coded *common.CodedError
+	if errors.As(err, &coded) {
+		return coded.Code
+	}
 	switch {
 	case errors.Is(err, permission.ErrUnauthenticated), errors.Is(err, permission.ErrMembershipNotFound),
 		errors.Is(err, permission.ErrPermissionDenied), errors.Is(err, permission.ErrResourceNotFound):

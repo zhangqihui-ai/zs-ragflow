@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import EmbedDialog from '@/components/embed-dialog';
 import { useShowEmbedModal } from '@/components/embed-dialog/use-show-embed-dialog';
@@ -43,6 +44,7 @@ type SessionProps = Pick<
   'handleConversationCardClick'
 >;
 export function Sessions({ handleConversationCardClick }: SessionProps) {
+  const viewer = useWorkspaceReadOnly();
   const { t } = useTranslation();
   const {
     list: conversationList,
@@ -213,18 +215,20 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
           <span className="flex-1 truncate">{data.name}</span>
         </div>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              onClick={showEmbedModal}
-              size="icon-xs"
-              data-testid="chat-detail-embed-open"
-            >
-              <LucideSend />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t('common.embedIntoSite')}</TooltipContent>
-        </Tooltip>
+        {!viewer && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                onClick={showEmbedModal}
+                size="icon-xs"
+                data-testid="chat-detail-embed-open"
+              >
+                <LucideSend />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('common.embedIntoSite')}</TooltipContent>
+          </Tooltip>
+        )}
 
         <EmbedDialog
           visible={embedVisible}
@@ -278,42 +282,43 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
             </Button>
           )}
 
-          {selectionMode && selectedCount > 0 ? (
-            // Delete selected items
-            <ConfirmDeleteDialog
-              onOk={handleBatchDelete}
-              title={t('chat.batchDeleteSessions')}
-              content={{
-                title: t('chat.deleteSelectedConfirm', {
-                  count: selectedCount,
-                }),
-              }}
-              testId="chat-detail-session-batch-delete-dialog"
-              confirmButtonTestId="chat-detail-session-batch-delete-confirm"
-              cancelButtonTestId="chat-detail-session-batch-delete-cancel"
-            >
-              <Button
-                variant="delete"
-                size="icon-xs"
-                data-testid="chat-detail-session-batch-delete"
+          {!viewer &&
+            (selectionMode && selectedCount > 0 ? (
+              // Delete selected items
+              <ConfirmDeleteDialog
+                onOk={handleBatchDelete}
+                title={t('chat.batchDeleteSessions')}
+                content={{
+                  title: t('chat.deleteSelectedConfirm', {
+                    count: selectedCount,
+                  }),
+                }}
+                testId="chat-detail-session-batch-delete-dialog"
+                confirmButtonTestId="chat-detail-session-batch-delete-confirm"
+                cancelButtonTestId="chat-detail-session-batch-delete-cancel"
               >
-                <LucideTrash2 />
+                <Button
+                  variant="delete"
+                  size="icon-xs"
+                  data-testid="chat-detail-session-batch-delete"
+                >
+                  <LucideTrash2 />
+                </Button>
+              </ConfirmDeleteDialog>
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={selectionMode ? toggleSelectAll : toggleSelectionMode}
+                data-testid={
+                  selectionMode
+                    ? 'chat-detail-session-select-all'
+                    : 'chat-detail-session-selection-enable'
+                }
+              >
+                {selectionMode ? <LucideListChecks /> : <LucideCopyX />}
               </Button>
-            </ConfirmDeleteDialog>
-          ) : (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={selectionMode ? toggleSelectAll : toggleSelectionMode}
-              data-testid={
-                selectionMode
-                  ? 'chat-detail-session-select-all'
-                  : 'chat-detail-session-selection-enable'
-              }
-            >
-              {selectionMode ? <LucideListChecks /> : <LucideCopyX />}
-            </Button>
-          )}
+            ))}
         </div>
       </div>
 
@@ -376,18 +381,20 @@ export function Sessions({ handleConversationCardClick }: SessionProps) {
                       {t('chat.externalMcpSession')}
                     </span>
                   ) : null}
-                  <ConversationDropdown
-                    conversation={x}
-                    removeTemporaryConversation={removeTemporaryConversation}
-                  >
-                    <MoreButton
-                      className={cn(
-                        conversationId === x.id ? 'block' : 'hidden',
-                      )}
-                      data-testid="chat-detail-session-actions"
-                      data-session-id={x.id}
-                    ></MoreButton>
-                  </ConversationDropdown>
+                  {!viewer && (
+                    <ConversationDropdown
+                      conversation={x}
+                      removeTemporaryConversation={removeTemporaryConversation}
+                    >
+                      <MoreButton
+                        className={cn(
+                          conversationId === x.id ? 'block' : 'hidden',
+                        )}
+                        data-testid="chat-detail-session-actions"
+                        data-session-id={x.id}
+                      ></MoreButton>
+                    </ConversationDropdown>
+                  )}
                 </li>
               ))}
             </ul>

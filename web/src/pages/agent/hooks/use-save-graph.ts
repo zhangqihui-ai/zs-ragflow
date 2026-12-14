@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import message from '@/components/ui/message';
 import { ModelTypeMap } from '@/components/model-tree-select';
 import { useModelValidIds } from '@/hooks/use-llm-request';
@@ -157,6 +158,7 @@ export function shouldAutosaveCanvas({
 }
 
 export const useWatchAgentChange = (chatDrawerVisible: boolean) => {
+  const viewer = useWorkspaceReadOnly();
   const [time, setTime] = useState<string>();
   const { id } = useParams();
   const nodes = useGraphStore((state) => state.nodes);
@@ -175,6 +177,7 @@ export const useWatchAgentChange = (chatDrawerVisible: boolean) => {
 
   const saveAgent = useCallback(async () => {
     if (
+      viewer ||
       !shouldAutosaveCanvas({
         chatDrawerVisible,
         agentId: id,
@@ -198,6 +201,7 @@ export const useWatchAgentChange = (chatDrawerVisible: boolean) => {
     nodes.length,
     saveGraph,
     setSaveTime,
+    viewer,
     presence.operator_permission,
   ]);
 

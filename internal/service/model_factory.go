@@ -120,7 +120,7 @@ func (f *ModelFactory) NewEmbeddingModel(ctx context.Context, modelRef string) (
 	if err != nil {
 		return nil, err
 	}
-	return modelModule.NewEmbeddingModelWithInfo(target.Driver, &target.ModelName, target.APIConfig, inputTokenLimit(target), modelInfoFromTarget(target)), nil
+	return workspaceEmbeddingModel(ctx, target), nil
 }
 
 // NewDefaultEmbeddingModel constructs the tenant's configured default embedding model.
@@ -129,7 +129,7 @@ func (f *ModelFactory) NewDefaultEmbeddingModel(ctx context.Context) (*modelModu
 	if err != nil {
 		return nil, err
 	}
-	return modelModule.NewEmbeddingModelWithInfo(target.Driver, &target.ModelName, target.APIConfig, inputTokenLimit(target), modelInfoFromTarget(target)), nil
+	return workspaceEmbeddingModel(ctx, target), nil
 }
 
 // NewRerankModel resolves and constructs a rerank model.

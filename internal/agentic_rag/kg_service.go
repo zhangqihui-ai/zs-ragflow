@@ -85,6 +85,8 @@ type KgEntity struct {
 // KgRelation is one relation (edge) row of the compiled graph.
 type KgRelation struct {
 	ID             string
+	DatasetID      string
+	TemplateID     string
 	From           string
 	To             string
 	Type           string
@@ -104,10 +106,45 @@ type KgPassage struct {
 // KgExploreRequest is one graph walk request. DatasetIDs is the conversation's
 // server-bound scope; DocScope, when non-empty, pins the walk to those docs.
 type KgExploreRequest struct {
-	TenantID   string
-	DatasetIDs []string
-	DocScope   []string
-	Query      string
+	TenantID         string
+	DatasetIDs       []string
+	DocScope         []string
+	Query            string
+	Operation        string
+	Entity           string
+	Target           string
+	Direction        string
+	RelationType     string
+	EntityType       string
+	Page             int
+	PageSize         int
+	RelationPage     int
+	RelationPageSize int
+	MaxHops          int
+}
+
+const (
+	GraphDefaultPageSize         = 40
+	GraphMaxPageSize             = 100
+	GraphDefaultRelationPageSize = 12
+	GraphMaxRelationPageSize     = 20
+)
+
+// GraphMatch is a structured query result within one dataset and template.
+type GraphMatch struct {
+	DatasetID, TemplateID string
+	Status                string
+	Complete              bool
+	NeighborCount         *int
+	EntityType            string
+	Page                  int
+	NextPage              int
+	RelationPage          int
+	NextRelationPage      int
+	RelationCount         int
+	Names                 []string
+	Entities              []KgEntity
+	Relations             []KgRelation
 }
 
 // KgExploreResult is the walk output: the seeded + hopped subgraph and the
@@ -116,6 +153,8 @@ type KgExploreResult struct {
 	Entities  []KgEntity
 	Relations []KgRelation
 	Passages  []KgPassage
+	Operation string
+	Matches   []GraphMatch
 	// GraphAbsent is true ONLY when the bound scope provably holds no compiled
 	// entity rows at all - a dataset-level fact that does not change within a
 	// conversation, which is what lets the tool disable itself. An empty walk
@@ -272,6 +311,7 @@ func (a *KgAdapter) Explore(ctx context.Context, req KgExploreRequest) (KgExplor
 				if !ok {
 					continue
 				}
+				rel.DatasetID = kbID
 				key := rel.ID
 				if key == "" {
 					key = rel.From + "|" + rel.To + "|" + rel.Type
@@ -389,7 +429,9 @@ func (a *KgAdapter) seedSearch(ctx context.Context, kbID string, docs []string, 
 			ExtraOptions:      map[string]interface{}{"similarity": kgSeedSim},
 		}
 		rows := a.kgSearchRaw(ctx, kbID, docs, "entity", scopeKwd, nil, []interface{}{dense}, "mention_count_int", kgSeedPool)
-		return kgTopMentionCount(rows, kgSeeds)
+		if len(rows) > 0 {
+			return kgTopMentionCount(rows, kgSeeds)
+		}
 	}
 	return a.kgSearch(ctx, kbID, docs, "entity", text, kgSeeds, scopeKwd, nil, "mention_count_int", kgSeedPool)
 }
@@ -400,7 +442,7 @@ func (a *KgAdapter) seedSearch(ctx context.Context, kbID string, docs []string, 
 // (which disables the tool) or a transient backend failure (which must not), and
 // a swallowed error would silently turn the latter into the former.
 func (a *KgAdapter) graphRowsExist(ctx context.Context, kbID string, docs []string, scopeKwd string) (bool, error) {
-	condition := map[string]interface{}{"knowledge_graph_kwd": "entity"}
+	condition := map[string]interface{}{"compile_kwd": "graph", "knowledge_graph_kwd": "entity"}
 	if scopeKwd != "" {
 		condition["scope_kwd"] = scopeKwd
 	}
@@ -423,7 +465,7 @@ func (a *KgAdapter) graphRowsExist(ctx context.Context, kbID string, docs []stri
 
 // kgSearchRaw is the low-level KG row search over one dataset.
 func (a *KgAdapter) kgSearchRaw(ctx context.Context, kbID string, docs []string, kind, scopeKwd string, extra map[string]interface{}, matchExprs []interface{}, orderDesc string, limit int) []map[string]interface{} {
-	condition := map[string]interface{}{"knowledge_graph_kwd": kind}
+	condition := map[string]interface{}{"compile_kwd": "graph", "knowledge_graph_kwd": kind}
 	if scopeKwd != "" {
 		condition["scope_kwd"] = scopeKwd
 	}
@@ -439,6 +481,7 @@ func (a *KgAdapter) kgSearchRaw(ctx context.Context, kbID string, docs []string,
 		SelectFields: []string{
 			"id", "content_with_weight", "source_chunk_ids", "doc_id", "docnm_kwd",
 			"name_kwd", "mention_count_int", "from_entity_kwd", "to_entity_kwd",
+			"compilation_template_ids",
 		},
 		Filter: condition,
 		Limit:  limit,
@@ -533,11 +576,18 @@ func (a *KgAdapter) loadPassages(ctx context.Context, datasetIDs, chunkIDs []str
 	if len(chunkIDs) > limit {
 		chunkIDs = chunkIDs[:limit]
 	}
+	filter := map[string]interface{}{"id": chunkIDs}
+	if docScope, _ := resolveDocumentScope(ctx, nil); docScope != nil {
+		if len(docScope) == 0 {
+			return nil
+		}
+		filter["doc_id"] = docScope
+	}
 	res, err := a.docEngine.Search(ctx, &enginetypes.SearchRequest{
 		IndexNames:   IndexNamesFor(ctx, datasetIDs),
 		KbIDs:        datasetIDs,
-		Filter:       map[string]interface{}{"id": chunkIDs},
-		SelectFields: []string{"content_with_weight", "doc_id", "docnm_kwd", "kb_id"},
+		Filter:       filter,
+		SelectFields: []string{"id", "content_with_weight", "doc_id", "docnm_kwd", "kb_id"},
 		Limit:        len(chunkIDs),
 	})
 	if err != nil || res == nil {
@@ -558,6 +608,11 @@ func (a *KgAdapter) loadPassages(ctx context.Context, datasetIDs, chunkIDs []str
 		})
 	}
 	return out
+}
+
+// LoadGraphPassages resolves source references under the tool's document scope.
+func (a *KgAdapter) LoadGraphPassages(ctx context.Context, datasetID string, chunkIDs []string, limit int) []KgPassage {
+	return a.loadPassages(ctx, []string{datasetID}, chunkIDs, limit)
 }
 
 // kgTopMentionCount re-ranks rows by mention_count desc and returns the top N.
@@ -640,8 +695,15 @@ func kgParseRelation(row map[string]interface{}) (KgRelation, bool) {
 			}
 		}
 	}
+	var templateID string
+	if ids := kgStrSlice(row["compilation_template_ids"]); len(ids) > 0 {
+		templateID = ids[0]
+	} else {
+		templateID = kgStr(row["compilation_template_ids"])
+	}
 	return KgRelation{
 		ID:             kgStr(row["id"]),
+		TemplateID:     templateID,
 		From:           from,
 		To:             to,
 		Type:           typ,

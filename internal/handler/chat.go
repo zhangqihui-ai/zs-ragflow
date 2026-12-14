@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"ragflow/internal/common"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -351,6 +352,7 @@ func (h *ChatHandler) GetChat(c *gin.Context) {
 	result := map[string]interface{}{
 		"id":                         chat.ID,
 		"tenant_id":                  chat.TenantID,
+		"permission":                 chat.Permission,
 		"name":                       chat.Name,
 		"description":                chat.Description,
 		"icon":                       chat.Icon,
@@ -393,7 +395,15 @@ func (h *ChatHandler) GetAgenticRAGConfig(c *gin.Context) {
 		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, "chat_id is required")
 		return
 	}
-	settings, err := h.chatService.GetAgenticRAGConfig(c.Request.Context(), chatID)
+	var datasetIDs []string
+	if selected, ok := c.GetQuery("dataset_ids"); ok {
+		datasetIDs = strings.Split(selected, ",")
+		for i := range datasetIDs {
+			datasetIDs[i] = strings.TrimSpace(datasetIDs[i])
+		}
+		datasetIDs = slices.DeleteFunc(datasetIDs, func(id string) bool { return id == "" })
+	}
+	settings, err := h.chatService.GetAgenticRAGConfig(c.Request.Context(), chatID, datasetIDs)
 	if err != nil {
 		if respondPermissionErrorIf(c, err, true) {
 			return

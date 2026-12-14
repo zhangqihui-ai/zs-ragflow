@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import EmbedDialog, {
   defaultWidgetSettings,
   type WidgetSettings,
@@ -98,6 +99,7 @@ const AgentWidgetSettingsGlobalKey = 'sys.widget_settings';
  * Displays the agent editor and persists agent-scoped widget defaults in DSL globals.
  */
 export default function Agent() {
+  const viewer = useWorkspaceReadOnly();
   const { id } = useParams();
   const isPipeline = useIsPipeline();
   const { navigateToAgents } = useNavigatePage();
@@ -159,7 +161,7 @@ export default function Agent() {
 
   const { showEmbedModal, hideEmbedModal, embedVisible, beta } =
     useShowEmbedModal();
-  const { navigateToAgentLogs, navigateToAgentExplore } = useNavigatePage();
+  const { navigateToAgentExplore } = useNavigatePage();
   const time = useWatchAgentChange(chatDrawerVisible);
   const isWebhookMode = useIsWebhookMode();
 
@@ -325,95 +327,109 @@ export default function Agent() {
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
-          <div className="text-xs text-text-secondary translate-y-3">
-            {t('flow.autosaved')} {time}
-          </div>
+          {!viewer && (
+            <div className="text-xs text-text-secondary translate-y-3">
+              {t('flow.autosaved')} {time}
+            </div>
+          )}
         </section>
         <div className="flex items-center gap-5">
           <OnlineUsers></OnlineUsers>
-          <AgentEditGuard operatorPermission={operatorPermission}>
-            <ButtonLoading
-              variant={'secondary'}
-              onClick={handleSave}
-              loading={loading}
-            >
-              <LaptopMinimalCheck /> {t('flow.saveDraft')}
-            </ButtonLoading>
-
-            {showRunButton &&
-              (runTooltipKey ? (
-                <RunTooltip tooltip={runTooltipKey}>{runButton}</RunTooltip>
-              ) : (
-                runButton
-              ))}
-            {isConversationMode && (
-              <Button variant={'secondary'} onClick={handleExploreClick}>
+          {viewer ? (
+            isConversationMode && (
+              <Button variant="secondary" onClick={handleExploreClick}>
                 <Compass />
                 {t('explore.title')}
               </Button>
-            )}
-            {/* <PublishConfirmDialog
+            )
+          ) : (
+            <AgentEditGuard operatorPermission={operatorPermission}>
+              <ButtonLoading
+                variant={'secondary'}
+                onClick={handleSave}
+                loading={loading}
+              >
+                <LaptopMinimalCheck /> {t('flow.saveDraft')}
+              </ButtonLoading>
+
+              {showRunButton &&
+                (runTooltipKey ? (
+                  <RunTooltip tooltip={runTooltipKey}>{runButton}</RunTooltip>
+                ) : (
+                  runButton
+                ))}
+              {isConversationMode && (
+                <Button variant={'secondary'} onClick={handleExploreClick}>
+                  <Compass />
+                  {t('explore.title')}
+                </Button>
+              )}
+              {/* <PublishConfirmDialog
               agentDetail={agentDetail}
               loading={loading}
               onPublish={() => saveGraph(undefined, undefined, true)}
               onBeforeOpen={hasBlockingIssues}
             /> */}
-            <PublishConfirmDialog
-              agentDetail={agentDetail}
-              loading={loading}
-              onPublish={handlePublish}
-            />
-          </AgentEditGuard>
+              <PublishConfirmDialog
+                agentDetail={agentDetail}
+                loading={loading}
+                onPublish={handlePublish}
+              />
+            </AgentEditGuard>
+          )}
           <CanvasChecklist issues={issues} />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant={'secondary'}>
-                <ChevronDown /> {t('flow.management')}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <AgentEditGuard operatorPermission={operatorPermission}>
-                <AgentDropdownMenuItem onClick={() => showGlobalParamSheet()}>
-                  <MessageSquareCode />
-                  {t('flow.conversationVariable')}
+          {!viewer && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant={'secondary'}>
+                  <ChevronDown /> {t('flow.management')}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <AgentEditGuard operatorPermission={operatorPermission}>
+                  <AgentDropdownMenuItem onClick={() => showGlobalParamSheet()}>
+                    <MessageSquareCode />
+                    {t('flow.conversationVariable')}
+                  </AgentDropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </AgentEditGuard>
+                <AgentDropdownMenuItem onClick={showVersionDialog}>
+                  <History />
+                  {t('flow.historyVersion')}
                 </AgentDropdownMenuItem>
                 <DropdownMenuSeparator />
-              </AgentEditGuard>
-              <AgentDropdownMenuItem onClick={showVersionDialog}>
-                <History />
-                {t('flow.historyVersion')}
-              </AgentDropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuSeparator />
-              <AgentDropdownMenuItem onClick={handleExportJson}>
-                <Upload />
-                {t('flow.export')}
-              </AgentDropdownMenuItem>
-              <DropdownMenuSeparator />
-              <AgentEditGuard operatorPermission={operatorPermission}>
-                <AgentDropdownMenuItem onClick={showSettingDialog}>
-                  <Settings />
-                  {t('flow.setting')}
+                <DropdownMenuSeparator />
+                <AgentDropdownMenuItem onClick={handleExportJson}>
+                  <Upload />
+                  {t('flow.export')}
                 </AgentDropdownMenuItem>
-              </AgentEditGuard>
-              {isPipeline ||
-                (location.hostname !== 'cloud.ragflow.io' && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <AgentDropdownMenuItem onClick={handleEmbedClick}>
-                      <ScreenShare />
-                      {t('common.embedIntoSite')}
-                    </AgentDropdownMenuItem>
-                  </>
-                ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuSeparator />
+                <AgentEditGuard operatorPermission={operatorPermission}>
+                  <AgentDropdownMenuItem onClick={showSettingDialog}>
+                    <Settings />
+                    {t('flow.setting')}
+                  </AgentDropdownMenuItem>
+                </AgentEditGuard>
+                {isPipeline ||
+                  (location.hostname !== 'cloud.ragflow.io' && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <AgentDropdownMenuItem onClick={handleEmbedClick}>
+                        <ScreenShare />
+                        {t('common.embedIntoSite')}
+                      </AgentDropdownMenuItem>
+                    </>
+                  ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </PageHeader>
       <OwnerTenantIdContext.Provider value={agentDetail?.tenant_id}>
         <ReactFlowProvider>
           <DropdownProvider>
             <AgentCanvas
+              readOnly={viewer}
               drawerVisible={chatDrawerVisible}
               hideDrawer={hideChatDrawer}
             ></AgentCanvas>

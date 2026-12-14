@@ -1385,6 +1385,18 @@ func TestOverlayTemplateConfigPlanPrecedence(t *testing.T) {
 		want    bool
 	}{
 		{
+			name:    "saved_topic_mode_overrides_pipeline_default",
+			initial: boolPtr(false),
+			cfg:     map[string]any{"mode": "topic", "no_plan": true},
+			want:    true,
+		},
+		{
+			name:    "saved_entity_mode_overrides_pipeline_topic",
+			initial: boolPtr(true),
+			cfg:     map[string]any{"mode": "entity", "plan": true},
+			want:    false,
+		},
+		{
 			name: "unset_uses_template_plan",
 			cfg:  map[string]any{"plan": true},
 			want: true,
@@ -1410,7 +1422,7 @@ func TestOverlayTemplateConfigPlanPrecedence(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			param := common.Param{Plan: tc.initial}
+			param := common.Param{Variant: common.VariantWiki, Plan: tc.initial}
 			overlayTemplateConfig(&param, tc.cfg)
 			if param.Plan == nil {
 				t.Fatal("Plan = nil after template config")

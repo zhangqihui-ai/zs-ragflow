@@ -496,9 +496,9 @@ func TestUploadLocalDocuments_RoutesFileTypesToDedicatedParsers(t *testing.T) {
 		makeTestFileHeader(t, "file", "talk.mp3", []byte("mp3-bytes")),
 		makeTestFileHeader(t, "file", "notes.txt", []byte("plain text")),
 	}
-	got, errs := svc.UploadLocalDocuments(ctx, kb, files, "", nil)
-	if len(errs) != 0 {
-		t.Fatalf("unexpected errs: %v", errs)
+	got, errs, uploadErr := svc.UploadLocalDocuments(ctx, kb, files, "", nil)
+	if uploadErr != nil || len(errs) != 0 {
+		t.Fatalf("unexpected upload errors: %v, %v", uploadErr, errs)
 	}
 	if len(got) != len(files) {
 		t.Fatalf("uploaded docs = %d, want %d", len(got), len(files))
@@ -584,12 +584,12 @@ func TestUploadLocalDocuments_FallsBackWhenSelectionLacksFamily(t *testing.T) {
 	if err := dao.DB.Create(presentationKB).Error; err != nil {
 		t.Fatalf("insert presentation kb: %v", err)
 	}
-	got, errs := svc.UploadLocalDocuments(ctx, presentationKB, []*multipart.FileHeader{
+	got, errs, uploadErr := svc.UploadLocalDocuments(ctx, presentationKB, []*multipart.FileHeader{
 		makeTestFileHeader(t, "file", "laws.txt", []byte("plain text")),
 		makeTestFileHeader(t, "file", "deck.pptx", []byte("pptx-bytes")),
 	}, "", nil)
-	if len(errs) != 0 {
-		t.Fatalf("unexpected errs: %v", errs)
+	if uploadErr != nil || len(errs) != 0 {
+		t.Fatalf("unexpected upload errors: %v, %v", uploadErr, errs)
 	}
 	if parserID, _ := got[0]["parser_id"].(string); parserID != "general" {
 		t.Fatalf("txt parser_id = %q, want general", parserID)
@@ -613,12 +613,12 @@ func TestUploadLocalDocuments_FallsBackWhenSelectionLacksFamily(t *testing.T) {
 	if err := dao.DB.Create(canvasKB).Error; err != nil {
 		t.Fatalf("insert canvas kb: %v", err)
 	}
-	got, errs = svc.UploadLocalDocuments(ctx, canvasKB, []*multipart.FileHeader{
+	got, errs, uploadErr = svc.UploadLocalDocuments(ctx, canvasKB, []*multipart.FileHeader{
 		makeTestFileHeader(t, "file", "report.pdf", []byte("%PDF-1.4")),
 		makeTestFileHeader(t, "file", "laws.txt", []byte("plain text")),
 	}, "", nil)
-	if len(errs) != 0 {
-		t.Fatalf("unexpected errs: %v", errs)
+	if uploadErr != nil || len(errs) != 0 {
+		t.Fatalf("unexpected upload errors: %v, %v", uploadErr, errs)
 	}
 	// The canvas declares pdf: the document stays on the canvas with parser_id
 	// blanked and the canvas carried on pipeline_id.
@@ -670,14 +670,14 @@ func TestUploadLocalDocuments_SwitchesVideoToPicture(t *testing.T) {
 
 	ctx := permission.WithIdentity(t.Context(), "user-1", "")
 	svc := testDocumentService(t)
-	got, errs := svc.UploadLocalDocuments(ctx, kb, []*multipart.FileHeader{
+	got, errs, uploadErr := svc.UploadLocalDocuments(ctx, kb, []*multipart.FileHeader{
 		makeTestFileHeader(t, "file", "clip.mov", []byte("mov-bytes")),
 		makeTestFileHeader(t, "file", "movie.mp4", []byte("mp4-bytes")),
 		makeTestFileHeader(t, "file", "legacy.rmvb", []byte("rmvb-bytes")),
 		makeTestFileHeader(t, "file", "notes.txt", []byte("plain text")),
 	}, "", nil)
-	if len(errs) != 0 {
-		t.Fatalf("unexpected errs: %v", errs)
+	if uploadErr != nil || len(errs) != 0 {
+		t.Fatalf("unexpected upload errors: %v, %v", uploadErr, errs)
 	}
 	if len(got) != 4 {
 		t.Fatalf("uploaded docs = %d, want 4", len(got))

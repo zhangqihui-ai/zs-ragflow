@@ -72,6 +72,24 @@ func TestDocumentWikiPages_Integration(t *testing.T) {
 	if detail, err := svc.GetDocumentWikiPage(ctx, tenantID, datasetID, "other-doc", "entity", "topic"); err != nil || detail != nil {
 		t.Fatalf("another document could read a page it did not contribute to: detail = %+v, error = %v", detail, err)
 	}
+	for _, test := range []struct {
+		documentID, pageID, want string
+	}{
+		{"current-doc", "source", "# Current document body"},
+		{"", "merged", "# Merged body"},
+		{"current-doc", "merged", ""},
+		{"other-doc", "source", ""},
+		{"", "deleted", ""},
+	} {
+		detail, err := svc.GetWikiCitationPage(ctx, tenantID, datasetID, test.documentID, "entity", "topic", test.pageID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.want == "" && detail != nil ||
+			test.want != "" && (detail == nil || detail.ContentMd != test.want) {
+			t.Errorf("citation for %s in %q: detail = %+v, want %q", test.pageID, test.documentID, detail, test.want)
+		}
+	}
 	if items, total, err := svc.ListWikiPages(ctx, tenantID, datasetID, "", "", "", 1, 30); err != nil || total != 1 || len(items) != 1 || items[0].Title != "Merged entry" {
 		t.Fatalf("dataset pages: items = %v, total = %d, error = %v", items, total, err)
 	}

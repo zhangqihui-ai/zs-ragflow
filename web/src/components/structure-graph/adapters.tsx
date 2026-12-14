@@ -260,11 +260,7 @@ export function adaptKnowledgeGraphToForceGraph(
           // Only keep relations whose source and target entities both exist in the graph.
           entityNames.has(relation.from) && entityNames.has(relation.to),
       )
-      .map((relation) => ({
-        from: relation.from,
-        to: relation.to,
-        type: relation.type ?? '',
-      })),
+      .map((relation) => ({ ...relation, type: relation.type ?? '' })),
   };
 }
 

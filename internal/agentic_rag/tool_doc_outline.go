@@ -43,7 +43,7 @@ const graphDocOutlineToolDescription = `Get the COMPILED GRAPH SKELETON of whole
 
 Pass either doc_ids or query; doc_ids wins when both are given.
 
-Use it BEFORE you deep-read: one call gives you a document's key entities and the edges between them, which is far cheaper than scanning it chunk by chunk, and it tells you which entities are worth following up with graph_path or a keyword search. It also returns the source passages behind the entities so the skeleton comes with citable text.
+Use it BEFORE you deep-read: one call gives you a document's key entities and the edges between them, which is far cheaper than scanning it chunk by chunk, and it tells you which entities are worth following up with graph_explore or a keyword search. It also returns the source passages behind the entities so the skeleton comes with citable text.
 
 Returns an XML <kg_doc_outline> document: <entity name type mentions description> children in descending mention order, <relation from to type> children, then one <passage chunk_id doc_id doc_name ref> element per source chunk with a <content> body. The ref attribute is the [ID:n] handle to cite.
 
@@ -239,6 +239,7 @@ func renderKgDocOutline(ctx context.Context, docIDs []string, result KgExploreRe
 		b.WriteString(fmt.Sprintf("<content>%s</content>\n", xmlEscape(p.Content)))
 		b.WriteString("</passage>\n")
 	}
+	b.WriteString(graphEvidenceNote)
 	b.WriteString("</kg_doc_outline>")
 	return b.String()
 }

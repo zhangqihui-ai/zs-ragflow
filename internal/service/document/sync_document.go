@@ -165,7 +165,7 @@ func (s *DocumentService) insertSyncDocument(ctx context.Context, input service.
 		return service.DocumentUpsertResult{}, s.rollbackAddFileFromKBError(ctx, doc, kb.ID, err)
 	}
 	// link 'file' 2 'file_system'
-	if err = s.addFileFromKB(ctx, doc, kbFolder.ID, kb.TenantID); err != nil {
+	if err = s.addFileFromKB(ctx, dao.DB, doc, kbFolder.ID, kb.TenantID); err != nil {
 		return service.DocumentUpsertResult{}, s.rollbackAddFileFromKBError(ctx, doc, kb.ID, err)
 	}
 	// write metadata and do `auto_parse` (or not)
@@ -180,13 +180,24 @@ func (s *DocumentService) insertSyncDocument(ctx context.Context, input service.
 func (s *DocumentService) updateSyncDocument(ctx context.Context, input service.DocumentUpsertInput, doc *entity.Document, filename, location, filetype, contentHash string) (service.DocumentUpsertResult, error) {
 	suffix := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
 	updates := map[string]any{
-		"name":        filename,
-		"size":        int64(len(input.SourceDocument.Blob)),
-		"type":        filetype,
-		"suffix":      suffix,
-		"source_type": input.SourceType,
+		"name":         filename,
+		"size":         int64(len(input.SourceDocument.Blob)),
+		"type":         filetype,
+		"suffix":       suffix,
+		"source_type":  input.SourceType,
+		"location":     location,
+		"content_hash": "",
 	}
-	if err := s.documentDAO.UpdateByID(ctx, dao.DB, doc.ID, updates); err != nil {
+	if err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tenant, err := dao.LockActiveWorkspace(ctx, tx, input.TaskContext.Knowledgebase.TenantID)
+		if err != nil {
+			return err
+		}
+		if err := dao.CheckWorkspaceStorage(ctx, tx, tenant, int64(len(input.SourceDocument.Blob))-doc.Size); err != nil {
+			return err
+		}
+		return s.documentDAO.UpdateByID(ctx, tx, doc.ID, updates)
+	}); err != nil {
 		return service.DocumentUpsertResult{}, err
 	}
 
@@ -196,9 +207,9 @@ func (s *DocumentService) updateSyncDocument(ctx context.Context, input service.
 	doc.Suffix = suffix
 	doc.SourceType = input.SourceType
 
-	if err := s.publishSyncDocument(ctx, doc, location); err != nil {
-		return service.DocumentUpsertResult{}, err
-	}
+	doc.Location = &location
+	emptyHash := ""
+	doc.ContentHash = &emptyHash
 	// update new updated file
 	if err := s.updateSyncDocumentFile(ctx, input, doc); err != nil {
 		return service.DocumentUpsertResult{}, err
@@ -301,7 +312,7 @@ func (s *DocumentService) updateSyncDocumentFile(ctx context.Context, input serv
 		if folderErr != nil {
 			return folderErr
 		}
-		return s.addFileFromKB(ctx, doc, kbFolder.ID, input.TaskContext.Knowledgebase.TenantID)
+		return s.addFileFromKB(ctx, dao.DB, doc, kbFolder.ID, input.TaskContext.Knowledgebase.TenantID)
 	}
 
 	name := ""

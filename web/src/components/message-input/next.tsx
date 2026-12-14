@@ -1,3 +1,6 @@
+'use client';
+
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 /*
  *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
  *
@@ -13,8 +16,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
-'use client';
 
 import {
   FileUpload,
@@ -96,6 +97,7 @@ export function NextMessageInput({
   showInternet = false,
 }: NextMessageInputProps) {
   const { t } = useTranslation();
+  const viewer = useWorkspaceReadOnly();
   const [files, setFiles] = React.useState<File[]>([]);
   const [audioInputValue, setAudioInputValue] = React.useState<string | null>(
     null,
@@ -247,10 +249,10 @@ export function NextMessageInput({
     <FileUpload
       value={files}
       onValueChange={setFiles}
-      onUpload={onUpload}
+      onUpload={viewer ? undefined : onUpload}
       onFileReject={onFileReject}
       className="relative w-full items-center"
-      disabled={isUploading || disabled}
+      disabled={viewer || isUploading || disabled}
     >
       <FileUploadDropzone
         tabIndex={-1}
@@ -328,7 +330,7 @@ export function NextMessageInput({
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            {showUploadIcon && (
+            {!viewer && showUploadIcon && (
               <FileUploadTrigger asChild>
                 <Button
                   data-creation-action

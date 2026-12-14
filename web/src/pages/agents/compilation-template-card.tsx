@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { MoreButton } from '@/components/more-button';
 import { RAGFlowAvatar } from '@/components/ragflow-avatar';
 import { TruncatedText } from '@/components/truncated-text';
@@ -27,6 +28,7 @@ export function CompilationTemplateCard({
   onClick,
   onDelete,
 }: CompilationTemplateCardProps) {
+  const viewer = useWorkspaceReadOnly();
   const { t } = useTranslation();
   const kinds = useMemo(
     () => Array.from(new Set((data.templates ?? []).map((item) => item.kind))),
@@ -56,9 +58,11 @@ export function CompilationTemplateCard({
               <CompilerIcon style={{ color: CompilerConfig.color }} />
             </Button>
 
-            <CompilationTemplateDropdown data={data} onDelete={onDelete}>
-              <MoreButton />
-            </CompilationTemplateDropdown>
+            {!viewer && (
+              <CompilationTemplateDropdown data={data} onDelete={onDelete}>
+                <MoreButton />
+              </CompilationTemplateDropdown>
+            )}
           </section>
 
           <TruncatedText

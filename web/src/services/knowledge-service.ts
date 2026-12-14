@@ -549,11 +549,57 @@ export const listArtifactTopics = (
   params?: IFetchArtifactTopicListRequestParams,
 ) => request.get(api.artifactsTopicList(datasetId), { params });
 
+const wikiSummaryProxy = registerNextServer({
+  documents: {
+    url: ({ datasetId }: { datasetId: string }) =>
+      api.wikiSummaryDocuments(datasetId),
+    method: 'get',
+  },
+  summary: {
+    url: ({
+      datasetId,
+      documentId,
+    }: {
+      datasetId: string;
+      documentId: string;
+    }) => api.wikiDocumentSummary(datasetId, documentId),
+    method: 'get',
+  },
+} as const);
+
+export const listWikiSummaryDocuments = (
+  datasetId: string,
+  params: { page: number; page_size: number; keywords: string },
+) => wikiSummaryProxy.documents({ datasetId, params }, true);
+
+export const getWikiDocumentSummary = (datasetId: string, documentId: string) =>
+  wikiSummaryProxy.summary({ datasetId, documentId }, true);
+
+export const listWikiIndex = (
+  datasetId: string,
+  params: { page: number; page_size: number; keywords: string; kind?: string },
+) => request.get(api.wikiIndex(datasetId), { params });
+
 export const getArtifactPage = (
   datasetId: string,
   pageType: string,
   slug: string,
-) => request.get(api.getArtifactPage(datasetId, pageType, slug));
+  citation?: { pageId?: string; documentId?: string },
+) =>
+  request.get(
+    citation
+      ? api.getArtifactPage(
+          datasetId,
+          encodeURIComponent(pageType),
+          slug.split('/').map(encodeURIComponent).join('/'),
+        )
+      : api.getArtifactPage(datasetId, pageType, slug),
+    {
+      params: citation
+        ? { wiki_page_id: citation.pageId, document_id: citation.documentId }
+        : undefined,
+    },
+  );
 
 export const getArtifactGraph = (
   datasetId: string,
@@ -567,9 +613,20 @@ export const getArtifactsStructure = (
   datasetId: string,
   kind: string,
   keywords?: string,
+  templateId?: string,
 ) =>
   request.get(api.artifactsStructure(datasetId), {
-    params: keywords ? { kind, keywords } : { kind },
+    params: { kind, keywords, template_id: templateId },
+  });
+
+export const getCitationDocumentGraph = (
+  datasetId: string,
+  documentId: string,
+  keywords: string,
+  templateId: string,
+) =>
+  request.get(api.documentStructureGraph(datasetId, documentId), {
+    params: { keywords, template_id: templateId },
   });
 
 export const deleteArtifactsStructure = (datasetId: string, kind: string) =>

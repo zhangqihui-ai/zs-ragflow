@@ -553,6 +553,74 @@ func TestChatServicePatchChatVisibility(t *testing.T) {
 	}
 }
 
+func TestChatServiceTeamVisibilityRequiresSharedDatasets(t *testing.T) {
+	db := setupChatRESTUpdateServiceTestDB(t)
+	createChatRESTUpdateServiceTestChat(t, db, "chat-1", "user-1")
+	status := string(entity.StatusValid)
+	datasets := []entity.Knowledgebase{
+		{ID: "personal", Name: "Personal", TenantID: "user-1", CreatedBy: "user-1", Permission: string(entity.TenantPermissionMe), ChunkNum: 1, Status: &status},
+		{ID: "team", Name: "Team", TenantID: "user-1", CreatedBy: "user-1", Permission: string(entity.TenantPermissionTeam), ChunkNum: 1, Status: &status},
+		{ID: "empty", Name: "Empty", TenantID: "user-1", CreatedBy: "user-1", Permission: string(entity.TenantPermissionTeam), Status: &status},
+	}
+	if err := db.Create(&datasets).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := NewChatService()
+	ctx := serviceTestContext(t, "user-1", "user-1")
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"permission": "me", "dataset_ids": []string{"personal"},
+	}); err != nil {
+		t.Fatalf("bind personal dataset: %v", err)
+	}
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"permission": "team", "name": "shared chat",
+	}); !errors.Is(err, errTeamChatDatasetScope) {
+		t.Fatalf("share personal chat with a private dataset: %v", err)
+	}
+	chat, err := svc.chatDAO.GetByID(ctx, db, "chat-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Permission != "me" || *chat.Name != "chat-chat-1" || len(chat.KBIDs) != 1 || chat.KBIDs[0] != "personal" {
+		t.Fatalf("rejected update changed the chat: %+v", chat)
+	}
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"dataset_ids": []string{},
+	}); err != nil {
+		t.Fatalf("unbind personal dataset: %v", err)
+	}
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"permission": "team",
+	}); err != nil {
+		t.Fatalf("share chat after unbinding: %v", err)
+	}
+	if _, err := svc.UpdateChat(ctx, "chat-1", map[string]interface{}{
+		"dataset_ids": []string{"personal"},
+	}); !errors.Is(err, errTeamChatDatasetScope) {
+		t.Fatalf("bind private dataset to already shared chat via PUT: %v", err)
+	}
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"dataset_ids": []string{"team"},
+	}); err != nil {
+		t.Fatalf("bind shared dataset: %v", err)
+	}
+	if _, _, err := svc.Create(ctx, map[string]interface{}{
+		"name": "new team chat", "permission": "team", "dataset_ids": []string{"personal"},
+	}); !errors.Is(err, errTeamChatDatasetScope) {
+		t.Fatalf("create team chat with private dataset: %v", err)
+	}
+	if _, err := svc.PatchChat(ctx, "chat-1", map[string]interface{}{
+		"dataset_ids": []string{"empty"},
+	}); err == nil || !strings.Contains(err.Error(), "has no searchable chunks") {
+		t.Fatalf("bind unparsed shared dataset: %v", err)
+	}
+	if _, code, err := svc.Create(ctx, map[string]interface{}{
+		"name": "team chat before parsing", "permission": "team", "dataset_ids": []string{"empty"},
+	}); code != common.CodeDataError || err == nil || !strings.Contains(err.Error(), "has no searchable chunks") {
+		t.Fatalf("create team chat with unparsed shared dataset: code %v, error %v", code, err)
+	}
+}
+
 func TestChatServiceCreateValidatesName(t *testing.T) {
 	setupChatRESTUpdateServiceTestDB(t)
 

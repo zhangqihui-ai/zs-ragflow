@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 /*
  *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
  *
@@ -99,6 +100,7 @@ export const EmptyAppCard = (props: {
   const { type, showIcon, className, isSearch, children, testId, tabIndex } =
     props;
   const { t } = useTranslation();
+  const viewer = useWorkspaceReadOnly();
   let defaultClass = '';
   let style: React.CSSProperties | undefined;
   const cardData = EmptyCardData[type];
@@ -121,7 +123,7 @@ export const EmptyAppCard = (props: {
   return (
     <div className="flex w-full justify-center px-5 md:px-0">
       <EmptyCard
-        onClick={isSearch ? undefined : props.onClick}
+        onClick={isSearch || viewer ? undefined : props.onClick}
         data-testid={testId}
         tabIndex={tabIndex ?? (isSearch ? undefined : 0)}
         icon={showIcon ? cardData.icon : undefined}
@@ -136,7 +138,7 @@ export const EmptyAppCard = (props: {
         )}
         style={style}
       >
-        {!isSearch && !children && (
+        {!viewer && !isSearch && !children && (
           <div
             className={cn(
               defaultClass,
@@ -146,7 +148,7 @@ export const EmptyAppCard = (props: {
             <Plus size={24} />
           </div>
         )}
-        {children}
+        {!viewer && children}
       </EmptyCard>
     </div>
   );

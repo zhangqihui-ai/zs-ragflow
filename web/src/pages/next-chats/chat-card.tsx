@@ -1,6 +1,6 @@
 import { HomeCard } from '@/components/home-card';
 import { MoreButton } from '@/components/more-button';
-import { SharedBadge } from '@/components/shared-badge';
+import { TruncatedText } from '@/components/truncated-text';
 import { useNavigatePage } from '@/hooks/logic-hooks/navigate-hooks';
 import { IDialog } from '@/interfaces/database/chat';
 import { ChatDropdown } from './chat-dropdown';
@@ -35,7 +35,17 @@ export function ChatCard({
           <MoreButton></MoreButton>
         </ChatDropdown>
       }
-      sharedBadge={<SharedBadge>{data.nickname}</SharedBadge>}
+      sharedBadge={
+        data.creator_nickname && (
+          <TruncatedText
+            as="span"
+            className="inline-block max-w-[120px] truncate rounded-sm bg-bg-card px-1 align-middle text-xs"
+            tooltip={data.creator_nickname}
+          >
+            {data.creator_nickname}
+          </TruncatedText>
+        )
+      }
       onClick={navigateToChat(data?.id)}
     />
   );

@@ -116,6 +116,9 @@ export default function DatasetSetting() {
   } = useFetchDatasetSettingOnMount(form);
   const { handleSave, loading: saveLoading } = useSaveDatasetSetting();
   const [applyParserConfigOpen, setApplyParserConfigOpen] = useState(false);
+  const openApplyParserConfig = useCallback(() => {
+    setApplyParserConfigOpen(true);
+  }, []);
 
   const [sourceDataState, setSourceDataState] =
     useState<IDataSourceNodeProps[]>();
@@ -363,11 +366,30 @@ export default function DatasetSetting() {
                   <div className="text-base font-medium text-text-primary">
                     {t('knowledgeConfiguration.baseInfo')}
                   </div>
-                  <GeneralForm></GeneralForm>
+                  <GeneralForm
+                    workspaceName={knowledgeDetails.workspace_name}
+                  />
 
                   <Divider />
-                  <div className="text-base font-medium text-text-primary">
-                    {t('knowledgeConfiguration.dataPipeline')}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-base font-medium text-text-primary">
+                      {t('knowledgeConfiguration.dataPipeline')}
+                    </div>
+                    {knowledgeDetails.document_count > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={
+                          datasetSettingLoading ||
+                          saveLoading ||
+                          form.formState.isSubmitting
+                        }
+                        onClick={openApplyParserConfig}
+                      >
+                        {t('knowledgeConfiguration.applySavedParserSettings')}
+                      </Button>
+                    )}
                   </div>
                   <FormItem className="items-center space-y-0">
                     <div className="flex items-center gap-1">

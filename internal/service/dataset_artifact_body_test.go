@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ragflow/internal/engine"
+	"ragflow/internal/service/wikisearch"
 )
 
 type wikiPageBodyEngine struct {
@@ -42,7 +43,7 @@ func TestLoadWikiPageBody(t *testing.T) {
 				return test.stored, test.err
 			}}
 			row := map[string]interface{}{"id": "page1", "content_with_weight": test.content}
-			got, err := loadWikiPageBody(t.Context(), eng, "ragflow_t1", "kb1", row)
+			got, err := wikisearch.LoadPageBody(t.Context(), eng, "t1", "kb1", row)
 			if got != test.want || !errors.Is(err, test.err) || calls != test.calls {
 				t.Fatalf("body = %q, calls = %d, err = %v; want %q, %d, %v", got, calls, err, test.want, test.calls, test.err)
 			}

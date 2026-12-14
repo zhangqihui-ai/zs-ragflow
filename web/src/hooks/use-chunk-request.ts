@@ -18,10 +18,15 @@ import { evictDocumentImage } from '@/components/image';
 import message from '@/components/ui/message';
 import { PaginationProps } from '@/interfaces/antd-compat';
 import { ResponseGetType, ResponseType } from '@/interfaces/database/base';
-import { IChunk, IKnowledgeFile } from '@/interfaces/database/dataset';
+import {
+  IArtifactGraphRelation,
+  IChunk,
+  IKnowledgeFile,
+} from '@/interfaces/database/dataset';
 import kbService from '@/services/knowledge-service';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDebounce } from 'ahooks';
+import chunk from 'lodash/chunk';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -170,6 +175,42 @@ export const useFetchChunk = (
 
   return data;
 };
+
+export function useFetchGraphRelationSources(
+  datasetId: string,
+  relation: IArtifactGraphRelation,
+) {
+  const chunkIds = relation.source_chunk_ids ?? [];
+  const documentIds = relation.source_doc_ids ?? [];
+  return useQuery({
+    queryKey: ['graphRelationSources', datasetId, documentIds, chunkIds],
+    enabled: Boolean(datasetId && documentIds.length && chunkIds.length),
+    queryFn: async () => {
+      const batches = chunk(chunkIds, 50);
+      const results = await Promise.all(
+        documentIds.flatMap((documentId) =>
+          batches.map(async (ids) => {
+            const { data } = await kbService.chunkList({
+              kb_id: datasetId,
+              doc_id: documentId,
+              chunk_ids: ids.join(','),
+              page_size: ids.length,
+              available_int: 1,
+            });
+            if (data?.code !== 0)
+              throw new Error('Could not load relation sources');
+            const chunks: IChunk[] = data.data?.chunks ?? [];
+            return chunks.map((entry) => ({
+              ...entry,
+              doc_name: entry.doc_name || data.data?.doc?.name,
+            }));
+          }),
+        ),
+      );
+      return results.flat();
+    },
+  });
+}
 
 export const useFetchNextChunkList = (
   enabled = true,

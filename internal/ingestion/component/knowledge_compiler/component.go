@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"ragflow/internal/agent/runtime"
 	clog "ragflow/internal/common"
@@ -141,6 +142,7 @@ func (c *KnowledgeCompilerComponent) Invoke(ctx context.Context, db *gorm.DB, in
 	// template's id and kind. All products are buffered (no streaming sink), so
 	// the post-run loop below covers every row (M1).
 	var out common.Outputs
+	var summaryAttempted bool
 	for specIndex, spec := range specs {
 		variant, err := common.KindToVariant(spec.Kind)
 		if err != nil {
@@ -212,6 +214,25 @@ func (c *KnowledgeCompilerComponent) Invoke(ctx context.Context, db *gorm.DB, in
 		}
 		if err != nil {
 			return nil, err
+		}
+
+		incrementalWiki, _ := specIn.VariantSpecific["wiki_incremental"].(bool)
+		if variant == common.VariantWiki && !summaryAttempted && !incrementalWiki && datasetID != "" && specIn.DocID != "" {
+			summaryAttempted = true
+			summaryStart := time.Now()
+			runtime.ReportProgressMessage(ctx, componentNameCompiler, fmt.Sprintf("Wiki SUMMARY Started: input_chunks=%d", len(specIn.Chunks)))
+			summary, summaryErr := wiki.GenerateDocumentSummary(ctx, deps, specParam, specIn)
+			elapsed := time.Since(summaryStart).Round(time.Millisecond)
+			switch {
+			case summaryErr != nil:
+				runtime.ReportProgressMessage(ctx, componentNameCompiler, fmt.Sprintf("Wiki SUMMARY Failed: elapsed=%s error=%s", elapsed, common.CompactError(summaryErr)))
+				clog.Warn("Wiki document summary failed", zap.String("doc_id", specIn.DocID), zap.Error(summaryErr))
+			case summary == nil:
+				runtime.ReportProgressMessage(ctx, componentNameCompiler, fmt.Sprintf("Wiki SUMMARY Skipped: no citable source chunks, elapsed=%s", elapsed))
+			default:
+				o.Products = append(o.Products, *summary)
+				runtime.ReportProgressMessage(ctx, componentNameCompiler, fmt.Sprintf("Wiki SUMMARY Done: elapsed=%s", elapsed))
+			}
 		}
 
 		if err := ctx.Err(); err != nil {
@@ -361,7 +382,14 @@ func overlayTemplateConfig(param *common.Param, cfg map[string]any) {
 	if v, ok := cfg["enable_historical_dedup"].(bool); ok {
 		param.EnableHistoricalDedup = v
 	}
-	if param.Plan == nil {
+	mode, _ := cfg["mode"].(string)
+	switch {
+	case param.Variant == common.VariantWiki && (mode == "entity" || mode == "topic"):
+		// The template selector owns Wiki mode. Saved Compiler nodes may
+		// still carry the default plan=false.
+		topic := mode == "topic"
+		param.Plan = &topic
+	case param.Plan == nil:
 		if v, ok := cfg["no_plan"].(bool); ok && v {
 			disabled := false
 			param.Plan = &disabled

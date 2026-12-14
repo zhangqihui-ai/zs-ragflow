@@ -222,9 +222,9 @@ func datasetReadScope(userID string) func(*gorm.DB) *gorm.DB {
 		member := query.Session(&gorm.Session{NewDB: true}).Model(&entity.UserTenant{}).
 			Select("1").
 			Where("user_tenant.tenant_id = knowledgebase.tenant_id AND user_tenant.user_id = ? AND user_tenant.role IN ? AND user_tenant.status = ?",
-				userID, []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal)}, string(entity.StatusValid)).
+				userID, []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal), string(RoleViewer)}, string(entity.StatusValid)).
 			Where("(knowledgebase.created_by = ? OR (knowledgebase.permission = ? AND user_tenant.role IN ?))",
-				userID, string(entity.TenantPermissionTeam), []string{string(RoleOwner), string(RoleNormal)})
+				userID, string(entity.TenantPermissionTeam), []string{string(RoleOwner), string(RoleNormal), string(RoleViewer)})
 		return query.Where("EXISTS (?)", member)
 	}
 }
@@ -267,7 +267,7 @@ func (p *communityPolicy) modelQueryScope(ctx context.Context, query ScopeQuery)
 		membership := source.db.WithContext(ctx).Model(&entity.UserTenant{}).
 			Select("1").
 			Where("user_tenant.tenant_id = tenant_model_provider.tenant_id AND user_tenant.user_id = ? AND user_tenant.status = ? AND user_tenant.role IN ?",
-				userID, string(entity.StatusValid), []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal)})
+				userID, string(entity.StatusValid), []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal), string(RoleViewer)})
 		return provider.Where("(tenant_model_provider.user_id = ? OR EXISTS (?))", userID, membership)
 	}
 
@@ -285,7 +285,7 @@ func (p *communityPolicy) modelQueryScope(ctx context.Context, query ScopeQuery)
 			membership := db.Model(&entity.UserTenant{}).
 				Select("1").
 				Where("user_tenant.tenant_id = tenant_model_provider.tenant_id AND user_tenant.user_id = ? AND user_tenant.status = ? AND user_tenant.role IN ?",
-					userID, string(entity.StatusValid), []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal)})
+					userID, string(entity.StatusValid), []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal), string(RoleViewer)})
 			return query.
 				Where("tenant_model_provider.user_id = COALESCE((?), tenant_model_provider.tenant_id)", owner).
 				Where("(tenant_model_provider.user_id = ? OR EXISTS (?))", userID, membership)
@@ -376,7 +376,7 @@ func (p *communityPolicy) fileReadQueryScope(ctx context.Context, query ScopeQue
 
 		rootMember := db.Model(&entity.UserTenant{}).
 			Select("1").
-			Where("user_tenant.tenant_id = file.tenant_id AND user_tenant.user_id = ? AND user_tenant.role IN ? AND user_tenant.status = ?", userID, []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal)}, string(entity.StatusValid))
+			Where("user_tenant.tenant_id = file.tenant_id AND user_tenant.user_id = ? AND user_tenant.role IN ? AND user_tenant.status = ?", userID, []string{string(RoleOwner), string(RoleAdmin), string(RoleNormal), string(RoleViewer)}, string(entity.StatusValid))
 		sharedDataset := db.Table("file2document AS f2d").
 			Select("1").
 			Joins("JOIN document ON document.id = f2d.document_id").
@@ -808,7 +808,7 @@ func membershipSatisfies(membership *Membership, requirement TenantRequirement) 
 	}
 	switch requirement {
 	case TenantMember:
-		return membership.Role == RoleOwner || membership.Role == RoleAdmin || membership.Role == RoleNormal
+		return membership.Role == RoleOwner || membership.Role == RoleAdmin || membership.Role == RoleNormal || membership.Role == RoleViewer
 	case TenantNormalMember:
 		return membership.Role == RoleNormal
 	case TenantAdmin:

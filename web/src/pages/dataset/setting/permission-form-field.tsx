@@ -4,14 +4,21 @@ import { PermissionRole } from '@/constants/permission';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-export function PermissionFormField() {
+export function PermissionFormField({
+  workspaceName,
+}: {
+  workspaceName?: string;
+}) {
   const { t } = useTranslation();
   const teamOptions = useMemo(() => {
     return Object.values(PermissionRole).map((x) => ({
-      label: t('knowledgeConfiguration.' + x),
+      label:
+        x === PermissionRole.Team && workspaceName
+          ? workspaceName
+          : t('knowledgeConfiguration.' + x),
       value: x,
     }));
-  }, [t]);
+  }, [t, workspaceName]);
 
   return (
     <RAGFlowFormItem

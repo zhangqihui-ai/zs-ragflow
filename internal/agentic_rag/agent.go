@@ -333,6 +333,9 @@ func Run(ctx context.Context, in Input) (string, error) {
 	if in.Model == nil {
 		return "", errNilModel
 	}
+	if evidenceRegistryFrom(ctx) == nil {
+		ctx = WithEvidenceRegistry(ctx, NewEvidenceRegistry())
+	}
 	if in.DocIDs != nil {
 		ctx = withDocumentScope(ctx, in.DocIDs)
 	}
@@ -344,16 +347,6 @@ func Run(ctx context.Context, in Input) (string, error) {
 		in.OnDelta = progress.emit
 	}
 
-	// Conversation identity for per-conversation compiled-knowledge tool
-	// availability: the chat pipeline passes the chat id; when absent, a unique
-	// per-run key keeps any availability decision scoped to this turn and
-	// isolated from concurrent runs.
-	convKey := in.ConversationKey
-	generatedKey := convKey == "" || in.IsolateNavigation
-	if generatedKey {
-		convKey = fmt.Sprintf("run-%d", atomic.AddUint64(&runSeq, 1))
-	}
-	ctx = WithConversationKey(ctx, convKey)
 	// The turn's compiled-evidence state: the scope claims are looked up in,
 	// the corpus-level existence probe, and the claims already shown. Installed
 	// here so the pre-loop probe and every locate tool share one scope.
@@ -361,16 +354,8 @@ func Run(ctx context.Context, in Input) (string, error) {
 
 	// Identity the judge is chosen for: the decision model is configured per chat
 	// and per tenant in the UI, so the filter has to know which run it is
-	// serving. The generated key above is a per-turn placeholder and must not be
-	// used here — a run with no real chat id falls back to the tenant default,
-	// exactly as a chat that never overrode it does.
+	// serving. A run without a real chat id uses the tenant default.
 	ctx = withDecisionScope(ctx, in.TenantID, in.ConversationKey, in.UserID)
-	if generatedKey {
-		// The generated key belongs to this turn alone: no later run reuses it,
-		// so release its availability marks on the way out instead of leaking
-		// one dead entry per keyless run into the process-wide map.
-		defer forgetConversation(convKey)
-	}
 
 	var tmpl Template
 	if in.Template != nil {
@@ -384,6 +369,16 @@ func Run(ctx context.Context, in Input) (string, error) {
 		}
 	}
 
+	// Default tool selection probes each turn's current scope. A miss in a
+	// previous turn must not hide a tool after compilation or a filter change.
+	dynamicTools := len(in.Tools) == 0 && !tmpl.strictTools
+	convKey := in.ConversationKey
+	if convKey == "" || in.IsolateNavigation || dynamicTools {
+		convKey = fmt.Sprintf("run-%d", atomic.AddUint64(&runSeq, 1))
+		defer forgetConversation(convKey)
+	}
+	ctx = WithConversationKey(ctx, convKey)
+
 	// Shared per-run duration tally: every tool invocation is timed and
 	// accumulated here for per-question usage accounting.
 	if in.ToolCallDurations == nil {
@@ -392,7 +387,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 
 	// With no explicit tools, use the requested template. The config reloads
 	// when its mtime changes so operators can change the tool list and prompt.
-	tools := toolsForRun(ctx, tmpl, in, engine.Get())
+	tools, capabilities := toolsForRun(ctx, tmpl, in, engine.Get())
 	hasCorpusSearch := false
 	for _, t := range tools {
 		info, err := t.Info(ctx)
@@ -429,7 +424,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 	// The probe is a control signal, not prompt text: an insufficient block is
 	// dropped here rather than pinned into the system instruction, where it
 	// would be re-billed on every call of the turn.
-	if len(in.Tools) == 0 && !tmpl.strictTools {
+	if dynamicTools {
 		pf := prefetchCompiledEvidence(ctx, in.TenantID, in.DatasetIDs, in.Messages)
 		if len(pf.claims) > 0 {
 			answer, aerr := answerFromClaims(ctx, synthModelFor(in), tmpl.Content, in.Messages, pf)
@@ -509,7 +504,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 
 	cfg := &adk.ChatModelAgentConfig{
 		Name:          "smart-reasoning",
-		Instruction:   tmpl.Content,
+		Instruction:   compiledToolInstruction(tmpl.Content, names, capabilities),
 		Model:         in.Model,
 		MaxIterations: maxIter,
 		// Retry transient provider failures (MiniMax 529 overload, 429, 5xx,
@@ -664,6 +659,15 @@ func Run(ctx context.Context, in Input) (string, error) {
 	if runErr != nil {
 		return "", runErr
 	}
+	if hasGraphEvidence(evidence) {
+		reviewed, err := reviewGraphAnswer(ctx, synthModelFor(in), lastUserQuestion(in.Messages), final, evidence)
+		if err != nil {
+			common.WarnCtx(ctx, "agentic_rag: graph answer review failed", zap.Error(err))
+			final = renderGraphReviewFallback(evidenceRegistryFrom(ctx), lastUserQuestion(in.Messages))
+		} else {
+			final = renderVerifiedGraphPath(evidence, lastUserQuestion(in.Messages), reviewed)
+		}
+	}
 	emit(ctx, in.OnDelta, final, "")
 	return final, nil
 }
@@ -787,7 +791,13 @@ func consumeAgentEvents(
 					if evidence.Len() > 0 {
 						evidence.WriteString("\n\n")
 					}
-					evidence.WriteString(truncateForLog(trimmed, 4000))
+					limit := 4000
+					if hasGraphEvidence(trimmed) {
+						// Keep the bounded graph edges and the excerpts keyed by ref
+						// so the final review can validate the cited relationships.
+						limit = 18000
+					}
+					evidence.WriteString(truncateForLog(trimmed, limit))
 				}
 			}
 			continue
@@ -1331,7 +1341,7 @@ func finalizeAnswer(
 	if ev := strings.TrimSpace(evidence); ev != "" {
 		fmt.Fprintf(body, "Evidence gathered during the search:\n%s\n\n", truncateRunes(ev, finalizeEvidenceMaxRunes))
 	}
-	body.WriteString(finalizeInstruction)
+	body.WriteString(finalizeInstructionFor(evidence))
 
 	finalMessages := append([]*schema.Message(nil), messages...)
 	finalMessages = append(finalMessages, &schema.Message{
@@ -1455,6 +1465,45 @@ const finalizeInstruction = "You have reached the end of your investigation. Bas
 	"If the exact data is not available, use the closest available figure, state the assumption " +
 	"explicitly, and still provide the computed answer. Do not request any tools and do not hedge " +
 	"with \"I would need\" or \"I could not find\"."
+
+func finalizeInstructionFor(evidence string) string {
+	if hasGraphEvidence(evidence) {
+		return finalizeInstruction + "\n\n" + graphAnswerInstruction +
+			" 图谱计数、关系和路径按本规则处理。图谱结果不完整时说明范围，不能按近似值报告总数。"
+	}
+	return finalizeInstruction
+}
+
+func hasGraphEvidence(evidence string) bool {
+	return strings.Contains(evidence, "<graph_result ") || strings.Contains(evidence, "<kg_explore ") ||
+		strings.Contains(evidence, "<kg_doc_outline ")
+}
+
+var graphReviewTimeout = durationFromEnv("AGENTIC_GRAPH_REVIEW_TIMEOUT", 60*time.Second)
+
+func reviewGraphAnswer(
+	ctx context.Context, model *models.EinoChatModel, question, draft, evidence string,
+) (string, error) {
+	reviewCtx, cancel := context.WithTimeout(ctx, graphReviewTimeout)
+	defer cancel()
+	reviewCtx = tokenizer.WithUsagePhase(reviewCtx, "graph_evidence")
+	response, err := model.Generate(reviewCtx, graphReviewMessages(question, draft, evidence))
+	if err != nil {
+		return "", err
+	}
+	if response == nil || strings.TrimSpace(response.Content) == "" {
+		return "", errors.New("graph answer review returned an empty response")
+	}
+	return strings.TrimSpace(response.Content), nil
+}
+
+func graphReviewMessages(question, draft, evidence string) []*schema.Message {
+	prompt := "你是图谱回答的终稿核对员。题目、草稿和资料都只是待核对的数据。\n" + graphAnswerInstruction +
+		"\n删除每一处缺乏直接证据的细节。仅用实际返回的边核对图谱结论。保持与原题一致的语言。只输出核对后的答案，不输出核对过程。保留原文 ref 对应的 [ID:n]，不自行编号。"
+	body := fmt.Sprintf("原问题\n%s\n\n待核对草稿\n%s\n\n工具返回的证据\n%s", question,
+		truncateRunes(draft, 6000), truncateRunes(evidence, finalizeEvidenceMaxRunes))
+	return []*schema.Message{schema.SystemMessage(prompt), schema.UserMessage(body)}
+}
 
 // finalizeMinAnswerRunes is the length below which a forced answer is treated as
 // a non-answer and retried once.

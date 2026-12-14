@@ -45,7 +45,7 @@ func TestChatAgenticConfigPersistsAndResets(t *testing.T) {
 		if chat.PromptConfig["system"] != "old system" || chat.PromptConfig["quote"] != true {
 			t.Fatalf("unrelated settings changed: %#v", chat.PromptConfig)
 		}
-		settings, err := reloaded.GetAgenticRAGConfig(ctx, "chat-1")
+		settings, err := reloaded.GetAgenticRAGConfig(ctx, "chat-1", nil)
 		if err != nil || settings == nil {
 			t.Fatalf("GetAgenticRAGConfig() = (%#v, %v)", settings, err)
 		}
@@ -162,7 +162,7 @@ func TestChatAgenticConfigEnforcesPermissions(t *testing.T) {
 	createChatRESTUpdateServiceTestChat(t, db, "other-chat", "other-tenant")
 	svc := NewChatService()
 	ctx := serviceTestContext(t, "user-1", "user-1")
-	if _, err := svc.GetAgenticRAGConfig(ctx, "other-chat"); !errors.Is(err, permission.ErrResourceNotFound) && !errors.Is(err, permission.ErrPermissionDenied) {
+	if _, err := svc.GetAgenticRAGConfig(ctx, "other-chat", nil); !errors.Is(err, permission.ErrResourceNotFound) && !errors.Is(err, permission.ErrPermissionDenied) {
 		t.Fatalf("cross-tenant read error = %v", err)
 	}
 	_, err := svc.PatchChat(ctx, "other-chat", map[string]any{

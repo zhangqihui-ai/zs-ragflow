@@ -227,8 +227,8 @@ export function ParsingStatusCell({
   };
 
   const showParse = useMemo(() => {
-    return record.type !== DocumentType.Virtual;
-  }, [record]);
+    return !datasetEditButtonDisabled && record.type !== DocumentType.Virtual;
+  }, [record, datasetEditButtonDisabled]);
 
   const handleShowLog = (record: IDocumentInfo) => {
     showLog(record);

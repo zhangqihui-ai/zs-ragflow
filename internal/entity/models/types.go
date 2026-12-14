@@ -371,6 +371,7 @@ type ParseFileConfig struct {
 
 // EmbeddingModel wraps a ModelDriver with embedding-specific configuration
 type EmbeddingModel struct {
+	RecordUsage  func(context.Context, int, bool)
 	ModelDriver  ModelDriver
 	ModelName    *string
 	APIConfig    *APIConfig

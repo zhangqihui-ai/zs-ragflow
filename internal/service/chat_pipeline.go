@@ -124,9 +124,12 @@ type AsyncChatResult struct {
 // answer has no tokenizer on this path), which is why it is reported separately
 // rather than folded into a single "tokens" number a reader would trust.
 type ChatTurnUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	Model            string          `json:"model,omitempty"`
+	Provider         string          `json:"provider,omitempty"`
+	Models           []ChatTurnUsage `json:"models,omitempty"`
+	PromptTokens     int             `json:"prompt_tokens"`
+	CompletionTokens int             `json:"completion_tokens"`
+	TotalTokens      int             `json:"total_tokens"`
 }
 
 // ThinkEvent is one structured agentic reasoning step as it goes over the
@@ -1644,6 +1647,18 @@ func (s *ChatPipelineService) AsyncChatSolo(
 			chatMessages = append(chatMessages, modelMessageFromMap(m))
 		}
 
+		var measured common.ModelUsage
+		soloUsage := func() *ChatTurnUsage {
+			total := max(measured.TotalTokens, measured.InputTokens+measured.OutputTokens)
+			if total <= 0 {
+				return nil
+			}
+			name := ""
+			if chatModel.ModelName != nil {
+				name = *chatModel.ModelName
+			}
+			return &ChatTurnUsage{Model: name, Provider: factoryName, PromptTokens: measured.InputTokens, CompletionTokens: measured.OutputTokens, TotalTokens: total}
+		}
 		// 7. Drive the LLM: stream (per-delta with think markers) or non-stream (one-shot).
 		if stream {
 			var fullAnswer string
@@ -1652,7 +1667,7 @@ func (s *ChatPipelineService) AsyncChatSolo(
 			timer.Enter(common.PhaseGenerateAnswer)
 
 			driverErr := chatModel.ChatStreamlyWithSender(
-				ctx, chatMessages, chatCfg, nil,
+				ctx, chatMessages, chatCfg, &measured,
 				func(answer *string, reason *string) error {
 					if reason != nil && *reason != "" {
 						if thinkState.EnterReasoning() {
@@ -1790,6 +1805,7 @@ func (s *ChatPipelineService) AsyncChatSolo(
 			}
 			sendResult(AsyncChatResult{
 				Answer:      finalAnswer,
+				Usage:       soloUsage(),
 				Reference:   map[string]interface{}{},
 				AudioBinary: nil,
 				CreatedAt:   float64(time.Now().Unix()),
@@ -1799,7 +1815,7 @@ func (s *ChatPipelineService) AsyncChatSolo(
 			// Non-streaming: one-shot call.
 			chatCfg := BuildChatConfig(chat, config)
 			timer.Enter(common.PhaseGenerateAnswer)
-			resp, err := chatModel.ChatWithMessages(ctx, chatMessages, chatCfg, nil)
+			resp, err := chatModel.ChatWithMessages(ctx, chatMessages, chatCfg, &measured)
 			timer.Exit(common.PhaseGenerateAnswer)
 			if err != nil {
 				sendResult(AsyncChatResult{
@@ -1824,6 +1840,7 @@ func (s *ChatPipelineService) AsyncChatSolo(
 			// Raw answer with full TTS, no decorate_answer. Caller handles decoration.
 			sendResult(AsyncChatResult{
 				Answer:      answer,
+				Usage:       soloUsage(),
 				Reference:   map[string]interface{}{},
 				AudioBinary: s.synthesizeTTS(ctx, ttsModel, answer),
 				CreatedAt:   float64(time.Now().Unix()),
@@ -3183,6 +3200,8 @@ func (s *ChatPipelineService) decorateAnswer(
 	// TTS synthesis for the final answer.
 	audioBinary := s.synthesizeTTS(ctx, ttsModel, think+ans)
 
+	modelName, _ := llmModelConfig["llm_name"].(string)
+	provider, _ := llmModelConfig["llm_factory"].(string)
 	// Langfuse generation end observation.
 	if langfuseTraceID != "" {
 		if lfClient, ok := ctx.Value(langfuseCtxKey).(*LangfuseClient); ok && lfClient != nil {
@@ -3195,12 +3214,6 @@ func (s *ChatPipelineService) decorateAnswer(
 				PromptTokens:     usedTokenCount,
 				CompletionTokens: tkNum,
 				TotalTokens:      usedTokenCount + tkNum,
-			}
-			modelName := ""
-			if llmModelConfig != nil {
-				if mn, ok := llmModelConfig["llm_name"].(string); ok {
-					modelName = mn
-				}
 			}
 			_ = lfClient.PostGeneration(ctx, LangfuseGeneration{
 				ID:        fmt.Sprintf("gen-%s", langfuseTraceID),
@@ -3230,6 +3243,8 @@ func (s *ChatPipelineService) decorateAnswer(
 		// Same numbers the Langfuse generation above records, on the wire so a
 		// client does not have to parse the human-readable prompt to learn them.
 		Usage: &ChatTurnUsage{
+			Model:            modelName,
+			Provider:         provider,
 			PromptTokens:     usedTokenCount,
 			CompletionTokens: tkNum,
 			TotalTokens:      usedTokenCount + tkNum,
@@ -5065,6 +5080,12 @@ func chunksFormat(chunksRaw []map[string]interface{}) []map[string]interface{} {
 			"row_id":            chunk["row_id"],
 			"doc_type":          getChunkValue(chunk, "doc_type_kwd", "doc_type"),
 			"document_metadata": chunk["document_metadata"],
+		}
+		if pages, ok := chunk["wiki_pages"]; ok {
+			formatted["wiki_pages"] = pages
+		}
+		if graph, ok := chunk["graph_relations"]; ok {
+			formatted["graph_relations"] = graph
 		}
 		result = append(result, formatted)
 	}

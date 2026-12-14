@@ -209,6 +209,39 @@ func TestUpdateChatHandlerRejectsNonOwner(t *testing.T) {
 	}
 }
 
+func TestGetChatHandlerReturnsVisibility(t *testing.T) {
+	db := setupChatHandlerTestDB(t)
+	createChatHandlerTestChat(t, db, "chat-1", "user-1")
+	h := NewChatHandler(service.NewChatService(), service.NewUserService())
+
+	for _, visibility := range []entity.TenantPermission{entity.TenantPermissionMe, entity.TenantPermissionTeam} {
+		t.Run(string(visibility), func(t *testing.T) {
+			if err := db.Model(&entity.Chat{}).Where("id = ?", "chat-1").
+				Updates(map[string]any{"permission": string(visibility), "user_id": "user-1"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			c, w := setupGinContextWithUser("GET", "/api/v1/chats/chat-1", "")
+			c.Params = []gin.Param{{Key: "chat_id", Value: "chat-1"}}
+			h.GetChat(c)
+
+			var resp struct {
+				Code common.ErrorCode `json:"code"`
+				Data struct {
+					Permission string `json:"permission"`
+					TenantID   string `json:"tenant_id"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != http.StatusOK || resp.Code != common.CodeSuccess ||
+				resp.Data.Permission != string(visibility) || resp.Data.TenantID != "user-1" {
+				t.Fatalf("unexpected response for %s: HTTP %d %s", visibility, w.Code, w.Body)
+			}
+		})
+	}
+}
+
 func TestGetChatHandlerRejectsNonOwner(t *testing.T) {
 	db := setupChatHandlerTestDB(t)
 	createChatHandlerTestChat(t, db, "chat-1", "tenant-2")

@@ -142,7 +142,31 @@ func (m *EmbeddingModel) embedCut(ctx context.Context, req EmbedRequest, embeddi
 	for i, text := range req.Texts {
 		attempt.Texts[i] = counter.TrimToLimit(text, budget)
 	}
-	return m.ModelDriver.Embed(ctx, m.ModelName, attempt, m.APIConfig, embeddingConfig, usage)
+	if m.RecordUsage == nil {
+		return m.ModelDriver.Embed(ctx, m.ModelName, attempt, m.APIConfig, embeddingConfig, usage)
+	}
+	// Each retry or isolated input needs fresh counters, even when its caller reuses usage.
+	var measured common.ModelUsage
+	if usage != nil {
+		measured = *usage
+		measured.InputTokens, measured.OutputTokens, measured.TotalTokens = 0, 0, 0
+	}
+	vectors, err := m.ModelDriver.Embed(ctx, m.ModelName, attempt, m.APIConfig, embeddingConfig, &measured)
+	if err == nil && len(vectors) == len(attempt.Texts) {
+		if usage != nil {
+			*usage = measured
+		}
+		tokens := max(measured.InputTokens, measured.TotalTokens)
+		estimated := tokens <= 0
+		if estimated {
+			tokens = 0
+			for _, text := range attempt.Texts {
+				tokens += counter.Count(text)
+			}
+		}
+		m.RecordUsage(ctx, tokens, estimated)
+	}
+	return vectors, err
 }
 
 // embedIsolating embeds each input of req on its own, walking the ladder to the

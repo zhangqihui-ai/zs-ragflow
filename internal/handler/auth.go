@@ -265,6 +265,7 @@ func setAuthIdentity(c *gin.Context, identity *service.AuthIdentity) {
 	c.Set("user", identity.User)
 	c.Set("user_id", identity.User.ID)
 	c.Set("tenant_id", identity.TenantID)
+	c.Set("workspace_role", string(identity.WorkspaceRole))
 	ctx := permission.WithIdentity(c.Request.Context(), identity.User.ID, identity.TenantID)
 	if identity.WorkspaceTeamID != "" {
 		ctx = permission.WithWorkspaceTeam(ctx, identity.WorkspaceTeamID)

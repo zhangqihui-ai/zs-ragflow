@@ -532,17 +532,21 @@ func TestPersistChatbotTurn_AppendsPairAndReference(t *testing.T) {
 	if turns := parseChatbotTurns(questionRow.Message); len(turns) != 2 || turns[1]["role"] != "user" || turns[1]["created_at"] != float64(2) {
 		t.Fatalf("question must be persisted before completion: %+v", turns)
 	}
-	if err := svc.persistChatbotTurn(ctx, sess, "What is Go?", "A language.", "msg-p1", ref, 3); err != nil {
+	if err := svc.persistChatbotTurn(ctx, sess, "What is Go?", "A language.", "msg-p1", ref, 3, &ChatTurnUsage{Model: "test-model", TotalTokens: 42}); err != nil {
 		t.Fatalf("persistChatbotTurn: %v", err)
 	}
 
-	row, err := dao.NewAPI4ConversationDAO().GetBySessionID(ctx, dao.DB, "sess-p1", "dlg-p1", true, dao.ConversationHistoryOptions{IncludeReference: true})
+	row, err := dao.NewAPI4ConversationDAO().GetBySessionID(ctx, dao.DB, "sess-p1", "dlg-p1", true, dao.ConversationHistoryOptions{IncludeReference: true, IncludeUsage: true})
 	if err != nil || row == nil {
 		t.Fatalf("re-read session: row=%v err=%v", row, err)
 	}
 	turns := parseChatbotTurns(row.Message)
 	if len(turns) != 3 {
 		t.Fatalf("want 3 turns (prologue + pair), got %d: %+v", len(turns), turns)
+	}
+	usage, ok := turns[2]["usage"].(map[string]any)
+	if !ok || usage["model"] != "test-model" || usage["total_tokens"] != float64(42) {
+		t.Fatalf("saved usage: %v", usage)
 	}
 	// The Q&A pair shares the message id so the exchange is addressed
 	// as a unit, matching the in-app chat pairing convention.
@@ -588,7 +592,7 @@ func TestPersistChatbotTurn_NilReferenceDefaultsToEmpty(t *testing.T) {
 	if err := svc.persistChatbotQuestion(ctx, sess, "q", "msg-p2", 2); err != nil {
 		t.Fatalf("persist question: %v", err)
 	}
-	if err := svc.persistChatbotTurn(ctx, sess, "q", "a", "msg-p2", nil, 3); err != nil {
+	if err := svc.persistChatbotTurn(ctx, sess, "q", "a", "msg-p2", nil, 3, nil); err != nil {
 		t.Fatalf("persistChatbotTurn: %v", err)
 	}
 
@@ -647,7 +651,7 @@ func TestPersistChatbotTurn_ConcurrentSameSession(t *testing.T) {
 				t.Errorf("persist question %d: %v", i, err)
 				return
 			}
-			if err := svc.persistChatbotTurn(ctx, sess, q, a, fmt.Sprintf("msg-p3-%d", i), nil, 3); err != nil {
+			if err := svc.persistChatbotTurn(ctx, sess, q, a, fmt.Sprintf("msg-p3-%d", i), nil, 3, nil); err != nil {
 				t.Errorf("persistChatbotTurn %d: %v", i, err)
 			}
 		}(i, turn[0], turn[1])

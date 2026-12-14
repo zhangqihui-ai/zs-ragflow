@@ -28,7 +28,11 @@ export interface IAgenticRagSettings {
   defaults: AgenticRagTemplate;
   override: AgenticRagOverride | null;
   effective: AgenticRagTemplate;
-  available_tools: Array<{ name: string; description: string }>;
+  available_tools: Array<{
+    name: string;
+    description: string;
+    compiled_artifact?: boolean;
+  }>;
   using_defaults: boolean;
 }
 
@@ -117,6 +121,7 @@ export interface IDialog {
   meta_data_filter?: MetaDataFilter;
   operator_permission: number;
   nickname: string;
+  creator_nickname?: string;
   prefetch_size: number;
   rerank_candidates_count: number;
   rerank_id?: string;
@@ -165,6 +170,25 @@ export interface Message {
   elapsed_ms?: number;
 }
 
+export interface IWikiReference {
+  dataset_id: string;
+  page_id: string;
+  page_type: string;
+  slug: string;
+  title: string;
+  document_id?: string;
+}
+
+export interface IGraphReference {
+  dataset_id: string;
+  template_id: string;
+  document_id?: string;
+  focus: string;
+  from: string;
+  to: string;
+  type: string;
+}
+
 export interface IReferenceChunk {
   citation_id?: string;
   id: string;
@@ -184,6 +208,8 @@ export interface IReferenceChunk {
   term_similarity: number;
   positions: number[][];
   doc_type?: string;
+  wiki_pages?: IWikiReference[];
+  graph_relations?: IGraphReference[];
 }
 
 export interface IReference {

@@ -15,13 +15,26 @@
  */
 
 import Image, { AuthenticatedImg } from '@/components/image';
+import {
+  GraphCitationDrawer,
+  GraphCitationLinks,
+} from '@/components/graph-citation-links';
+import {
+  WikiCitationDrawer,
+  WikiCitationLinks,
+} from '@/components/wiki-citation-links';
 import SvgIcon from '@/components/svg-icon';
 import { SafeImg } from '@/components/safe-img';
 import {
   MarkdownRemarkPlugins,
   MarkdownRemarkPluginsLite,
 } from '@/constants/markdown-remark-plugins';
-import { IReferenceChunk, IReferenceObject } from '@/interfaces/database/chat';
+import {
+  IReferenceChunk,
+  IReferenceObject,
+  type IGraphReference,
+  type IWikiReference,
+} from '@/interfaces/database/chat';
 import { getExtension } from '@/utils/document-util';
 import { supportsSourceLocate } from '@/utils/source-locate';
 import { downloadFileFromBlob } from '@/utils/file-util';
@@ -226,6 +239,11 @@ function MarkdownContent({
   disableMath?: boolean;
 }) {
   const { t } = useTranslation();
+  const [wikiPage, setWikiPage] = useState<IWikiReference | null>(null);
+  const closeWikiPage = () => setWikiPage(null);
+  const [graphRelation, setGraphRelation] = useState<IGraphReference | null>(
+    null,
+  );
   const { setDocumentIds, data: fileThumbnails } =
     useFetchDocumentThumbnailsByIds();
   const sections = useMemo(() => {
@@ -390,6 +408,16 @@ function MarkdownContent({
             </HoverCard>
           )}
           <div className={'space-y-2 max-w-[40vw] w-full'}>
+            {Boolean(
+              chunkItem?.wiki_pages?.length ||
+              chunkItem?.graph_relations?.length,
+            ) && (
+              <h3 className="text-xs font-medium text-text-secondary">
+                {t('chat.citationOriginal', {
+                  defaultValue: 'Original source',
+                })}
+              </h3>
+            )}
             <div
               dangerouslySetInnerHTML={{
                 __html: DOMPurify.sanitize(chunkItem?.content ?? ''),
@@ -425,11 +453,23 @@ function MarkdownContent({
                 </Button>
               </div>
             )}
+            {!!chunkItem?.wiki_pages?.length && (
+              <WikiCitationLinks
+                pages={chunkItem.wiki_pages}
+                onOpen={setWikiPage}
+              />
+            )}
+            {!!chunkItem?.graph_relations?.length && (
+              <GraphCitationLinks
+                relations={chunkItem.graph_relations}
+                onOpen={setGraphRelation}
+              />
+            )}
           </div>
         </div>
       );
     },
-    [getReferenceInfo, handleDocumentButtonClick],
+    [getReferenceInfo, handleDocumentButtonClick, t],
   );
 
   const renderReference = useCallback(
@@ -591,6 +631,11 @@ function MarkdownContent({
       {showLoadingDots && (
         <LoadingDots className="ml-1 inline-block text-text-secondary" />
       )}
+      <WikiCitationDrawer page={wikiPage} onClose={closeWikiPage} />
+      <GraphCitationDrawer
+        relation={graphRelation}
+        onClose={() => setGraphRelation(null)}
+      />
     </div>
   );
 }

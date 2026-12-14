@@ -31,6 +31,7 @@ type UserTenant struct {
 	UserID                string  `gorm:"column:user_id;size:32;not null;index;uniqueIndex:idx_user_tenant_user_tenant,priority:1" json:"user_id"`
 	TenantID              string  `gorm:"column:tenant_id;size:32;not null;index;uniqueIndex:idx_user_tenant_user_tenant,priority:2" json:"tenant_id"`
 	Role                  string  `gorm:"column:role;size:32;not null;index" json:"role"`
+	JoinedAt              *int64  `gorm:"column:joined_at" json:"joined_at,omitempty"`
 	WorkspaceDepartmentID *string `gorm:"column:workspace_department_id;size:32;index" json:"-"`
 	InvitedBy             string  `gorm:"column:invited_by;size:32;index" json:"invited_by"`
 	Status                *string `gorm:"column:status;size:16;index;default:'1'" json:"status,omitempty"`

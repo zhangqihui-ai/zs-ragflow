@@ -30,6 +30,7 @@ import (
 	"ragflow/internal/entity"
 	kccommon "ragflow/internal/ingestion/component/knowledge_compiler/common"
 	"ragflow/internal/service/nav"
+	"ragflow/internal/service/wikisearch"
 	"ragflow/internal/tokenizer"
 )
 
@@ -195,6 +196,7 @@ func (s *DatasetArtifactService) ListDocumentWikiPages(ctx context.Context, tena
 
 type wikiPageScope struct {
 	documentID string
+	pageID     string
 	merged     bool
 }
 
@@ -213,6 +215,9 @@ func (scope wikiPageScope) filter() map[string]interface{} {
 		// can be unavailable to retrieval by design (available_int=0).
 		filter["doc_id"] = []string{scope.documentID}
 		delete(filter, "available_int")
+		if scope.pageID != "" {
+			filter["must_not"] = map[string]interface{}{"scope_kwd": "dataset"}
+		}
 	}
 	return filter
 }
@@ -286,15 +291,8 @@ func wikiPageItemsFromChunks(chunks []map[string]interface{}) []WikiPageItem {
 
 func wikiPageItemFromChunk(c map[string]interface{}) WikiPageItem {
 	pageType := types.WikiPageCategory(c)
-	// slug_kwd is stored as the full "<page_type>/<slug>" form (Python
-	// contract); expose the bare slug to the frontend so it can be placed in
-	// a single URL path segment (gin :slug does not match '/').
-	bareSlug := firstStringValue(c["slug_kwd"])
-	if pageType != "" {
-		bareSlug = strings.TrimPrefix(bareSlug, pageType+"/")
-	}
 	return WikiPageItem{
-		Slug:     bareSlug,
+		Slug:     wikisearch.PageSlug(c),
 		Title:    firstStringValue(c["title_kwd"]),
 		PageType: pageType,
 		Topic:    kccommon.NormalizeWikiTopicPath(firstStringValue(c["topic_kwd"])),
@@ -349,6 +347,11 @@ func (s *DatasetArtifactService) GetDocumentWikiPage(ctx context.Context, tenant
 	return s.getWikiPage(ctx, tenantID, datasetID, scope, pageType, slug)
 }
 
+// GetWikiCitationPage reads the exact published or document-level entry cited.
+func (s *DatasetArtifactService) GetWikiCitationPage(ctx context.Context, tenantID, datasetID, documentID, pageType, slug, pageID string) (*WikiPageDetail, error) {
+	return s.getWikiPage(ctx, tenantID, datasetID, wikiPageScope{documentID: documentID, pageID: pageID}, pageType, slug)
+}
+
 func (s *DatasetArtifactService) getWikiPage(ctx context.Context, tenantID, datasetID string, scope wikiPageScope, pageType, slug string) (*WikiPageDetail, error) {
 	// Match Python's get_wiki_page contract (dataset_api_service.py): slug_kwd
 	// is stored as the full "<page_type>/<slug>" form, and list_wiki_pages
@@ -357,6 +360,9 @@ func (s *DatasetArtifactService) getWikiPage(ctx context.Context, tenantID, data
 	slugKwd := pageType + "/" + slug
 	filter := scope.filter()
 	filter["slug_kwd"] = []string{slugKwd}
+	if scope.pageID != "" {
+		filter["id"] = []string{scope.pageID}
+	}
 	chunks, _, err := s.searchCompiled(ctx, tenantID, datasetID, filter,
 		[]string{"id", "slug_kwd", "title_kwd", "page_type_kwd", "compile_kwd", "entity_type_kwd", "type_kwd", "topic_kwd",
 			"content_with_weight", "summary_with_weight", "entity_names_kwd", "outlinks_kwd",
@@ -369,22 +375,21 @@ func (s *DatasetArtifactService) getWikiPage(ctx context.Context, tenantID, data
 		return nil, nil
 	}
 	c := chunks[0]
-	content, err := loadWikiPageBody(ctx, engine.Get(), wikiIndexName(tenantID), datasetID, c)
+	if scope.pageID != "" && scope.documentID != "" {
+		for _, id := range toStringSlice(c["source_doc_ids"]) {
+			if id != scope.documentID {
+				return nil, nil
+			}
+		}
+	}
+	content, err := wikisearch.LoadPageBody(ctx, engine.Get(), tenantID, datasetID, c)
 	if err != nil {
 		return nil, err
 	}
-	// slug_kwd is the full "<page_type>/<slug>" form; expose the bare slug so a
-	// client can pass it straight back to GetWikiPage/UpdateWikiPage without the
-	// "<page_type>/" prefix being doubled (matches ListWikiPages).
-	detailPageType := types.WikiPageCategory(c)
-	detailSlug := firstStringValue(c["slug_kwd"])
-	if detailPageType != "" {
-		detailSlug = strings.TrimPrefix(detailSlug, detailPageType+"/")
-	}
 	detail := &WikiPageDetail{
-		Slug:           detailSlug,
+		Slug:           wikisearch.PageSlug(c),
 		Title:          firstStringValue(c["title_kwd"]),
-		PageType:       detailPageType,
+		PageType:       types.WikiPageCategory(c),
 		Topic:          kccommon.NormalizeWikiTopicPath(firstStringValue(c["topic_kwd"])),
 		ContentMd:      content,
 		Summary:        firstStringValue(c["summary_with_weight"]),
@@ -395,18 +400,6 @@ func (s *DatasetArtifactService) getWikiPage(ctx context.Context, tenantID, data
 		SourceDocIDs:   toStringSlice(c["source_doc_ids"]),
 	}
 	return detail, nil
-}
-
-func loadWikiPageBody(ctx context.Context, docEngine engine.DocEngine, indexName, datasetID string, row map[string]interface{}) (string, error) {
-	if content := types.WikiPageContent(row); content != "" {
-		return content, nil
-	}
-	raw, err := docEngine.GetChunk(ctx, indexName, firstStringValue(row["id"]), []string{datasetID})
-	if err != nil {
-		return "", err
-	}
-	stored, _ := raw.(map[string]interface{})
-	return types.WikiPageContent(stored), nil
 }
 
 // UpdateWikiPage performs a partial field update of a wiki page's content,
@@ -621,6 +614,7 @@ var wikiTopicCollator = collate.New(language.Chinese)
 
 // WikiGraph is the entity/relation graph for a dataset's wiki artifacts.
 type WikiGraph struct {
+	RootID            string              `json:"root_id,omitempty"`
 	Entities          []WikiGraphEntity   `json:"entities"`
 	Relations         []WikiGraphRelation `json:"relations"`
 	TotalEntities     int                 `json:"total_entities"`
@@ -631,6 +625,8 @@ type WikiGraph struct {
 
 // WikiGraphEntity is a single wiki graph entity.
 type WikiGraphEntity struct {
+	GraphID        string   `json:"graph_id"`
+	PageType       string   `json:"page_type"`
 	Slug           string   `json:"slug"`
 	Name           string   `json:"name"`
 	Aliases        []string `json:"aliases"`
@@ -642,13 +638,15 @@ type WikiGraphEntity struct {
 
 // WikiGraphRelation is a single wiki graph relation.
 type WikiGraphRelation struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	FromID string `json:"from_id"`
+	ToID   string `json:"to_id"`
+	From   string `json:"from"`
+	To     string `json:"to"`
 }
 
-// GetWikiGraph returns an incremental wiki graph slice for a dataset. keywords
-// seeds the overview with BM25 entity matches; topN overrides the entity cap.
-func (s *DatasetArtifactService) GetWikiGraph(ctx context.Context, tenantID, datasetID, keywords string, topN *int) (*WikiGraph, error) {
+// GetWikiGraph returns a Wiki overview, keyword candidates, or the direct
+// neighborhood of a page identified by its full slug.
+func (s *DatasetArtifactService) GetWikiGraph(ctx context.Context, tenantID, datasetID, keywords string, topN *int, nodeID string) (*WikiGraph, error) {
 	entityFilter := map[string]interface{}{"type_kwd": []string{CompileKwdWikiEntity}, "available_int": 1}
 	relationFilter := map[string]interface{}{"type_kwd": []string{CompileKwdWikiRelation}, "available_int": 1}
 	_, totalEntities, err := s.searchCompiled(ctx, tenantID, datasetID, entityFilter, []string{"id"}, 0, 1, nil)
@@ -658,6 +656,17 @@ func (s *DatasetArtifactService) GetWikiGraph(ctx context.Context, tenantID, dat
 	_, totalRelations, err := s.searchCompiled(ctx, tenantID, datasetID, relationFilter, []string{"id"}, 0, 1, nil)
 	if err != nil {
 		return nil, err
+	}
+
+	graph := &WikiGraph{
+		Entities:       []WikiGraphEntity{},
+		Relations:      []WikiGraphRelation{},
+		TotalEntities:  int(totalEntities),
+		TotalRelations: int(totalRelations),
+	}
+	if nodeID != "" {
+		err := s.loadWikiGraphNeighborhood(ctx, tenantID, datasetID, nodeID, entityFilter, graph)
+		return graph, err
 	}
 
 	limit := defaultWikiGraphTopN
@@ -705,55 +714,19 @@ func (s *DatasetArtifactService) GetWikiGraph(ctx context.Context, tenantID, dat
 		orderBy = (&types.OrderByExpr{}).Desc("weight_int")
 	}
 	entityChunks, _, err := s.searchCompiledWithMatch(ctx, tenantID, datasetID, entityFilter,
-		[]string{"id", "slug_kwd", "title_kwd", "entity_type_kwd", "weight_int", "source_chunk_ids", "content_with_weight"},
+		wikiGraphEntityFields,
 		0, limit, orderBy, matchExprs)
 	if err != nil {
 		return nil, err
 	}
-	fromKwds := wikiEntitySlugs(entityChunks)
-	graph := &WikiGraph{
-		Entities:       []WikiGraphEntity{},
-		Relations:      []WikiGraphRelation{},
-		TotalEntities:  int(totalEntities),
-		TotalRelations: int(totalRelations),
+	for _, row := range entityChunks {
+		graph.Entities = append(graph.Entities, projectWikiGraphEntity(row))
 	}
-	for _, c := range entityChunks {
-		w := intValue(c["weight_int"])
-		// Match the GetWikiPage / ListWikiPages contract: expose the bare slug
-		// and the pure page_type (no "wiki_" prefix, no "<page_type>/" prefix)
-		// so the frontend can build artifact/<page_type>/<slug> links that
-		// round-trip. entity_type_kwd stores "wiki_" + page_type (e.g.
-		// "wiki_topic"); strip the prefix. slug_kwd stores the full
-		// "<page_type>/<slug>" form; preserve nested slug segments.
-		fullSlug := firstStringValue(c["slug_kwd"])
-		bareSlug := fullSlug
-		pageType := strings.TrimPrefix(firstStringValue(c["entity_type_kwd"]), "wiki_")
-		if idx := strings.IndexByte(bareSlug, '/'); idx >= 0 {
-			pageType = bareSlug[:idx]
-			bareSlug = bareSlug[idx+1:]
-		}
-		// name / aliases / description live in the content_with_weight payload
-		// (as Python writes them); the columns they replaced exist in no mapping.
-		payload := wikiEntityPayload(c)
-		name := firstStringValue(c["title_kwd"])
-		if v := payloadString(payload, "name"); v != "" {
-			name = v
-		}
-		entityType := pageType
-		if v := payloadString(payload, "type"); v != "" {
-			entityType = v
-		}
-		graph.Entities = append(graph.Entities, WikiGraphEntity{
-			Slug:           bareSlug,
-			Name:           name,
-			Aliases:        payloadStrings(payload, "aliases"),
-			Description:    payloadString(payload, "description"),
-			Type:           entityType,
-			Weight:         w,
-			SourceChunkIDs: toStringSlice(c["source_chunk_ids"]),
-		})
+	graph.ReturnedEntities = len(graph.Entities)
+	if keywords != "" {
+		return graph, nil
 	}
-	if len(fromKwds) > 0 {
+	if fromKwds := wikiEntitySlugs(entityChunks); len(fromKwds) > 0 {
 		relationFilter["from_kwd"] = fromKwds
 		relChunks, _, err := s.searchCompiled(ctx, tenantID, datasetID,
 			relationFilter,
@@ -761,19 +734,120 @@ func (s *DatasetArtifactService) GetWikiGraph(ctx context.Context, tenantID, dat
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range relChunks {
-			// Relations reference endpoints by their full "<page_type>/<slug>"
-			// form in ES; expose them as bare slugs so the frontend's
-			// nodesBySlug (keyed on the entity's bare slug) can resolve edges.
+		for _, row := range relChunks {
+			graph.Relations = append(graph.Relations, projectWikiGraphRelation(row))
+		}
+	}
+	graph.ReturnedRelations = len(graph.Relations)
+	return graph, nil
+}
+
+var wikiGraphEntityFields = []string{"id", "slug_kwd", "title_kwd", "entity_type_kwd", "weight_int", "source_chunk_ids", "content_with_weight"}
+
+func projectWikiGraphEntity(c map[string]interface{}) WikiGraphEntity {
+	w := intValue(c["weight_int"])
+	// Match the GetWikiPage / ListWikiPages contract: expose the bare slug
+	// and the pure page_type (no "wiki_" prefix, no "<page_type>/" prefix)
+	// so the frontend can build artifact/<page_type>/<slug> links that
+	// round-trip. entity_type_kwd stores "wiki_" + page_type (e.g.
+	// "wiki_topic"); strip the prefix. slug_kwd stores the full
+	// "<page_type>/<slug>" form; preserve nested slug segments.
+	fullSlug := firstStringValue(c["slug_kwd"])
+	bareSlug := fullSlug
+	pageType := strings.TrimPrefix(firstStringValue(c["entity_type_kwd"]), "wiki_")
+	if idx := strings.IndexByte(bareSlug, '/'); idx >= 0 {
+		pageType = bareSlug[:idx]
+		bareSlug = bareSlug[idx+1:]
+	}
+	// name / aliases / description live in the content_with_weight payload
+	// (as Python writes them); the columns they replaced exist in no mapping.
+	payload := wikiEntityPayload(c)
+	name := firstStringValue(c["title_kwd"])
+	if v := payloadString(payload, "name"); v != "" {
+		name = v
+	}
+	entityType := pageType
+	if v := payloadString(payload, "type"); v != "" {
+		entityType = v
+	}
+	return WikiGraphEntity{
+		GraphID:        fullSlug,
+		PageType:       pageType,
+		Slug:           bareSlug,
+		Name:           name,
+		Aliases:        payloadStrings(payload, "aliases"),
+		Description:    payloadString(payload, "description"),
+		Type:           entityType,
+		Weight:         w,
+		SourceChunkIDs: toStringSlice(c["source_chunk_ids"]),
+	}
+}
+
+func projectWikiGraphRelation(row map[string]interface{}) WikiGraphRelation {
+	from := firstStringValue(row["from_kwd"])
+	to := firstStringValue(row["to_kwd"])
+	return WikiGraphRelation{FromID: from, ToID: to, From: bareWikiSlug(from), To: bareWikiSlug(to)}
+}
+
+func (s *DatasetArtifactService) loadWikiGraphNeighborhood(ctx context.Context, tenantID, datasetID, nodeID string, entityFilter map[string]interface{}, graph *WikiGraph) error {
+	seeds, _, err := s.searchCompiled(ctx, tenantID, datasetID, copyFilterWithWikiSlugs(entityFilter, []string{nodeID}), wikiGraphEntityFields, 0, 1, nil)
+	if err != nil || len(seeds) == 0 {
+		return err
+	}
+	seed := projectWikiGraphEntity(seeds[0])
+	if seed.GraphID != nodeID {
+		return nil
+	}
+
+	const pageSize = 512
+	order := (&types.OrderByExpr{}).Asc("id")
+	edges, err := wikisearch.ReadGraphEdges(ctx, engine.Get(), tenantID, datasetID, nodeID)
+	if err != nil {
+		return err
+	}
+	neighbors := map[string]struct{}{}
+	for _, edge := range edges {
+		if edge.From == nodeID {
+			neighbors[edge.To] = struct{}{}
+		} else {
+			neighbors[edge.From] = struct{}{}
+		}
+	}
+
+	graph.RootID = nodeID
+	graph.Entities = append(graph.Entities, seed)
+	loaded := map[string]bool{nodeID: true}
+	ids := sortedKeys(neighbors)
+	for start := 0; start < len(ids); start += pageSize {
+		batch := ids[start:min(start+pageSize, len(ids))]
+		rows, _, err := s.searchCompiled(ctx, tenantID, datasetID, copyFilterWithWikiSlugs(entityFilter, batch), wikiGraphEntityFields, 0, len(batch), order)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			node := projectWikiGraphEntity(row)
+			if _, expected := neighbors[node.GraphID]; expected && !loaded[node.GraphID] {
+				graph.Entities = append(graph.Entities, node)
+				loaded[node.GraphID] = true
+			}
+		}
+	}
+	for _, edge := range edges {
+		if loaded[edge.From] && loaded[edge.To] {
 			graph.Relations = append(graph.Relations, WikiGraphRelation{
-				From: bareWikiSlug(firstStringValue(c["from_kwd"])),
-				To:   bareWikiSlug(firstStringValue(c["to_kwd"])),
+				FromID: edge.From, ToID: edge.To, From: bareWikiSlug(edge.From), To: bareWikiSlug(edge.To),
 			})
 		}
 	}
 	graph.ReturnedEntities = len(graph.Entities)
 	graph.ReturnedRelations = len(graph.Relations)
-	return graph, nil
+	return nil
+}
+
+func copyFilterWithWikiSlugs(filter map[string]interface{}, slugs []string) map[string]interface{} {
+	filter = copyFilter(filter)
+	filter["slug_kwd"] = slugs
+	return filter
 }
 
 // wikiEntitySlugs returns the entity slugs the graph's relation lookup filters

@@ -180,6 +180,12 @@ const apiEndpoints = {
     `${restAPIv1}/datasets/${datasetId}/ingestions/summary`,
   artifactsList: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/artifacts`,
+  wikiSummaryDocuments: (datasetId: string) =>
+    `${restAPIv1}/datasets/${datasetId}/wiki-summaries`,
+  wikiIndex: (datasetId: string) =>
+    `${restAPIv1}/datasets/${datasetId}/wiki-index`,
+  wikiDocumentSummary: (datasetId: string, documentId: string) =>
+    `${restAPIv1}/datasets/${datasetId}/wiki-summaries/${documentId}`,
   artifactsAlteration: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/artifacts/alteration`,
   artifactsTopicList: (datasetId: string) =>

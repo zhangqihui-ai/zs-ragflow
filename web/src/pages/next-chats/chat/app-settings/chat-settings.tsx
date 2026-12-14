@@ -294,6 +294,8 @@ export function ChatSettings({ hasSingleChatBox }: ChatSettingsProps) {
                     <ChatBasicSetting
                       collapseOpen={modelSettingOpen}
                       onCollapseOpenChange={onModelSettingOpenChange}
+                      chatTenantId={data.tenant_id ?? ''}
+                      teamChat={data.permission === 'team'}
                     ></ChatBasicSetting>
                     <ChatPromptEngine
                       advancedSettingOpen={advancedSettingOpen}

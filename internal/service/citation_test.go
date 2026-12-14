@@ -29,6 +29,8 @@ import (
 
 	"ragflow/internal/agentic_rag"
 	"ragflow/internal/common"
+	"ragflow/internal/dao"
+	"ragflow/internal/entity"
 	"ragflow/internal/entity/models"
 )
 
@@ -79,10 +81,10 @@ func TestBuildAgenticReferenceResolvesGroupedHandles(t *testing.T) {
 		})
 	}
 	draft := "长坂坡 [ref:12][ref:13]\n义释严颜 [ID:7,9,24]\n葭萌关 [ref:9, ref:31]"
-	answer := formatAgenticAnswer(draft, "正在查找原文 [ref:12, ref:13]。\n\n"+draft)
+	answer := formatAgenticAnswer(draft, "正在查找原文[ref:20, ref:9][ID:13]。\n\n"+draft)
 	service := &ChatPipelineService{}
 	reference, marked := service.buildAgenticReference(t.Context(), "tenant", []string{"kb"}, answer, registry)
-	want := "<think>正在查找原文 [ID:0][ID:1]。\n\n</think>\n\n长坂坡 [ID:0][ID:1]\n义释严颜 [ID:2][ID:3][ID:4]\n葭萌关 [ID:3]"
+	want := "<think>正在查找原文。\n\n</think>\n\n长坂坡 [ID:0][ID:1]\n义释严颜 [ID:2][ID:3][ID:4]\n葭萌关 [ID:3]"
 	if marked != want {
 		t.Fatalf("marked answer = %q, want %q", marked, want)
 	}
@@ -95,6 +97,11 @@ func TestBuildAgenticReferenceResolvesGroupedHandles(t *testing.T) {
 		if want := registry.IDs()[handle]; chunks[index]["id"] != want {
 			t.Errorf("chunk %d = %v, want %s", index, chunks[index]["id"], want)
 		}
+	}
+	reference, marked = service.buildAgenticReference(t.Context(), "tenant", []string{"kb"},
+		"<think>正在查找原文[ID:20]。</think>\n\n正文漏了引用。", registry)
+	if len(reference) != 0 || marked != "<think>正在查找原文。</think>\n\n正文漏了引用。" {
+		t.Fatalf("thinking alone must not publish citations: %q, %v", marked, reference)
 	}
 }
 
@@ -122,6 +129,65 @@ func TestDeduplicateAgenticCitationsAcrossDatasets(t *testing.T) {
 		if unique[index]["id"] != id {
 			t.Errorf("chunk %d = %v, want %s", index, unique[index]["id"], id)
 		}
+	}
+}
+
+func TestWikiCitationMetadataSurvivesDeduplicationAndHistory(t *testing.T) {
+	page := agentic_rag.WikiReference{
+		DatasetID: "kb", PageID: "page", PageType: "entity", Slug: "system/网关", Title: "API 网关", DocumentID: "doc",
+	}
+	other := page
+	other.PageID, other.Slug = "page2", "system/平台"
+	rows := []map[string]interface{}{
+		{"id": "a", "doc_id": "doc", "docnm_kwd": "建设方案", "content_with_weight": "摘录", "wiki_pages": []agentic_rag.WikiReference{page}},
+		{"id": "b", "doc_id": "doc", "docnm_kwd": "建设方案", "content_with_weight": "摘录", "wiki_pages": []agentic_rag.WikiReference{page, other}},
+	}
+	answer, rows := deduplicateAgenticCitations("平台 [ID:0][ID:1]。", rows)
+	if answer != "平台 [ID:0]。" || len(rows) != 1 {
+		t.Fatalf("unexpected reference consolidation: %q, %v", answer, rows)
+	}
+	wire, err := json.Marshal(map[string]interface{}{"chunks": chunksFormat(rows)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]interface{}
+	if err := json.Unmarshal(wire, &stored); err != nil {
+		t.Fatal(err)
+	}
+	reopened := (&ChatSessionService{}).chunksFormat(stored)
+	pages, ok := reopened[0]["wiki_pages"].([]interface{})
+	if !ok || len(pages) != 2 || pages[0].(map[string]interface{})["slug"] != page.Slug ||
+		pages[0].(map[string]interface{})["document_id"] != page.DocumentID ||
+		pages[1].(map[string]interface{})["page_id"] != other.PageID || reopened[0]["content"] != "摘录" {
+		t.Fatalf("unexpected reopened reference: %v", reopened)
+	}
+}
+
+func TestGraphCitationMetadataSurvivesDeduplicationAndHistory(t *testing.T) {
+	edge := agentic_rag.GraphReference{DatasetID: "kb", TemplateID: "template", Focus: "武松", From: "武松", To: "东平府", Type: "located_in"}
+	other := agentic_rag.GraphReference{DatasetID: "kb", TemplateID: "template", Focus: "武松", From: "陈文昭", To: "武松", Type: "related"}
+	rows := []map[string]interface{}{
+		{"id": "a", "doc_id": "doc", "docnm_kwd": "水浒传", "content_with_weight": "摘录", "graph_relations": []agentic_rag.GraphReference{edge}},
+		{"id": "b", "doc_id": "doc", "docnm_kwd": "水浒传", "content_with_weight": "摘录", "graph_relations": []agentic_rag.GraphReference{edge, other}},
+	}
+	_, rows = deduplicateAgenticCitations("[ID:0][ID:1]", rows)
+	raw, err := json.Marshal([]map[string]interface{}{{
+		"role": "assistant", "reference": map[string]interface{}{"chunks": chunksFormat(rows)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := (&ChatSessionService{}).buildSessionPayload(
+		&entity.ChatSession{Message: raw}, nil, false, dao.ConversationHistoryOptions{IncludeReference: true},
+	)
+	chunks := payload.Messages[0]["reference"].(map[string]interface{})["chunks"].([]FormattedChunk)
+	if len(chunks) != 1 || chunks[0].Content != "摘录" {
+		t.Fatalf("unexpected formatted chunks: %+v", chunks)
+	}
+	relations, ok := chunks[0].GraphRelations.([]interface{})
+	if !ok || len(relations) != 2 || relations[0].(map[string]interface{})["template_id"] != "template" ||
+		relations[1].(map[string]interface{})["from"] != "陈文昭" {
+		t.Fatalf("unexpected historical graph relations: %+v", chunks[0].GraphRelations)
 	}
 }
 

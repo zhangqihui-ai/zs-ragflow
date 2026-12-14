@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -105,17 +106,17 @@ func formatExternalAgenticCitations(answer string, reference map[string]interfac
 // the model was shown); an answer that named passages by raw chunk_id instead
 // (a document-level question has no handle to write) falls back to that path.
 // Web passages resolve from the run's registry; only corpus ids reach the index.
-// With no resolvable citations both come back unchanged: an empty reference
-// keeps the SSE shape the UI expects, and the untouched text is the honest state
-// of an answer whose sources could not be loaded.
+// Only the visible answer can publish sources. Reasoning retains its text,
+// but its temporary citation handles must not point into the final list.
 func (s *ChatPipelineService) buildAgenticReference(ctx context.Context, tenantID string, datasetIDs []string, final string, registry *agentic_rag.EvidenceRegistry) (map[string]interface{}, string) {
-	// Normalize the answer's markers BEFORE anything reads them. A reasoning
-	// model parks the whole answer inside <think>, so the normalization covers
-	// the entire text rather than a post-`</think>` tail: a handle sitting in
-	// the thinking stretch is cited exactly like one in the visible prose.
-	//
-	normalized := agentic_rag.NormalizeCitationHandles(
-		final, len(registry.IDs()))
+	visible := common.StripThinkTrailing(final)
+	thinking := final[:len(final)-len(visible)]
+	evidenceCount := len(registry.IDs())
+	if thinking != "" {
+		thinking = agentic_rag.NormalizeCitationHandles(thinking, evidenceCount)
+		thinking = stripCitations(stripAgenticBareCitations(thinking, evidenceCount))
+	}
+	normalized := agentic_rag.NormalizeCitationHandles(visible, evidenceCount)
 	normalized = RepairBadCitationFormats(normalized)
 	normalized = agentic_rag.NormalizeChunkCitations(normalized, registry)
 	// A model may cite a web result with a Markdown link instead of its
@@ -157,7 +158,7 @@ func (s *ChatPipelineService) buildAgenticReference(ctx context.Context, tenantI
 	}
 	if len(cited) == 0 {
 		logAgenticCitationBuild(ctx, registry, 0, 0, 0, false, len(normalized))
-		return map[string]interface{}{}, normalized
+		return map[string]interface{}{}, thinking + normalized
 	}
 	// Keep only ids that actually resolved, preserving first-appearance
 	// order: the marker number IS the chunk's position in the payload array.
@@ -181,6 +182,12 @@ func (s *ChatPipelineService) buildAgenticReference(ctx context.Context, tenantI
 	rows := fetchChunksByIDs(ctx, tenantID, datasetIDs, corpusIDs)
 	for _, r := range rows {
 		if id, ok := r["id"].(string); ok {
+			if pages := registry.WikiPages(id); len(pages) > 0 {
+				r["wiki_pages"] = pages
+			}
+			if relations := registry.GraphRelations(id); len(relations) > 0 {
+				r["graph_relations"] = relations
+			}
 			byID[id] = r
 		}
 	}
@@ -192,7 +199,7 @@ func (s *ChatPipelineService) buildAgenticReference(ctx context.Context, tenantI
 	}
 	if len(resolved) == 0 {
 		logAgenticCitationBuild(ctx, registry, len(cited), 0, 0, byHandles, len(normalized))
-		return map[string]interface{}{}, normalized
+		return map[string]interface{}{}, thinking + normalized
 	}
 	ordered := make([]map[string]interface{}, 0, len(resolved))
 	for _, id := range resolved {
@@ -210,7 +217,7 @@ func (s *ChatPipelineService) buildAgenticReference(ctx context.Context, tenantI
 	return map[string]interface{}{
 		"chunks":   chunksFormat(ordered),
 		"doc_aggs": agenticDocAggs(ordered),
-	}, marked
+	}, thinking + marked
 }
 
 func logAgenticCitationBuild(ctx context.Context, registry *agentic_rag.EvidenceRegistry, cited, resolved, published int, byHandle bool, answerBytes int) {
@@ -242,6 +249,25 @@ func deduplicateAgenticCitations(answer string, chunks []map[string]interface{})
 			key := passage{name: name, text: content}
 			if position, ok := firstPosition[key]; ok {
 				positions[i] = position
+				pages, _ := chunk["wiki_pages"].([]agentic_rag.WikiReference)
+				if len(pages) > 0 {
+					previous, _ := unique[position]["wiki_pages"].([]agentic_rag.WikiReference)
+					for _, page := range pages {
+						if !slices.Contains(previous, page) {
+							previous = append(previous, page)
+						}
+					}
+					unique[position]["wiki_pages"] = previous
+				}
+				if relations, _ := chunk["graph_relations"].([]agentic_rag.GraphReference); len(relations) > 0 {
+					previous, _ := unique[position]["graph_relations"].([]agentic_rag.GraphReference)
+					for _, relation := range relations {
+						if !slices.Contains(previous, relation) {
+							previous = append(previous, relation)
+						}
+					}
+					unique[position]["graph_relations"] = previous
+				}
 				continue
 			}
 			firstPosition[key] = len(unique)
@@ -284,17 +310,19 @@ func deduplicateAgenticCitations(answer string, chunks []map[string]interface{})
 }
 
 // fetchChunksByIDs loads the cited chunks from the tenant's index, keeping the
-// engine row shape (chunk_id / content_with_weight / docnm_kwd / doc_id /
-// kb_id / img_id / position_int) so chunksFormat can normalize it. The index is
-// the chat's OWNING tenant's - the same scoping the agent's retrieval tools
-// use.
+// engine row shape so chunksFormat can normalize it. A shared dataset's
+// citations live in the dataset owner's index, just like its Wiki entries.
 func fetchChunksByIDs(ctx context.Context, tenantID string, datasetIDs, ids []string) []map[string]interface{} {
 	de := engine.Get()
 	if de == nil || len(ids) == 0 {
 		return nil
 	}
+	indexes := agentic_rag.IndexNamesFor(ctx, datasetIDs)
+	if len(indexes) == 0 {
+		indexes = []string{fmt.Sprintf("ragflow_%s", tenantID)}
+	}
 	req := &enginetypes.SearchRequest{
-		IndexNames:   []string{fmt.Sprintf("ragflow_%s", tenantID)},
+		IndexNames:   indexes,
 		KbIDs:        datasetIDs,
 		Filter:       map[string]interface{}{"id": ids},
 		SelectFields: []string{"content_with_weight", "docnm_kwd", "doc_id", "kb_id", "img_id", "position_int"},
@@ -303,6 +331,9 @@ func fetchChunksByIDs(ctx context.Context, tenantID string, datasetIDs, ids []st
 	res, err := de.Search(ctx, req)
 	if err != nil {
 		common.WarnCtx(ctx, "agentic citation chunk fetch failed", zap.Error(err))
+		return nil
+	}
+	if res == nil {
 		return nil
 	}
 	return res.Chunks

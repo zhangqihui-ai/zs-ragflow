@@ -17,6 +17,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -107,7 +108,7 @@ func TestRemoveMemberAuthCheck(t *testing.T) {
 	seedTenantMembership(t, db, "owner", "owner-user", "tenant-xyz", "owner")
 	s := &TenantService{userTenantDAO: dao.NewUserTenantDAO()}
 	ctx := permission.WithIdentity(t.Context(), "user-abc", "tenant-xyz")
-	code, err := s.RemoveMember(ctx, "tenant-xyz", "user-def")
+	code, err := s.RemoveMember(ctx, "tenant-xyz", "user-def", "")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -122,7 +123,7 @@ func TestRemoveMemberSelfAllowed(t *testing.T) {
 	seedTenantMembership(t, db, "member", "user-abc", "tenant-xyz", "normal")
 	s := &TenantService{userTenantDAO: dao.NewUserTenantDAO()}
 	ctx := permission.WithIdentity(t.Context(), "user-abc", "tenant-xyz")
-	code, err := s.RemoveMember(ctx, "tenant-xyz", "user-abc")
+	code, err := s.RemoveMember(ctx, "tenant-xyz", "user-abc", "")
 	if code != common.CodeSuccess {
 		t.Errorf("expected CodeSuccess, got %v: %v", code, err)
 	}
@@ -138,6 +139,68 @@ func TestRemoveMemberSelfAllowed(t *testing.T) {
 	}
 }
 
+func TestLeaveWorkspaceTransfersOnlyOwnPrivateDatasets(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	active := string(entity.StatusValid)
+	if err := db.Create(&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise, Status: &active}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"owner", "member", "recipient"} {
+		if err := db.Create(&entity.User{ID: id, Nickname: id, Email: id + "@example.test", Status: &active}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedTenantMembership(t, db, "team-owner", "owner", "team", TenantRoleOwner)
+	seedTenantMembership(t, db, "team-member", "member", "team", TenantRoleNormal)
+	seedTenantMembership(t, db, "team-recipient", "recipient", "team", TenantRoleNormal)
+	seedTenantMembership(t, db, "other-outsider", "outsider", "other", TenantRoleNormal)
+	datasets := []entity.Knowledgebase{
+		{ID: "private", Name: "Private", TenantID: "team", CreatedBy: "member", Permission: "me", Status: &active},
+		{ID: "shared", Name: "Shared", TenantID: "team", CreatedBy: "member", Permission: "team", Status: &active},
+		{ID: "elsewhere", Name: "Elsewhere", TenantID: "other", CreatedBy: "member", Permission: "me", Status: &active},
+		{ID: "someone-elses", Name: "Owner's", TenantID: "team", CreatedBy: "owner", Permission: "me", Status: &active},
+	}
+	if err := db.Create(&datasets).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := NewTenantService()
+	ctx := permission.WithIdentity(t.Context(), "member", "member")
+	outsider := permission.WithIdentity(t.Context(), "outsider", "other")
+	if _, err := svc.WorkspaceLeaveDetails(outsider, "team"); !errors.Is(err, permission.ErrMembershipNotFound) {
+		t.Fatalf("workspace leave details for non-member = %v, want membership error", err)
+	}
+	details, err := svc.WorkspaceLeaveDetails(ctx, "team")
+	if err != nil || details.PrivateDatasetCount != 1 || len(details.Recipients) != 2 {
+		t.Fatalf("leave details = %+v, %v", details, err)
+	}
+	for recipient, want := range map[string]common.ErrorCode{"": common.CodeConflict, "member": common.CodeBadRequest, "outsider": common.CodeBadRequest} {
+		if code, err := svc.RemoveMember(ctx, "team", "member", recipient); err == nil || code != want {
+			t.Fatalf("leave with recipient %q = %v, %v, want %v", recipient, code, err, want)
+		}
+	}
+	if code, err := svc.RemoveMember(ctx, "team", "member", "recipient"); err != nil || code != common.CodeSuccess {
+		t.Fatalf("transfer and leave = %v, %v", code, err)
+	}
+	for _, dataset := range datasets {
+		wantOwner := dataset.CreatedBy
+		if dataset.ID == "private" {
+			wantOwner = "recipient"
+		}
+		var saved entity.Knowledgebase
+		if err := db.Take(&saved, "id = ?", dataset.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if saved.CreatedBy != wantOwner || saved.Permission != dataset.Permission || saved.TenantID != dataset.TenantID {
+			t.Fatalf("dataset %q saved as %+v, want owner %q in %q with visibility %q", saved.ID, saved, wantOwner, dataset.TenantID, dataset.Permission)
+		}
+	}
+	var membership entity.UserTenant
+	if err := db.Take(&membership, "id = ?", "team-member").Error; err != nil || tenantMembershipStatus(membership.Status) != entity.TenantMembershipStatusLeft {
+		t.Fatalf("membership after handover = %+v, %v", membership, err)
+	}
+}
+
 func TestDeclineOwnTenantInviteAllowed(t *testing.T) {
 	db := setupTenantPermissionTestDB(t)
 	status := entity.TenantMembershipStatusInvited
@@ -146,7 +209,7 @@ func TestDeclineOwnTenantInviteAllowed(t *testing.T) {
 	}
 	s := &TenantService{userTenantDAO: dao.NewUserTenantDAO()}
 
-	code, err := s.RemoveMember(permission.WithIdentity(t.Context(), "invitee-user", "tenant-xyz"), "tenant-xyz", "invitee-user")
+	code, err := s.RemoveMember(permission.WithIdentity(t.Context(), "invitee-user", "tenant-xyz"), "tenant-xyz", "invitee-user", "")
 	if err != nil || code != common.CodeSuccess {
 		t.Fatalf("RemoveMember(invitation self-decline) = (%v, %v), want success", code, err)
 	}
@@ -164,7 +227,7 @@ func TestRemoveMemberCannotRemoveTenantOwner(t *testing.T) {
 	seedTenantMembership(t, db, "owner", "owner-user", "tenant-xyz", "owner")
 	s := &TenantService{userTenantDAO: dao.NewUserTenantDAO()}
 
-	code, err := s.RemoveMember(permission.WithIdentity(t.Context(), "owner-user", "tenant-xyz"), "tenant-xyz", "owner-user")
+	code, err := s.RemoveMember(permission.WithIdentity(t.Context(), "owner-user", "tenant-xyz"), "tenant-xyz", "owner-user", "")
 	if err == nil || code != common.CodeArgumentError {
 		t.Fatalf("RemoveMember(owner) = (%v, %v), want argument error", code, err)
 	}

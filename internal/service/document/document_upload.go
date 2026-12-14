@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"path/filepath"
@@ -31,22 +32,22 @@ import (
 //
 // Gaps vs Python (documented, not yet ported): thumbnail generation and
 // read_potential_broken_pdf repair.
-func (s *DocumentService) UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string) {
+func (s *DocumentService) UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string, error) {
 	userID := permission.UserIDFromContext(ctx)
 	if userID == "" {
-		return nil, []string{permission.ErrUnauthenticated.Error()}
+		return nil, nil, permission.ErrUnauthenticated
 	}
 	storageImpl := storage.GetStorageFactory().GetStorage()
 	if storageImpl == nil {
-		return nil, []string{"storage not initialized"}
+		return nil, nil, fmt.Errorf("storage not initialized")
 	}
 
 	// Resolve (and create if needed) the dataset's file-manager folder up front.
 	// Without the File / file2document linkage the document list (which inner-joins
 	// file2document + file) would never surface the uploaded files.
-	kbFolder, err := s.ensureKBFolder(ctx, kb, userID)
+	kbFolder, err := s.ensureKBFolder(ctx, kb, kb.TenantID)
 	if err != nil {
-		return nil, []string{err.Error()}
+		return nil, nil, err
 	}
 
 	// Merge parser_config override (allow-listed keys only) over the dataset config.
@@ -63,66 +64,97 @@ func (s *DocumentService) UploadLocalDocuments(ctx context.Context, kb *entity.K
 	var results []map[string]interface{}
 	var errMsgs []string
 
-	for _, fh := range files {
-		var blob []byte
-		blob, err = readFileHeaderBytes(fh)
+	var staged []string
+	var batchBytes int64
+	type uploadParser struct {
+		fileType  utility.FileType
+		selection *service.ParserSelection
+		config    entity.JSONMap
+	}
+	parsers := make([]uploadParser, len(files))
+	for i, file := range files {
+		if file == nil || file.Size < 0 || file.Size > math.MaxInt64-batchBytes {
+			return nil, nil, common.NewCodedError(common.CodeBadRequest, "上传文件大小无效。")
+		}
+		batchBytes += file.Size
+		fileType := utility.FilenameType(file.Filename)
+		selection, config := resolveDocumentParser(ctx, kb, file.Filename, fileType, merged)
+		parsers[i] = uploadParser{fileType, selection, config}
+	}
+	err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tenant, err := dao.LockActiveWorkspace(ctx, tx, kb.TenantID)
 		if err != nil {
-			errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
-			continue
+			return err
 		}
-
-		filename, err := common.UniqueFileName(fh.Filename, common.NameLimit255, func(candidate string) (bool, error) {
-			return s.documentDAO.NameExistsInKB(ctx, dao.DB, kb.ID, candidate)
-		})
-		if err != nil {
-			errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
-			continue
+		if err := dao.CheckWorkspaceStorage(ctx, tx, tenant, batchBytes); err != nil {
+			return err
 		}
-
-		filetype := utility.FilenameType(filename)
-		if filetype == utility.FileTypeOTHER {
-			errMsgs = append(errMsgs, fh.Filename+": This type of file has not been supported yet!")
-			continue
-		}
-
-		var location string
-		for attempt := 0; ; attempt++ {
-			location = storageObjectPath(safeParent, filename, attempt)
-			if !storageImpl.ObjExist(ctx, kb.ID, location) {
-				break
+		for i, fh := range files {
+			var blob []byte
+			blob, err = readFileHeaderBytes(fh)
+			if err != nil {
+				errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
+				continue
 			}
-		}
-		if err = storageImpl.Put(ctx, kb.ID, location, blob); err != nil {
-			errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
-			continue
+
+			if int64(len(blob)) != fh.Size {
+				return common.NewCodedError(common.CodeBadRequest, "上传文件大小与请求不一致。")
+			}
+			filename, err := common.UniqueFileName(fh.Filename, common.NameLimit255, func(candidate string) (bool, error) {
+				return s.documentDAO.NameExistsInKB(ctx, tx, kb.ID, candidate)
+			})
+			if err != nil {
+				errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
+				continue
+			}
+
+			parser := parsers[i]
+			filetype := parser.fileType
+			if filetype == utility.FileTypeOTHER {
+				errMsgs = append(errMsgs, fh.Filename+": This type of file has not been supported yet!")
+				continue
+			}
+
+			var location string
+			for attempt := 0; ; attempt++ {
+				location = storageObjectPath(safeParent, filename, attempt)
+				if !storageImpl.ObjExist(ctx, kb.ID, location) {
+					break
+				}
+			}
+			if err = storageImpl.Put(ctx, kb.ID, location, blob); err != nil {
+				errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
+				continue
+			}
+
+			doc := s.newDatasetDocument(kb, userID, filename, location, string(filetype), parser.selection, parser.config, "local", int64(len(blob)), blob)
+			if err = tx.Transaction(func(fileTx *gorm.DB) error {
+				if err := s.insertDocument(ctx, fileTx, doc); err != nil {
+					return err
+				}
+				return s.addFileFromKB(ctx, fileTx, doc, kbFolder.ID, kb.TenantID)
+			}); err != nil {
+				if rmErr := removeObjectBestEffort(ctx, storageImpl, kb.ID, location); rmErr != nil {
+					common.Warn(fmt.Sprintf("upload rollback: failed to remove orphaned blob %s/%s: %v", kb.ID, location, rmErr))
+				}
+				errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
+				continue
+			}
+			staged = append(staged, location)
+			results = append(results, docToRawMap(doc))
 		}
 
-		selection, parserConfig := resolveDocumentParser(ctx, kb, filename, filetype, merged)
-		doc := s.newDatasetDocument(kb, userID, filename, location, string(filetype), selection, parserConfig, "local", int64(len(blob)), blob)
-		if err = s.InsertDocument(ctx, doc); err != nil {
-			// Roll back the orphaned blob so a failed insert doesn't leak storage.
-			rmErr := removeObjectBestEffort(ctx, storageImpl, kb.ID, location)
-			if rmErr != nil {
+		return nil
+	})
+	if err != nil {
+		for _, location := range staged {
+			if rmErr := removeObjectBestEffort(ctx, storageImpl, kb.ID, location); rmErr != nil {
 				common.Warn(fmt.Sprintf("upload rollback: failed to remove orphaned blob %s/%s: %v", kb.ID, location, rmErr))
 			}
-			errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
-			continue
 		}
-		if err = s.addFileFromKB(ctx, doc, kbFolder.ID, kb.TenantID); err != nil {
-			// Linkage failed: roll back the document row and blob so the partial
-			// state doesn't leave an invisible (unlisted) document behind.
-			err = s.rollbackAddFileFromKBError(ctx, doc, kb.ID, err)
-			rmErr := removeObjectBestEffort(ctx, storageImpl, kb.ID, location)
-			if rmErr != nil {
-				common.Warn(fmt.Sprintf("UploadLocalDocuments: failed to remove blob %s/%s: %v", kb.ID, location, rmErr))
-			}
-			errMsgs = append(errMsgs, fh.Filename+": "+err.Error())
-			continue
-		}
-		results = append(results, docToRawMap(doc))
+		return nil, nil, err
 	}
-
-	return results, errMsgs
+	return results, errMsgs, nil
 }
 
 // storageObjectPath builds the persisted object key for an upload. Display
@@ -161,7 +193,7 @@ func (s *DocumentService) UploadEmptyDocument(ctx context.Context, kb *entity.Kn
 	if err = s.InsertDocument(ctx, doc); err != nil {
 		return nil, common.CodeServerError, err
 	}
-	if err = s.addFileFromKB(ctx, doc, kbFolder.ID, kb.TenantID); err != nil {
+	if err = s.addFileFromKB(ctx, dao.DB, doc, kbFolder.ID, kb.TenantID); err != nil {
 		return nil, common.CodeServerError, s.rollbackAddFileFromKBError(ctx, doc, kb.ID, err)
 	}
 	return docToRawMap(doc), common.CodeSuccess, nil
@@ -227,8 +259,8 @@ func (s *DocumentService) newAFileFromKB(ctx context.Context, db *gorm.DB, tenan
 // addFileFromKB links a document into the file manager: a File row under the
 // dataset folder plus a file2document mapping. Mirrors Python
 // FileService.add_file_from_kb (idempotent on the document mapping).
-func (s *DocumentService) addFileFromKB(ctx context.Context, doc *entity.Document, kbFolderID, tenantID string) error {
-	if existing, err := s.file2DocumentDAO.GetByDocumentID(ctx, dao.DB, doc.ID); err == nil && len(existing) > 0 {
+func (s *DocumentService) addFileFromKB(ctx context.Context, db *gorm.DB, doc *entity.Document, kbFolderID, tenantID string) error {
+	if existing, err := s.file2DocumentDAO.GetByDocumentID(ctx, db, doc.ID); err == nil && len(existing) > 0 {
 		return nil
 	}
 	name := ""
@@ -252,16 +284,16 @@ func (s *DocumentService) addFileFromKB(ctx context.Context, doc *entity.Documen
 		Location:   &loc,
 		SourceType: string(entity.FileSourceKnowledgebase),
 	}
-	if err := s.fileDAO.Create(ctx, dao.DB, file); err != nil {
+	if err := s.fileDAO.Create(ctx, db, file); err != nil {
 		return err
 	}
 	docID := doc.ID
-	if err := s.file2DocumentDAO.Create(ctx, dao.DB, &entity.File2Document{
+	if err := s.file2DocumentDAO.Create(ctx, db, &entity.File2Document{
 		ID:         common.GenerateToken(),
 		FileID:     &fileID,
 		DocumentID: &docID,
 	}); err != nil {
-		_ = s.fileDAO.Delete(ctx, dao.DB, fileID)
+		_ = s.fileDAO.Delete(ctx, db, fileID)
 		return err
 	}
 	return nil
@@ -327,7 +359,7 @@ func (s *DocumentService) UploadWebDocument(ctx context.Context, kb *entity.Know
 		}
 		return nil, common.CodeServerError, err
 	}
-	if err = s.addFileFromKB(ctx, doc, kbFolder.ID, kb.TenantID); err != nil {
+	if err = s.addFileFromKB(ctx, dao.DB, doc, kbFolder.ID, kb.TenantID); err != nil {
 		err = s.rollbackAddFileFromKBError(ctx, doc, kb.ID, err)
 		rmErr := removeObjectBestEffort(ctx, storageImpl, kb.ID, location)
 		if rmErr != nil {

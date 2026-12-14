@@ -373,11 +373,11 @@ func (f *fakeDocumentService) GetDocumentMetadataByIDs(ctx context.Context, kbID
 	f.metadataByIDsDocIDs = append([]string(nil), docIDs...)
 	return f.metadataByIDsResult, f.metadataByIDsErr
 }
-func (f *fakeDocumentService) UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string) {
+func (f *fakeDocumentService) UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string, error) {
 	f.uploadLocalKB = kb
 	f.uploadLocalPath = parentPath
 	f.uploadOverride = parserConfigOverride
-	return f.uploadLocalData, f.uploadLocalErrs
+	return f.uploadLocalData, f.uploadLocalErrs, nil
 }
 func (f *fakeDocumentService) UploadWebDocument(ctx context.Context, kb *entity.Knowledgebase, name, url string) (map[string]interface{}, common.ErrorCode, error) {
 	return nil, common.CodeServerError, fmt.Errorf("not implemented")

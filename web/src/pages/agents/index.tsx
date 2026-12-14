@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { CardContainer } from '@/components/card-container';
 import { EmptyCardType } from '@/components/empty/constant';
 import { EmptyAppCard } from '@/components/empty/empty';
@@ -38,6 +39,7 @@ import { useRenameAgent } from './use-rename-agent';
 import { useShowPrivilegeDialog } from '@/ee/pages/agents/use-show-privilege-dialog';
 
 export default function Agents() {
+  const viewer = useWorkspaceReadOnly();
   const {
     searchUrl,
     setSearchUrl,
@@ -158,7 +160,7 @@ export default function Agents() {
     [deleteGroup],
   );
 
-  const isCreate = searchUrl.get('isCreate') === 'true';
+  const isCreate = !viewer && searchUrl.get('isCreate') === 'true';
 
   useEffect(() => {
     if (isCreate) {

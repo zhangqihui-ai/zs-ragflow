@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 /*
  *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
  *
@@ -44,6 +45,7 @@ export function CompilationTemplateGroupEditor({
   onCancel,
   cancelText,
 }: CompilationTemplateGroupEditorProps) {
+  const viewer = useWorkspaceReadOnly();
   const { t } = useTranslation();
   const { form, kindOptions, builtins, onSubmit, isLoading } =
     useEditNextCompilationTemplateGroup({ id, onSuccess });
@@ -70,29 +72,40 @@ export function CompilationTemplateGroupEditor({
 
   return (
     <Form {...form}>
-      <form className="flex-1 min-h-0 flex flex-col" onSubmit={handleSubmit}>
-        <TemplateConfiguration
-          form={form}
-          builtins={builtins}
-          kindOptions={kindOptions}
-          selectedTemplateIndex={SelectedTemplateIndex}
-        >
-          {isArtifacts && (
-            <BlueprintSection
-              form={form}
-              selectedTemplateIndex={SelectedTemplateIndex}
-              builtins={builtins}
-            />
-          )}
-        </TemplateConfiguration>
+      <form
+        className="flex-1 min-h-0 flex flex-col"
+        onSubmit={viewer ? (event) => event.preventDefault() : handleSubmit}
+      >
+        <fieldset className="contents" disabled={viewer}>
+          <TemplateConfiguration
+            form={form}
+            builtins={builtins}
+            kindOptions={kindOptions}
+            selectedTemplateIndex={SelectedTemplateIndex}
+          >
+            {isArtifacts && (
+              <BlueprintSection
+                form={form}
+                selectedTemplateIndex={SelectedTemplateIndex}
+                builtins={builtins}
+              />
+            )}
+          </TemplateConfiguration>
+        </fieldset>
 
         <footer className="shrink-0 px-5 py-4 border-t border-border-button flex items-center justify-end gap-5">
           <Button type="button" variant="outline" onClick={onCancel}>
             {cancelText}
           </Button>
-          <Button data-creation-action={!id} type="submit" loading={isLoading}>
-            {t('common.save')}
-          </Button>
+          {!viewer && (
+            <Button
+              data-creation-action={!id}
+              type="submit"
+              loading={isLoading}
+            >
+              {t('common.save')}
+            </Button>
+          )}
         </footer>
       </form>
     </Form>

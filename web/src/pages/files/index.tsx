@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { BulkOperateBar } from '@/components/bulk-operate-bar';
 import { FileUploadDialog } from '@/components/file-upload-dialog';
 import ListFilterBar from '@/components/list-filter-bar';
@@ -35,6 +36,7 @@ import {
 import { useHandleUploadFile } from './use-upload-file';
 
 export default function Files() {
+  const viewer = useWorkspaceReadOnly();
   const { t } = useTranslation();
   const {
     fileUploadVisible,
@@ -136,26 +138,28 @@ export default function Files() {
           showFilter={false}
           icon={'file'}
         >
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button data-creation-action>
-                <LucidePlus />
-                {t('knowledgeDetails.addFile')}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-56">
-              <DropdownMenuItem onClick={showFileUploadModal}>
-                {t('fileManager.uploadFile')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={showFolderCreateModal}>
-                {t('fileManager.newFolder')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {!viewer && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button data-creation-action>
+                  <LucidePlus />
+                  {t('knowledgeDetails.addFile')}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-56">
+                <DropdownMenuItem onClick={showFileUploadModal}>
+                  {t('fileManager.uploadFile')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={showFolderCreateModal}>
+                  {t('fileManager.newFolder')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </ListFilterBar>
 
-        {!rowSelectionIsEmpty && (
+        {!viewer && !rowSelectionIsEmpty && (
           <BulkOperateBar className="mt-4" list={list} count={selectedCount} />
         )}
       </header>

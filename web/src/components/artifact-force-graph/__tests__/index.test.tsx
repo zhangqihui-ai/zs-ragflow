@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { getKnowledgeGraphNodeLabel } from '@/components/structure-graph/use-knowledge-graph-node-style';
 
@@ -6,11 +6,12 @@ import ArtifactForceGraph from '..';
 
 const mockGraphRender = jest.fn();
 const mockZoomToFit = jest.fn();
+const mockZoom = jest.fn(() => 1);
 
 jest.mock('react-force-graph-2d', () => {
   const ReactLib = jest.requireActual<typeof import('react')>('react');
   const MockForceGraph = ReactLib.forwardRef<
-    { zoomToFit: typeof mockZoomToFit },
+    { zoomToFit: typeof mockZoomToFit; zoom: typeof mockZoom },
     {
       graphData: { nodes: Array<{ description?: string }> };
       nodeLabel: (node: { description?: string }) => string;
@@ -18,7 +19,10 @@ jest.mock('react-force-graph-2d', () => {
   >((props, ref) => {
     const { graphData, nodeLabel } = props;
     mockGraphRender(props);
-    ReactLib.useImperativeHandle(ref, () => ({ zoomToFit: mockZoomToFit }));
+    ReactLib.useImperativeHandle(ref, () => ({
+      zoomToFit: mockZoomToFit,
+      zoom: mockZoom,
+    }));
     const label = nodeLabel(graphData.nodes[0]);
     if (!label) return null;
 
@@ -154,4 +158,269 @@ describe('ArtifactForceGraph node tooltip', () => {
     expect(restored.nodeColor(a)).toBe('#4e79a7');
     expect(restored.nodeColor(c)).toBe('#4e79a733');
   });
+});
+
+it('groups parallel and opposite edges while keeping the underlying relations', () => {
+  const entities = ['关胜', '宋江', '梁山泊'].map((name) => ({
+    slug: name,
+    name,
+    aliases: [],
+    description: '',
+    type: '',
+    weight: 1,
+  }));
+  const relations = [
+    { from: '关胜', to: '宋江', type: 'part_of', source_chunk_ids: ['a'] },
+    { from: '宋江', to: '关胜', type: 'part_of', source_chunk_ids: ['b'] },
+    { from: '关胜', to: '梁山泊', type: 'located_in', source_chunk_ids: ['c'] },
+    { from: '关胜', to: '梁山泊', type: 'part_of', source_chunk_ids: ['d'] },
+  ];
+  const onConnectionClick = jest.fn();
+  const data = { entities, relations };
+  const { rerender } = render(
+    <ArtifactForceGraph data={data} onConnectionClick={onConnectionClick} />,
+  );
+  const overview = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(overview.linkCanvasObject).toBeUndefined();
+  expect(overview.onLinkClick).toBeUndefined();
+
+  rerender(
+    <ArtifactForceGraph
+      data={data}
+      highlightNodeId="关胜"
+      onConnectionClick={onConnectionClick}
+    />,
+  );
+  const focused = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(focused.linkCanvasObjectMode()).toBe('after');
+  expect(focused.graphData.links).toHaveLength(2);
+  const [song, liangshan] = focused.graphData.links;
+  expect(song.connection.bidirectional).toBe(true);
+  expect(liangshan.connection.bidirectional).toBe(false);
+  expect(focused.linkWidth(song)).toBe(1);
+  expect(focused.linkLabel(song)).toContain('↔');
+  expect(focused.linkLabel(liangshan)).not.toContain('located_in');
+  for (const [link, expectedArrows] of [
+    [song, 2],
+    [liangshan, 1],
+  ]) {
+    const ctx = {
+      lineWidth: 0,
+      save: jest.fn(),
+      restore: jest.fn(),
+      beginPath: jest.fn(),
+      moveTo: jest.fn(),
+      lineTo: jest.fn(),
+      stroke: jest.fn(),
+    };
+    link.source = { x: 0, y: 0 };
+    link.target = { x: 100, y: 0 };
+    focused.linkCanvasObject(link, ctx, 8);
+    expect(ctx.moveTo).toHaveBeenCalledTimes(expectedArrows);
+    expect(ctx.lineWidth).toBe(1 / 8);
+  }
+  focused.onLinkClick(liangshan);
+  expect(onConnectionClick).toHaveBeenCalledWith(
+    expect.objectContaining({ relations: relations.slice(2) }),
+  );
+});
+
+it('combines legend filters and restores the full graph when the last type is cleared', () => {
+  const entities = [
+    { slug: 'guan', type: 'person' },
+    { slug: 'song', type: ' PERSON ' },
+    { slug: 'horse', type: 'product' },
+  ].map((node) => ({
+    ...node,
+    name: node.slug,
+    aliases: [],
+    description: '',
+    weight: 1,
+  }));
+  render(
+    <ArtifactForceGraph
+      data={{
+        entities,
+        relations: [
+          { from: 'guan', to: 'song' },
+          { from: 'guan', to: 'horse' },
+        ],
+      }}
+      highlightNodeId="guan"
+      showEntityLegend
+      onConnectionClick={jest.fn()}
+    />,
+  );
+  expect(screen.getAllByRole('button')).toHaveLength(2);
+  expect(
+    screen.getByText('knowledgeCompilation.graphNeighborhoodCount'),
+  ).toBeInTheDocument();
+
+  const product = screen.getByRole('button', {
+    name: 'knowledgeCompilation.graphEntityTypes.product',
+  });
+  const person = screen.getByRole('button', {
+    name: 'knowledgeCompilation.graphEntityTypes.person',
+  });
+  fireEvent.click(product);
+  expect(product).toHaveAttribute('aria-pressed', 'true');
+  expect(person).toHaveClass('opacity-55');
+  const props = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(
+    props.graphData.nodes
+      .filter(props.nodeVisibility)
+      .map((node: { id: string }) => node.id),
+  ).toEqual(['guan', 'horse']);
+  expect(props.graphData.links.filter(props.linkVisibility)).toHaveLength(1);
+
+  fireEvent.click(person);
+  expect(person).toHaveAttribute('aria-pressed', 'true');
+  expect(product).toHaveAttribute('aria-pressed', 'true');
+  const combined = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(combined.graphData.nodes.filter(combined.nodeVisibility)).toHaveLength(
+    3,
+  );
+  expect(combined.graphData.links.filter(combined.linkVisibility)).toHaveLength(
+    2,
+  );
+  fireEvent.click(product);
+  expect(product).toHaveAttribute('aria-pressed', 'false');
+  expect(product).toHaveClass('opacity-55');
+  expect(person).toHaveAttribute('aria-pressed', 'true');
+  const remaining = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(
+    remaining.graphData.links.filter(remaining.linkVisibility),
+  ).toHaveLength(1);
+  fireEvent.click(person);
+  expect(product).not.toHaveClass('opacity-55');
+  expect(mockGraphRender.mock.calls.at(-1)?.[0].nodeVisibility).toBeUndefined();
+});
+
+it('draws reciprocal Wiki links once and keeps pages with equal bare slugs separate', () => {
+  const entities = [
+    'entity/system/source',
+    'entity/org/target',
+    'concept/target',
+  ].map((id) => ({
+    graph_id: id,
+    page_type: id.split('/')[0],
+    slug: id.slice(id.indexOf('/') + 1),
+    name: id,
+    aliases: [],
+    description: '',
+    type: '',
+    weight: 1,
+  }));
+  const relations = [
+    {
+      from: 'source',
+      to: 'target',
+      from_id: 'entity/system/source',
+      to_id: 'entity/org/target',
+    },
+    {
+      from: 'target',
+      to: 'source',
+      from_id: 'entity/org/target',
+      to_id: 'entity/system/source',
+    },
+    {
+      from: 'target',
+      to: 'source',
+      from_id: 'concept/target',
+      to_id: 'entity/system/source',
+    },
+  ];
+  const onConnectionClick = jest.fn();
+  const { rerender } = render(
+    <ArtifactForceGraph
+      data={{ entities, relations }}
+      getNodeId={(node) => node.graph_id ?? node.slug}
+      highlightNodeId="entity/system/source"
+      showLinkDirections
+      showEntityLegend
+      legendKind="wikiPage"
+      onConnectionClick={onConnectionClick}
+    />,
+  );
+  const props = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(props.graphData.links).toHaveLength(2);
+  const [mutual, incoming] = props.graphData.links;
+  expect(mutual.target).toBe('entity/org/target');
+  expect(mutual.connection.bidirectional).toBe(true);
+  expect(incoming.source).toBe('concept/target');
+  expect(incoming.connection.bidirectional).toBe(false);
+  expect(props.linkCanvasObject).toBeDefined();
+  const directionButton = (direction: string) =>
+    screen.getByText(`knowledgeCompilation.wikiGraphDirection.${direction}`);
+  expect(directionButton('all')).toHaveTextContent('(3)');
+  expect(directionButton('in')).toHaveTextContent('(2)');
+  expect(directionButton('out')).toHaveTextContent('(1)');
+  fireEvent.click(
+    screen.getByText('knowledgeCompilation.wikiGraphDirection.in'),
+  );
+  const incomingOnly = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(
+    incomingOnly.graphData.links.filter(incomingOnly.linkVisibility),
+  ).toHaveLength(2);
+  incomingOnly.onLinkClick(mutual);
+  expect(onConnectionClick).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      from: 'entity/org/target',
+      to: 'entity/system/source',
+      bidirectional: false,
+    }),
+  );
+  fireEvent.click(
+    screen.getByText('knowledgeCompilation.wikiGraphDirection.out'),
+  );
+  const outgoingOnly = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(
+    outgoingOnly.graphData.links.filter(outgoingOnly.linkVisibility),
+  ).toEqual([mutual]);
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'knowledgeCompilation.wikiGraphPageTypes.concept',
+    }),
+  );
+  const noMatch = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(noMatch.graphData.links.filter(noMatch.linkVisibility)).toEqual([]);
+  expect(directionButton('all')).toHaveTextContent('(1)');
+  expect(directionButton('in')).toHaveTextContent('(1)');
+  expect(directionButton('out')).toHaveTextContent('(0)');
+  fireEvent.click(
+    screen.getByText('knowledgeCompilation.wikiGraphDirection.in'),
+  );
+  const filtered = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(filtered.graphData.links.filter(filtered.linkVisibility)).toEqual([
+    incoming,
+  ]);
+  filtered.onLinkClick(incoming);
+  expect(onConnectionClick).toHaveBeenCalledWith(incoming.connection);
+
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'knowledgeCompilation.graphEntityTypes.org',
+    }),
+  );
+  const combined = mockGraphRender.mock.calls.at(-1)?.[0];
+  expect(combined.graphData.links.filter(combined.linkVisibility)).toEqual([
+    mutual,
+    incoming,
+  ]);
+  expect(directionButton('all')).toHaveTextContent('(3)');
+  expect(directionButton('in')).toHaveTextContent('(2)');
+  expect(directionButton('out')).toHaveTextContent('(1)');
+
+  rerender(
+    <ArtifactForceGraph
+      data={{ entities, relations }}
+      getNodeId={(node) => node.graph_id ?? node.slug}
+      legendKind="wikiPage"
+      onConnectionClick={onConnectionClick}
+    />,
+  );
+  const overview = mockGraphRender.mock.calls.at(-1)?.[0];
+  overview.onLinkClick(overview.graphData.links[0]);
+  expect(onConnectionClick).toHaveBeenLastCalledWith(mutual.connection);
 });

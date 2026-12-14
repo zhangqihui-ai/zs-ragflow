@@ -10,6 +10,8 @@ import (
 
 	"gorm.io/gorm"
 	"ragflow/internal/dao"
+	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 )
 
 type dashboardPoint struct {
@@ -31,8 +33,26 @@ type dashboardFileType struct {
 	Count int64  `json:"count"`
 }
 
+type modelSeries struct {
+	Kind      string        `json:"kind"`
+	Estimated int64         `json:"estimated"`
+	Model     string        `json:"model"`
+	Provider  string        `json:"provider"`
+	Daily     []tokenBucket `json:"daily"`
+}
+type tokenBucket struct {
+	Calls      int64 `json:"calls"`
+	APIReplies int64 `json:"api_replies"`
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	Total      int64 `json:"total"`
+}
+
 // DashboardResponse contains tenant-scoped inventory and saved chat-message statistics.
 type DashboardResponse struct {
+	Chats              int64               `json:"chats"`
+	ModelUsage         []*modelSeries      `json:"model_usage"`
+	PeriodMissingUsage int64               `json:"period_missing_usage"`
 	KnowledgeBases     int64               `json:"knowledge_bases"`
 	Documents          int64               `json:"documents"`
 	Conversations      int64               `json:"conversations"`
@@ -53,7 +73,7 @@ type DashboardResponse struct {
 }
 
 // GetDashboard reads saved UI/API chat messages; agent conversations are excluded.
-// Embedding history is not persisted by the OSS backend, so its series is null.
+// Embedding calls come from hourly workspace usage records.
 func (s *StatsService) GetDashboard(ctx context.Context, period string) (*DashboardResponse, error) {
 	tenantID, err := requireCurrentTenantID(ctx)
 	if err != nil {
@@ -84,7 +104,7 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 	}
 	start := end.Add(-time.Duration(count-1) * step)
 	dailyStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -29)
-	r := &DashboardResponse{Trend: make([]dashboardPoint, count), Daily: make([]dashboardPoint, 30), Assistants: []dashboardRank{}, Recall: []dashboardRank{}, FileTypes: []dashboardFileType{}, UpdatedAt: now}
+	r := &DashboardResponse{ModelUsage: []*modelSeries{}, Trend: make([]dashboardPoint, count), Daily: make([]dashboardPoint, 30), Assistants: []dashboardRank{}, Recall: []dashboardRank{}, FileTypes: []dashboardFileType{}, UpdatedAt: now}
 	for i := range r.Trend {
 		r.Trend[i].Time = start.Add(time.Duration(i) * step).Format(time.RFC3339)
 	}
@@ -92,14 +112,20 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 		r.Daily[i].Time = dailyStart.AddDate(0, 0, i).Format(time.RFC3339)
 	}
 	db = db.WithContext(ctx)
-	var kbs []struct{ ID, Name string }
-	if err := db.Table("knowledgebase").Select("id, name").Where("tenant_id = ? AND status = ?", tenantID, "1").Scan(&kbs).Error; err != nil {
+	viewer := permission.UserIDFromContext(ctx)
+	if err := db.Table("dialog").Where("tenant_id = ? AND status = ?", tenantID, "1").Count(&r.Chats).Error; err != nil {
+		return nil, err
+	}
+	var kbs []struct{ ID, Name, CreatedBy, Permission string }
+	if err := db.Table("knowledgebase").Select("id, name, created_by, permission").Where("tenant_id = ? AND status = ?", tenantID, "1").Scan(&kbs).Error; err != nil {
 		return nil, err
 	}
 	r.KnowledgeBases = int64(len(kbs))
 	kbNames := map[string]string{}
 	for _, kb := range kbs {
-		kbNames[kb.ID] = kb.Name
+		if kb.Permission == string(entity.TenantPermissionTeam) || (viewer != "" && kb.CreatedBy == viewer) {
+			kbNames[kb.ID] = kb.Name
+		}
 	}
 	docs := func() *gorm.DB {
 		return db.Table("document AS doc").Joins("JOIN knowledgebase AS kb ON kb.id = doc.kb_id").Where("kb.tenant_id = ? AND kb.status = ? AND doc.status = ?", tenantID, "1", "1")
@@ -112,6 +138,14 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 	r.StorageBytes = inventory.Bytes
 	if err := docs().Select("LOWER(CASE WHEN doc.suffix = '' THEN doc.type ELSE doc.suffix END) AS name, COUNT(*) AS count").Group("LOWER(CASE WHEN doc.suffix = '' THEN doc.type ELSE doc.suffix END)").Order("count DESC").Scan(&r.FileTypes).Error; err != nil {
 		return nil, err
+	}
+	series := map[[2]string]*modelSeries{}
+	bucketFor := func(model, provider string, index int) *tokenBucket {
+		key := [2]string{model, provider}
+		if series[key] == nil {
+			series[key] = &modelSeries{Kind: "chat", Model: model, Provider: provider, Daily: make([]tokenBucket, count)}
+		}
+		return &series[key].Daily[index]
 	}
 	assistantCounts := map[string]dashboardRank{}
 	recalls := map[string]int64{}
@@ -138,17 +172,17 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 			return nil, err
 		}
 		r.Messages += n
-		rows, err := messages().Where("m.role = ?", "assistant").Select("d.id, d.name, m.created_at, c.create_time, m.usage, m.reference, m.position").Rows()
+		rows, err := messages().Where("m.role = ?", "assistant").Select("d.id, d.name, d.user_id, d.permission, m.created_at, c.create_time, m.usage, m.reference, m.position").Rows()
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var row struct {
-				ID, Name         string
-				CreatedAt        *float64
-				CreateTime       *int64
-				Usage, Reference []byte
-				Position         int
+				ID, Name, UserID, Permission string
+				CreatedAt                    *float64
+				CreateTime                   *int64
+				Usage, Reference             []byte
+				Position                     int
 			}
 			if err = db.ScanRows(rows, &row); err != nil {
 				rows.Close()
@@ -188,12 +222,36 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 					p.Total += total
 					p.Unclassified += total - input - output
 					r.PeriodTokens += total
+					if !hasUsage {
+						r.PeriodMissingUsage++
+					}
+					parts := dashboardModels(row.Usage, tokenBucket{Input: input, Output: output, Total: total})
+					for _, part := range parts {
+						b := bucketFor(part.Model, part.Provider, index)
+						b.Calls++
+						b.Input += int64(part.PromptTokens)
+						b.Output += int64(part.CompletionTokens)
+						b.Total += int64(part.TotalTokens)
+					}
+					// A saved API reply counts once, even if several models contributed.
+					if source.api {
+						model, provider := parts[0].Model, parts[0].Provider
+						for _, part := range parts[1:] {
+							if model != part.Model || provider != part.Provider {
+								model, provider = "", ""
+								break
+							}
+						}
+						bucketFor(model, provider, index).APIReplies++
+					}
 				}
-				a := assistantCounts[row.ID]
-				a.ID = row.ID
-				a.Name = row.Name
-				a.Count++
-				assistantCounts[row.ID] = a
+				if row.Permission == string(entity.TenantPermissionTeam) || (viewer != "" && row.UserID == viewer) {
+					a := assistantCounts[row.ID]
+					a.ID = row.ID
+					a.Name = row.Name
+					a.Count++
+					assistantCounts[row.ID] = a
+				}
 				for id := range dashboardReferenceIDs(row.Reference) {
 					if _, ok := kbNames[id]; ok {
 						recalls[id]++
@@ -216,6 +274,22 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 			return nil, err
 		}
 	}
+	if err := r.addEmbeddingUsage(db, tenantID, start, dailyStart, now, step); err != nil {
+		return nil, err
+	}
+	for _, m := range series {
+		r.ModelUsage = append(r.ModelUsage, m)
+	}
+	sort.Slice(r.ModelUsage, func(i, j int) bool {
+		a, b := r.ModelUsage[i], r.ModelUsage[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		if a.Model == b.Model {
+			return a.Provider < b.Provider
+		}
+		return a.Model < b.Model
+	})
 	for _, a := range assistantCounts {
 		r.Assistants = append(r.Assistants, a)
 	}
@@ -237,6 +311,34 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 	r.Assistants = sortRank(r.Assistants)
 	r.Recall = sortRank(r.Recall)
 	return r, nil
+}
+
+// Only trust a per-call breakdown that reconciles with the saved turn.
+func dashboardModels(raw []byte, sum tokenBucket) []ChatTurnUsage {
+	var usage ChatTurnUsage
+	if json.Unmarshal(raw, &usage) != nil {
+		usage = ChatTurnUsage{}
+	}
+	if len(usage.Models) > 0 {
+		var parts tokenBucket
+		for _, call := range usage.Models {
+			if call.PromptTokens < 0 || call.CompletionTokens < 0 || call.TotalTokens < call.PromptTokens+call.CompletionTokens {
+				parts.Total = -1
+				break
+			}
+			parts.Input += int64(call.PromptTokens)
+			parts.Output += int64(call.CompletionTokens)
+			parts.Total += int64(call.TotalTokens)
+		}
+		if parts == sum {
+			return usage.Models
+		}
+		usage.Model = ""
+	}
+	if usage.Model == "" {
+		usage.Provider = ""
+	}
+	return []ChatTurnUsage{{Model: usage.Model, Provider: usage.Provider, PromptTokens: int(sum.Input), CompletionTokens: int(sum.Output), TotalTokens: int(sum.Total)}}
 }
 
 func dashboardUsage(raw []byte) (input, output, total int64, known bool) {

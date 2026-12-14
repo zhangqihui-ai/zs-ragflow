@@ -160,6 +160,7 @@ export function useDatasetTableColumns({
           const id = row.original.id;
           return (
             <Switch
+              disabled={datasetEditButtonDisabled}
               checked={row.getValue('status') === '1'}
               onCheckedChange={(e) => {
                 setDocumentStatus({
@@ -192,6 +193,7 @@ export function useDatasetTableColumns({
             }
             return true;
           }).length;
+          if (datasetEditButtonDisabled) return <span>{length} fields</span>;
           return (
             <Button
               variant="static"

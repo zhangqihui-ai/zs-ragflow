@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import {
   ConfirmDeleteDialog,
   ConfirmDeleteDialogNode,
@@ -125,6 +126,7 @@ export function MemoryTable({
   pagination,
   setPagination,
 }: MemoryTableProps) {
+  const viewer = useWorkspaceReadOnly();
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     [],
@@ -263,7 +265,7 @@ export function MemoryTable({
         cell: ({ row }) => (
           <StatusSwitch
             row={row}
-            disabled={disabledRowFunc(row)}
+            disabled={viewer || disabledRowFunc(row)}
             onUpdate={handleClickUpdateMessageState}
           />
         ),
@@ -317,22 +319,29 @@ export function MemoryTable({
             >
               <TextSelect />
             </Button>
-            <Button
-              variant={'delete'}
-              disabled={disabledRowFunc(row)}
-              className="bg-transparent"
-              aria-label="Edit"
-              onClick={() => {
-                handleClickDeleteMessage(row.original);
-              }}
-            >
-              <Eraser />
-            </Button>
+            {!viewer && (
+              <Button
+                variant={'delete'}
+                disabled={disabledRowFunc(row)}
+                className="bg-transparent"
+                aria-label="Edit"
+                onClick={() => {
+                  handleClickDeleteMessage(row.original);
+                }}
+              >
+                <Eraser />
+              </Button>
+            )}
           </div>
         ),
       },
     ],
-    [handleClickDeleteMessage],
+    [
+      handleClickDeleteMessage,
+      handleClickUpdateMessageState,
+      handleClickMessageContentDialog,
+      viewer,
+    ],
   );
 
   const currentPagination = useMemo(() => {

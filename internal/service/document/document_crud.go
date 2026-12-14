@@ -362,32 +362,47 @@ func (s *DocumentService) RemoveDocumentKeepFile(ctx context.Context, docID stri
 // updates dataset/document counters on insert. The document's ID and timestamps
 // are populated by the caller / model hooks before insertion.
 func (s *DocumentService) InsertDocument(ctx context.Context, doc *entity.Document) error {
+	kb, err := s.kbDAO.GetByID(ctx, dao.DB, doc.KbID)
+	if err != nil {
+		return err
+	}
+	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tenant, err := dao.LockActiveWorkspace(ctx, tx, kb.TenantID)
+		if err != nil {
+			return err
+		}
+		if err := dao.CheckWorkspaceStorage(ctx, tx, tenant, doc.Size); err != nil {
+			return err
+		}
+		return s.insertDocument(ctx, tx, doc)
+	})
+}
+
+func (s *DocumentService) insertDocument(ctx context.Context, tx *gorm.DB, doc *entity.Document) error {
 	if doc.UserID == "" {
 		doc.UserID = doc.CreatedBy
 	}
-	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(doc).Error; err != nil {
-			return fmt.Errorf("failed to create document: %w", err)
-		}
-		// Guard the counter bump with RowsAffected: documents.kb_id has no DB-level
-		// FK, so Create can succeed against a non-existent KB and the Update would
-		// then report a nil error with 0 rows touched, silently desyncing doc_num.
-		// Roll the whole transaction back in that case (mirrors the counter checks
-		// in deleteDocRecordWithCounters).
-		result := tx.Model(&entity.Knowledgebase{}).
-			Where("id = ?", doc.KbID).
-			Update("doc_num", gorm.Expr("doc_num + 1"))
-		if result.Error != nil {
-			return fmt.Errorf("failed to increment doc_num for KB %s: %w", doc.KbID, result.Error)
-		}
-		if result.RowsAffected == 0 {
-			return fmt.Errorf("knowledgebase %s not found", doc.KbID)
-		}
-		if err := grantDocumentOwnerEE(ctx, tx, doc); err != nil {
-			return fmt.Errorf("grant document owner: %w", err)
-		}
-		return nil
-	})
+	if err := tx.Create(doc).Error; err != nil {
+		return fmt.Errorf("failed to create document: %w", err)
+	}
+	// Guard the counter bump with RowsAffected: documents.kb_id has no DB-level
+	// FK, so Create can succeed against a non-existent KB and the Update would
+	// then report a nil error with 0 rows touched, silently desyncing doc_num.
+	// Roll the whole transaction back in that case (mirrors the counter checks
+	// in deleteDocRecordWithCounters).
+	result := tx.Model(&entity.Knowledgebase{}).
+		Where("id = ? AND status = ?", doc.KbID, string(entity.StatusValid)).
+		Update("doc_num", gorm.Expr("doc_num + 1"))
+	if result.Error != nil {
+		return fmt.Errorf("failed to increment doc_num for KB %s: %w", doc.KbID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("knowledgebase %s not found", doc.KbID)
+	}
+	if err := grantDocumentOwnerEE(ctx, tx, doc); err != nil {
+		return fmt.Errorf("grant document owner: %w", err)
+	}
+	return nil
 }
 
 // UniqueDocumentName returns a non-colliding document name within the dataset,

@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { CardContainer } from '@/components/card-container';
 import { EmptyCardType } from '@/components/empty/constant';
 import { EmptyAppCard } from '@/components/empty/empty';
@@ -21,6 +22,7 @@ import { useEditChat } from './hooks/use-edit-chat';
 import { useShowPrivilegeDialog } from '@/ee/pages/next-chats/use-show-privilege-dialog';
 
 export default function ChatList() {
+  const viewer = useWorkspaceReadOnly();
   const {
     data,
     setPagination,
@@ -64,7 +66,7 @@ export default function ChatList() {
   }, [showCreateChatModal]);
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const isCreate = searchParams.get('isCreate') === 'true';
+  const isCreate = !viewer && searchParams.get('isCreate') === 'true';
   useEffect(() => {
     if (isCreate) {
       handleShowCreateModal();

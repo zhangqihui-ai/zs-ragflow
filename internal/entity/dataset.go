@@ -274,6 +274,7 @@ type KnowledgebaseListItem struct {
 	Description            *string `json:"description"`
 	TenantID               string  `json:"tenant_id"`
 	CreatedBy              string  `json:"created_by"`
+	CreatorNickname        string  `json:"creator_nickname,omitempty"`
 	Permission             string  `json:"permission"`
 	DocNum                 int64   `json:"doc_num"`
 	TokenNum               int64   `json:"token_num"`

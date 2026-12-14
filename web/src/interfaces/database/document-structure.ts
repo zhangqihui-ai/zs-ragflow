@@ -43,6 +43,8 @@ export interface IStructureGraphRelation {
   from: string;
   to: string;
   type?: string;
+  source_chunk_ids?: string[];
+  source_doc_ids?: string[];
 }
 
 export interface IStructureGraphTemplate {

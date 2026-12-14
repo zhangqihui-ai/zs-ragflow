@@ -2,6 +2,9 @@ package types
 
 import "strings"
 
+// WikiDocumentSummaryType identifies a document-only Wiki compilation row.
+const WikiDocumentSummaryType = "wiki_document_summary"
+
 // CanonicalCompilationKind returns the persisted knowledge compilation kind.
 func CanonicalCompilationKind(kind string) string {
 	kind = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(kind), "-", "_"))

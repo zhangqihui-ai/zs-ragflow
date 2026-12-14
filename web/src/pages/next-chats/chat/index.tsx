@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChatEvaluationButton } from '@/ee/pages/next-chats/chat/evaluation-button';
@@ -47,6 +48,7 @@ export default function Chat() {
     currentConversation.id === conversationId ? currentConversation : undefined;
   const currentConversationName =
     selectedSession?.name || loadedSession?.name || t('chat.newConversation');
+  const viewer = useWorkspaceReadOnly();
   const readOnly = !!(
     selectedSession?.external_mcp || loadedSession?.external_mcp
   );
@@ -72,7 +74,7 @@ export default function Chat() {
     };
   }, [conversationId, isNew, fetchSessionManually]);
 
-  if (isDebugMode && !readOnly) {
+  if (!viewer && isDebugMode && !readOnly) {
     return (
       <section
         className="pt-5 pb-14 h-[100vh] flex flex-col"
@@ -125,18 +127,20 @@ export default function Chat() {
                 >
                   <CardTitle className="flex justify-between items-center text-base gap-2">
                     <div className="truncate">{currentConversationName}</div>
-                    <div className="flex gap-4 items-center">
-                      <ChatEvaluationButton />
-                      <Button
-                        variant="ghost"
-                        onClick={switchDebugMode}
-                        disabled={readOnly}
-                        data-testid="chat-detail-multimodel-toggle"
-                      >
-                        <LucideArrowUpRight />
-                        {t('chat.multipleModels')}
-                      </Button>
-                    </div>
+                    {!viewer && (
+                      <div className="flex gap-4 items-center">
+                        <ChatEvaluationButton />
+                        <Button
+                          variant="ghost"
+                          onClick={switchDebugMode}
+                          disabled={readOnly}
+                          data-testid="chat-detail-multimodel-toggle"
+                        >
+                          <LucideArrowUpRight />
+                          {t('chat.multipleModels')}
+                        </Button>
+                      </div>
+                    )}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="flex-1 p-0 min-h-0">
@@ -147,7 +151,7 @@ export default function Chat() {
                 </CardContent>
               </Card>
 
-              <ChatSettings hasSingleChatBox={hasSingleChatBox}></ChatSettings>
+              {!viewer && <ChatSettings hasSingleChatBox={hasSingleChatBox} />}
             </CardContent>
           </Card>
         </article>

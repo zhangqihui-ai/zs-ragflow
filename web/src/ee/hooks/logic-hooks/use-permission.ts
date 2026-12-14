@@ -1,12 +1,9 @@
-/**
- * Enterprise permission seam. The enterprise build overlays this file with
- * role-based gating; open source has no edit restrictions.
- */
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 
 export function useDatasetEditButtonDisabled() {
-  return false;
+  return useWorkspaceReadOnly();
 }
 
 export function useDatasetManageButtonDisabled() {
-  return false;
+  return useWorkspaceReadOnly();
 }

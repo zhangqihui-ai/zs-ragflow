@@ -61,7 +61,7 @@ const methods = {
     method: 'get',
   },
   getAgenticRagConfig: {
-    url: getAgenticRagConfig,
+    url: ({ chatId }: { chatId: string }) => getAgenticRagConfig(chatId),
     method: 'get',
   },
   updateChat: {

@@ -28,6 +28,8 @@ interface ChatBasicSettingProps {
   hideName?: boolean;
   collapseOpen?: boolean;
   onCollapseOpenChange?: (open: boolean) => void;
+  chatTenantId: string;
+  teamChat: boolean;
 }
 
 export default function ChatBasicSetting({
@@ -35,6 +37,8 @@ export default function ChatBasicSetting({
   hideName = false,
   collapseOpen,
   onCollapseOpenChange,
+  chatTenantId,
+  teamChat,
 }: ChatBasicSettingProps) {
   const { t, i18n } = useTranslation();
   const { id: chatId } = useParams();
@@ -150,7 +154,23 @@ export default function ChatBasicSetting({
           </FormItem>
         )}
       />
-      <KnowledgeBaseFormField name={datasetField}></KnowledgeBaseFormField>
+      <KnowledgeBaseFormField
+        name={datasetField}
+        emptyDatasetHint={t('chat.datasetNoSearchableChunks', {
+          defaultValue: 'No searchable chunks yet. Available after parsing.',
+        })}
+        workspaceScope={{
+          tenantId: chatTenantId,
+          sharedOnly: teamChat,
+          unavailableHint: teamChat
+            ? t('chat.datasetOutsideChatTeam', {
+                defaultValue: 'Select a knowledge base shared with this team.',
+              })
+            : t('chat.datasetOutsideChatWorkspace', {
+                defaultValue: 'Select a knowledge base in this workspace.',
+              }),
+        }}
+      />
     </div>
   );
 }

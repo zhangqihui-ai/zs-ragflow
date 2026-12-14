@@ -1531,6 +1531,37 @@ func TestBuildSessionPayload_EmptyCollectionsEncodeAsEmptyArrays(t *testing.T) {
 	}
 }
 
+func TestBuildSessionPayloadPreservesWikiReferences(t *testing.T) {
+	const pages = `[{"dataset_id":"kb-1","page_id":"wiki-1","page_type":"entity","slug":"rag-platform","title":"RAG 平台","document_id":"doc-1"}]`
+	session := &entity.ChatSession{
+		Message: json.RawMessage(`[{"role":"assistant","content":"[ID:chunk-1]","reference":{"chunks":[{"id":"chunk-1","content":"Original source","wiki_pages":` + pages + `},{"id":"chunk-2"}]}}]`),
+	}
+	payload := (&ChatSessionService{}).buildSessionPayload(session, nil, false, dao.ConversationHistoryOptions{IncludeReference: true})
+	ref := payload.Messages[0]["reference"].(map[string]interface{})
+	chunks := ref["chunks"].([]FormattedChunk)
+	if len(chunks) != 2 || chunks[0].ID != "chunk-1" || chunks[0].Content != "Original source" {
+		t.Fatalf("chunks=%#v", chunks)
+	}
+	body, err := json.Marshal(chunks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	var got, want interface{}
+	if err := json.Unmarshal(fields["wiki_pages"], &got); err != nil {
+		t.Fatalf("decode Wiki pages: %v", err)
+	}
+	if err := json.Unmarshal([]byte(pages), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) || chunks[1].WikiPages != nil {
+		t.Fatalf("unexpected Wiki pages: first=%#v second=%#v", got, chunks[1].WikiPages)
+	}
+}
+
 func TestParseCollections_ReturnEmptySlicesForMissingOrNull(t *testing.T) {
 	messageInputs := []json.RawMessage{
 		nil,

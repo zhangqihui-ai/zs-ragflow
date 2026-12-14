@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 /*
  *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
  *
@@ -32,6 +33,7 @@ export function DocumentDownloadButton({
   downloadInfo,
   className,
 }: DocumentDownloadButtonProps) {
+  const viewer = useWorkspaceReadOnly();
   const handleDownload = useCallback(async () => {
     try {
       const ext =
@@ -91,14 +93,16 @@ export function DocumentDownloadButton({
         </div>
         <div className="text-xs text-muted-foreground">{getDocumentType()}</div>
       </div>
-      <Button
-        onClick={handleDownload}
-        size="sm"
-        className="flex items-center gap-2"
-      >
-        <Download className="w-4 h-4" />
-        Download
-      </Button>
+      {!viewer && (
+        <Button
+          onClick={handleDownload}
+          size="sm"
+          className="flex items-center gap-2"
+        >
+          <Download className="w-4 h-4" />
+          Download
+        </Button>
+      )}
     </div>
   );
 }

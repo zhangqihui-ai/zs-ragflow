@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 /*
  *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
  *
@@ -29,6 +30,7 @@ import { SearchSetting } from './search-setting';
 import SearchingPage from './searching';
 
 export default function SearchPage() {
+  const viewer = useWorkspaceReadOnly();
   const [isSearching, setIsSearching] = useState(false);
   const { data: SearchData } = useFetchSearchDetail();
 
@@ -78,7 +80,7 @@ export default function SearchPage() {
             </div>
           )}
         </div>
-        {openSetting && (
+        {!viewer && openSetting && (
           <SearchSetting
             open={openSetting}
             setOpen={setOpenSetting}
@@ -88,13 +90,15 @@ export default function SearchPage() {
         )}
       </div>
 
-      <Button
-        variant="transparent"
-        className="bg-bg-card ml-5 shrink-0"
-        onClick={() => setOpenSetting(!openSetting)}
-      >
-        <Settings className="text-text-secondary" />
-      </Button>
+      {!viewer && (
+        <Button
+          variant="transparent"
+          className="bg-bg-card ml-5 shrink-0"
+          onClick={() => setOpenSetting(!openSetting)}
+        >
+          <Settings className="text-text-secondary" />
+        </Button>
+      )}
     </section>
   );
 }

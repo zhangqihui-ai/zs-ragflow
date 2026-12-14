@@ -1,4 +1,8 @@
 import {
+  groupGraphRelations,
+  type GraphConnection,
+} from '@/components/artifact-force-graph/connections';
+import {
   SelectWithSearch,
   SelectWithSearchFlagOptionType,
 } from '@/components/originui/select-with-search';
@@ -25,6 +29,7 @@ import { StructureKind, ViewMode, ViewModeGenerateTypeMap } from './constants';
 import { useRunEndEffect } from './hooks/use-run-end-effect';
 import CompilationEmptyState from './empty-state';
 import { CompilationLoadingCard } from './loading-card';
+import { GraphConnectionDetails } from './graph-connection-details';
 
 interface DatasetStructureViewProps {
   kind: StructureKind;
@@ -35,8 +40,11 @@ export function DatasetStructureView({ kind }: DatasetStructureViewProps) {
   const queryClient = useQueryClient();
   const knowledgeBaseId = useKnowledgeBaseId();
   const [graphKeywords, setGraphKeywords] = useState('');
-  const [selectedNodeId, setSelectedNodeId] = useState('');
-  const { data, loading } = useFetchDatasetStructureGraph(kind, graphKeywords);
+  const [selectedConnectionId, setSelectedConnectionId] = useState('');
+  const { data, loading, isPlaceholderData } = useFetchDatasetStructureGraph(
+    kind,
+    graphKeywords,
+  );
   const template = data?.templates?.[0];
 
   const generateType = ViewModeGenerateTypeMap[kind];
@@ -47,7 +55,7 @@ export function DatasetStructureView({ kind }: DatasetStructureViewProps) {
     queryClient.invalidateQueries({
       queryKey: DatasetStructureKeys.kind(knowledgeBaseId, kind),
     });
-  }, [knowledgeBaseId, kind]);
+  }, [queryClient, knowledgeBaseId, kind]);
 
   useRunEndEffect(structureStatus, handleRunEnd);
 
@@ -67,19 +75,74 @@ export function DatasetStructureView({ kind }: DatasetStructureViewProps) {
   // Only refill the select when the selected entity is still in the current
   // graph data, to avoid showing raw text with no matching option
   const selectedEntityName =
-    selectedNodeId &&
-    (template?.entities ?? []).some(
-      (entity) => getEntityDisplayName(entity) === selectedNodeId,
-    )
-      ? selectedNodeId
+    kind === ViewMode.Graph && !isPlaceholderData && graphKeywords
+      ? findEntityDisplayNameByKeyword(template?.entities ?? [], graphKeywords)
       : '';
+
+  const entityNames = useMemo(
+    () =>
+      new Map(
+        (template?.entities ?? []).map((entity) => [
+          entity.id ?? entity.name ?? '',
+          getEntityDisplayName(entity),
+        ]),
+      ),
+    [template?.entities],
+  );
+  const focusedEntityId =
+    (template?.entities ?? []).find(
+      (entity) => getEntityDisplayName(entity) === selectedEntityName,
+    )?.id ?? selectedEntityName;
+  const neighborConnections = useMemo(() => {
+    const neighbors = new Map<string, GraphConnection>();
+    if (!focusedEntityId) return neighbors;
+    for (const connection of groupGraphRelations(template?.relations ?? [])) {
+      const { from, to } = connection;
+      if (from !== focusedEntityId && to !== focusedEntityId) continue;
+      const neighbor = from === focusedEntityId ? to : from;
+      if (entityNames.has(neighbor)) neighbors.set(neighbor, connection);
+    }
+    return neighbors;
+  }, [entityNames, focusedEntityId, template?.relations]);
+  const neighborOptions = useMemo(
+    () =>
+      (template?.entities ?? [])
+        .filter((entity) =>
+          neighborConnections.has(entity.id ?? entity.name ?? ''),
+        )
+        .map((entity) => ({
+          label: getEntityDisplayName(entity),
+          value: entity.id ?? entity.name ?? '',
+          keywords: [getEntityDisplayName(entity), ...(entity.aliases ?? [])],
+        })),
+    [neighborConnections, template?.entities],
+  );
+  const selectedNeighbor = neighborOptions.find(
+    ({ value }) => neighborConnections.get(value)?.id === selectedConnectionId,
+  )?.value;
+  const selectedConnection = selectedNeighbor
+    ? neighborConnections.get(selectedNeighbor)
+    : undefined;
 
   const handleSelectEntity = useCallback((name: string) => {
     // Picking an option behaves like an Enter search: refetch the server-side
     // keyword subgraph for that entity and keep the node highlighted.
-    setSelectedNodeId(name);
     setGraphKeywords(name);
+    setSelectedConnectionId('');
   }, []);
+
+  const handleCloseConnection = useCallback(() => {
+    setSelectedConnectionId('');
+  }, []);
+  const handleConnectionClick = useCallback((connection: GraphConnection) => {
+    setSelectedConnectionId(connection.id);
+  }, []);
+  const handleSelectNeighbor = useCallback(
+    (id: string) => {
+      setSelectedConnectionId(neighborConnections.get(id)?.id ?? '');
+    },
+    [neighborConnections],
+  );
 
   const handleNoMatchEnter = useCallback(
     (keywords: string) => {
@@ -94,8 +157,7 @@ export function DatasetStructureView({ kind }: DatasetStructureViewProps) {
         handleSelectEntity(entityName);
         return;
       }
-      setGraphKeywords(keywords);
-      setSelectedNodeId('');
+      handleSelectEntity(keywords);
     },
     [template?.entities, handleSelectEntity],
   );
@@ -110,7 +172,19 @@ export function DatasetStructureView({ kind }: DatasetStructureViewProps) {
 
   return (
     <Card className="flex-1 min-h-0 overflow-hidden flex border-border-button rounded-xl flex-col">
-      <div className="flex justify-between gap-4 px-4 pt-4">
+      <div className="flex flex-wrap justify-end gap-2 px-4 pt-4">
+        {!!neighborOptions.length && (
+          <SelectWithSearch
+            options={neighborOptions}
+            value={selectedNeighbor ?? ''}
+            onChange={handleSelectNeighbor}
+            placeholder={t('knowledgeCompilation.searchRelatedEntity')}
+            allowClear
+            alwaysShowSearch
+            triggerClassName="w-64 max-w-full"
+            testId="graph-related-entity"
+          />
+        )}
         {kind === ViewMode.Graph && (
           <SelectWithSearch
             options={entityOptions}
@@ -119,18 +193,35 @@ export function DatasetStructureView({ kind }: DatasetStructureViewProps) {
             placeholder={t('knowledgeCompilation.searchEntity')}
             allowClear
             alwaysShowSearch
-            triggerClassName="ml-auto w-96 max-w-full"
+            triggerClassName="w-96 max-w-full"
             onNoMatchEnter={handleNoMatchEnter}
             disableAutoSelectOnEnter
           />
         )}
       </div>
-      <RepresentationRenderer
-        template={template}
-        highlightNodeId={selectedEntityName || null}
-        totalEntities={data?.total_entities}
-        returnedEntities={data?.returned_entities}
-      />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <RepresentationRenderer
+          template={template}
+          highlightNodeId={selectedEntityName || null}
+          onGraphEntitySelect={handleSelectEntity}
+          onGraphConnectionClick={handleConnectionClick}
+          selectedGraphConnectionId={selectedConnection?.id}
+          onClearGraphConnection={
+            selectedConnection ? handleCloseConnection : undefined
+          }
+          totalEntities={data?.total_entities}
+          returnedEntities={data?.returned_entities}
+        />
+        {selectedConnection && (
+          <GraphConnectionDetails
+            key={selectedConnection.id}
+            datasetId={knowledgeBaseId}
+            connection={selectedConnection}
+            entityNames={entityNames}
+            onClose={handleCloseConnection}
+          />
+        )}
+      </div>
     </Card>
   );
 }

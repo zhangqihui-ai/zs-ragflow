@@ -29,10 +29,19 @@ import (
 
 // WorkspaceTeam is a team available to the signed-in user.
 type WorkspaceTeam struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	WorkspaceType string `json:"workspace_type"`
-	Role          string `json:"role"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	WorkspaceType     string `json:"workspace_type"`
+	Role              string `json:"role"`
+	DepartmentName    string `json:"department_name,omitempty"`
+	Description       string `json:"description,omitempty"`
+	CreateTime        *int64 `json:"create_time,omitempty"`
+	StorageQuotaBytes int64  `json:"storage_quota_bytes,omitempty"`
+	StorageUsedBytes  int64  `json:"storage_used_bytes"`
+	MemberCount       int64  `json:"member_count"`
+	PendingCount      int64  `json:"pending_count,omitempty"`
+	RequestedCount    int64  `json:"requested_count,omitempty"`
+	DatasetCount      int64  `json:"dataset_count"`
 }
 
 // WorkspaceTeams lists the user's active teams and identifies the current team.
@@ -51,8 +60,9 @@ func (s *UserService) WorkspaceTeams(ctx context.Context) (string, []WorkspaceTe
 func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, error) {
 	var candidates []WorkspaceTeam
 	if err := db.WithContext(ctx).Model(&entity.Tenant{}).
-		Select("tenant.id, tenant.name, tenant.workspace_type, user_tenant.role").
+		Select("tenant.id, tenant.name, tenant.workspace_type, tenant.description, tenant.create_time, tenant.storage_quota_bytes, user_tenant.role, COALESCE(workspace_department.name, '') AS department_name").
 		Joins("JOIN user_tenant ON user_tenant.tenant_id = tenant.id").
+		Joins("LEFT JOIN workspace_department ON workspace_department.id = user_tenant.workspace_department_id AND workspace_department.tenant_id = tenant.id AND tenant.workspace_type = ?", entity.WorkspaceEnterprise).
 		Where("tenant.status = ? AND user_tenant.user_id = ? AND user_tenant.status = ?",
 			string(entity.StatusValid), permission.UserIDFromContext(ctx), entity.TenantMembershipStatusJoined).
 		Order("tenant.name, tenant.id").
@@ -61,6 +71,7 @@ func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, erro
 	}
 	checker := permission.NewDatabaseChecker(db)
 	teams := make([]WorkspaceTeam, 0, len(candidates))
+	ids := make([]string, 0, len(candidates))
 	for _, team := range candidates {
 		err := checker.CheckTenant(ctx, team.ID, permission.TenantMember)
 		if errors.Is(err, permission.ErrMembershipNotFound) {
@@ -73,6 +84,47 @@ func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, erro
 			team.WorkspaceType = entity.WorkspacePersonal
 		}
 		teams = append(teams, team)
+		ids = append(ids, team.ID)
+	}
+	if len(ids) == 0 {
+		return teams, nil
+	}
+	var counts []struct {
+		TenantID, Status string
+		Total            int64
+	}
+	if err := db.WithContext(ctx).Model(&entity.UserTenant{}).Select("tenant_id, status, count(*) AS total").
+		Where("tenant_id IN ? AND status IN ?", ids, []string{entity.TenantMembershipStatusJoined, entity.TenantMembershipStatusInvited, entity.TenantMembershipStatusRequested}).
+		Group("tenant_id, status").Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	byTeam := make(map[string]*WorkspaceTeam, len(teams))
+	for i := range teams {
+		byTeam[teams[i].ID] = &teams[i]
+	}
+	for _, count := range counts {
+		team := byTeam[count.TenantID]
+		if count.Status == entity.TenantMembershipStatusJoined {
+			team.MemberCount = count.Total
+		} else if team.Role == TenantRoleOwner || team.Role == TenantRoleAdmin {
+			if count.Status == entity.TenantMembershipStatusInvited {
+				team.PendingCount = count.Total
+			} else {
+				team.RequestedCount = count.Total
+			}
+		}
+	}
+	usage, err := dao.ListWorkspaceStorage(ctx, db, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]dao.WorkspaceStorage, len(usage))
+	for _, row := range usage {
+		byID[row.TenantID] = row
+	}
+	for i := range teams {
+		row := byID[teams[i].ID]
+		teams[i].StorageUsedBytes, teams[i].DatasetCount = row.UsedBytes, row.DatasetCount
 	}
 	return teams, nil
 }
@@ -83,14 +135,20 @@ func (s *UserService) CheckWorkspaceTeam(ctx context.Context, tenantID string) e
 }
 
 func checkWorkspaceTeam(ctx context.Context, db *gorm.DB, tenantID string) error {
-	if err := permission.NewDatabaseChecker(db).CheckTenant(ctx, tenantID, permission.TenantMember); err != nil {
-		return err
-	}
-	_, err := dao.NewTenantDAO().GetByID(ctx, db, tenantID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return permission.ErrMembershipNotFound
-	}
+	_, err := workspaceRole(ctx, db, permission.UserIDFromContext(ctx), tenantID)
 	return err
+}
+
+func workspaceRole(ctx context.Context, db *gorm.DB, userID, tenantID string) (permission.TenantRole, error) {
+	role, err := permission.WorkspaceRole(ctx, db, userID, tenantID)
+	if err != nil {
+		return "", err
+	}
+	_, err = dao.NewTenantDAO().GetByID(ctx, db, tenantID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", permission.ErrMembershipNotFound
+	}
+	return role, err
 }
 
 func requireCurrentTenantID(ctx context.Context) (string, error) {

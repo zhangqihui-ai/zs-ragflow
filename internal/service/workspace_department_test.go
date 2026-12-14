@@ -61,34 +61,34 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	if err := permission.NewDatabaseChecker(db).CheckResource(member, pipeline, permission.OperationUpdate); err != nil {
 		t.Fatalf("member cannot edit shared pipeline before assignment: %v", err)
 	}
-	department, err := svc.SaveWorkspaceDepartment(owner, "team", "", " Engineering ")
+	department, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: " Engineering "})
 	if err != nil || department.Name != "Engineering" {
 		t.Fatalf("create department: %+v, %v", department, err)
 	}
-	foreign, err := svc.SaveWorkspaceDepartment(other, "other", "", "Engineering")
+	foreign, err := svc.SaveWorkspaceDepartment(other, "other", "", DepartmentInput{Name: "Engineering"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", "engineering"); err == nil {
+	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "engineering"}); err == nil {
 		t.Fatal("accepted duplicate department")
 	}
-	if _, err := svc.SaveWorkspaceDepartment(member, "team", "", "Operations"); err == nil {
+	if _, err := svc.SaveWorkspaceDepartment(member, "team", "", DepartmentInput{Name: "Operations"}); err == nil {
 		t.Fatal("ordinary member created a department")
 	}
 	if _, err := svc.ListWorkspaceDepartments(invitee, "team"); err == nil {
 		t.Fatal("invitee listed departments")
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, "team", &foreign.ID, []string{"member"}); err == nil {
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &foreign.ID, []string{"member"}, nil); err == nil {
 		t.Fatal("assigned a department from another workspace")
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, "team", &department.ID, []string{"member", "invitee"}); err == nil {
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &department.ID, []string{"member", "invitee"}, nil); err == nil {
 		t.Fatal("accepted a batch containing a pending invitation")
 	}
-	rows, total, err := svc.ListWorkspaceMembers(member, "team", "", "unassigned", 1, 1)
+	rows, total, err := svc.ListWorkspaceMembers(member, "team", WorkspaceMemberFilter{Keywords: "", DepartmentID: "unassigned", Status: joined}, 1, 1)
 	if err != nil || total != 2 || len(rows) != 1 {
 		t.Fatalf("unassigned members page = %+v, %d, %v", rows, total, err)
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, "team", &department.ID, []string{"owner", "member"}); err != nil {
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &department.ID, []string{"owner", "member"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := permission.NewDatabaseChecker(db).CheckResource(member, pipeline, permission.OperationUpdate); err != nil {
@@ -98,34 +98,103 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	if err != nil || departments.MemberCount != 2 || len(departments.Departments) != 1 || departments.Departments[0].MemberCount != 2 {
 		t.Fatalf("department counts = %+v, %v", departments, err)
 	}
-	rows, total, err = svc.ListWorkspaceMembers(member, "team", "member@", department.ID, 1, 20)
+	rows, total, err = svc.ListWorkspaceMembers(member, "team", WorkspaceMemberFilter{Keywords: "member@", DepartmentID: department.ID}, 1, 20)
 	if err != nil || total != 1 || len(rows) != 1 || rows[0].UserID != "member" || rows[0].DepartmentID == nil || *rows[0].DepartmentID != department.ID || rows[0].Role != "normal" {
 		t.Fatalf("filtered members = %+v, %d, %v", rows, total, err)
 	}
 	if err := svc.DeleteWorkspaceDepartment(owner, "team", department.ID); err == nil {
 		t.Fatal("deleted a populated department")
 	}
-	if teamDepartment, err := svc.SaveWorkspaceDepartment(owner, "team", department.ID, "Platform"); err != nil || teamDepartment.Name != "Platform" {
+	if teamDepartment, err := svc.SaveWorkspaceDepartment(owner, "team", department.ID, DepartmentInput{Name: "Platform"}); err != nil || teamDepartment.Name != "Platform" {
 		t.Fatalf("rename department: %+v, %v", teamDepartment, err)
 	}
-	if code, err := svc.RemoveMember(owner, "team", "member"); err != nil || code != common.CodeSuccess {
+	child, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Child", ParentID: &department.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Grandchild", ParentID: &child.ID}); err == nil {
+		t.Fatal("allowed third level")
+	}
+	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Foreign", ParentID: &foreign.ID}); err == nil {
+		t.Fatal("allowed foreign parent")
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &child.ID, []string{"member"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{DepartmentID: department.ID, Role: "normal", Status: joined}, 1, 20)
+	if err != nil || total != 1 || rows[0].UserID != "member" {
+		t.Fatalf("parent filter: %v %v", total, err)
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &child.ID, []string{"owner"}, []string{"member"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteWorkspaceDepartment(owner, "team", department.ID); err == nil {
+		t.Fatal("deleted parent")
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &department.ID, []string{"owner"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.Knowledgebase{ID: "private", TenantID: "team", CreatedBy: "member", Permission: "me", Status: &joined}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, err := svc.RemoveMember(owner, "team", "member", ""); err == nil || code != common.CodeConflict {
+		t.Fatal("removed private dataset owner")
+	}
+	if err := db.Where("id = ?", "private").Delete(&entity.Knowledgebase{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, err := svc.RemoveMember(owner, "team", "member", ""); err != nil || code != common.CodeSuccess {
 		t.Fatalf("remove member: %v, %v", code, err)
 	}
 	var membership entity.UserTenant
 	if err := db.Where("id = ?", "member-team").Take(&membership).Error; err != nil || membership.WorkspaceDepartmentID != nil {
 		t.Fatalf("removed membership retained its department: %+v, %v", membership, err)
 	}
-	if _, code, err := svc.AddMember(owner, "team", &AddMemberRequest{Email: "member@example.test"}); err != nil || code != common.CodeSuccess {
+	if _, code, err := svc.AddMember(owner, "team", &AddMemberRequest{Email: "member@example.test", Role: TenantRoleViewer, DepartmentID: &child.ID}); err != nil || code != common.CodeSuccess {
 		t.Fatalf("invite former member: %v, %v", code, err)
+	}
+	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{Status: entity.TenantMembershipStatusInvited, DepartmentID: child.ID}, 1, 20)
+	if err != nil || total != 1 || rows[0].JoinedAt != nil {
+		t.Fatalf("filtered invite: %+v, %d, %v", rows, total, err)
 	}
 	if code, err := svc.AcceptInvite(member, "team"); err != nil || code != common.CodeSuccess {
 		t.Fatalf("former member rejoins: %v, %v", code, err)
 	}
-	rows, total, err = svc.ListWorkspaceMembers(owner, "team", "member@", "unassigned", 1, 20)
-	if err != nil || total != 1 || len(rows) != 1 || rows[0].DepartmentID != nil {
-		t.Fatalf("rejoined member should be unassigned: %+v, %d, %v", rows, total, err)
+	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{Keywords: "member@", DepartmentID: child.ID}, 1, 20)
+	if err != nil || total != 1 || len(rows) != 1 || rows[0].Role != TenantRoleViewer || rows[0].JoinedAt == nil || rows[0].DepartmentID == nil || *rows[0].DepartmentID != child.ID {
+		t.Fatalf("rejoined member should have invited department: %+v, %d, %v", rows, total, err)
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, "team", nil, []string{"owner"}); err != nil {
+	if err := permission.NewDatabaseChecker(db).CheckResource(member, pipeline, permission.OperationUpdate); err == nil {
+		t.Fatal("viewer edited pipeline")
+	}
+	if err := permission.NewDatabaseChecker(db).CheckResource(member, pipeline, permission.OperationRead); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetWorkspaceMemberRole(member, "team", "member", "admin"); err == nil {
+		t.Fatal("viewer self promoted")
+	}
+	if err := svc.SetWorkspaceMemberRole(owner, "team", "member", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetWorkspaceMemberRole(member, "team", "member", "viewer"); err == nil {
+		t.Fatal("admin changed administrator role")
+	}
+	if _, _, err := svc.AddMember(member, "team", &AddMemberRequest{Email: "invitee@example.test", Role: "admin"}); err == nil {
+		t.Fatal("admin invited administrator")
+	}
+	if err := svc.SetWorkspaceMemberRole(owner, "team", "member", "editor"); err != nil {
+		t.Fatal(err)
+	}
+	if err := permission.NewDatabaseChecker(db).CheckResource(member, pipeline, permission.OperationUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", nil, []string{"member"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteWorkspaceDepartment(owner, "team", child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", nil, []string{"owner"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.DeleteWorkspaceDepartment(owner, "team", department.ID); err != nil {

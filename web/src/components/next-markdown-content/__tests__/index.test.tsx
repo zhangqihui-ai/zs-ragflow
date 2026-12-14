@@ -7,6 +7,43 @@ import {
 } from '@testing-library/react';
 
 import MarkdownContent from '..';
+import { useFetchArtifactPage } from '@/hooks/use-knowledge-request';
+import { getArtifactsStructure } from '@/services/knowledge-service';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+// Load the real preview synchronously because Jest's CommonJS transform leaves dynamic imports intact.
+jest.mock('react', () => ({
+  ...jest.requireActual('react'),
+  lazy: (load: () => Promise<unknown>) =>
+    load.toString().includes('graph-citation-preview')
+      ? jest.requireActual('@/components/graph-citation-preview').default
+      : jest.requireActual('@/components/wiki-citation-preview').default,
+}));
+
+jest.mock('@/services/knowledge-service', () => ({
+  getArtifactsStructure: jest.fn(),
+}));
+
+jest.mock('@/components/artifact-force-graph', () => ({
+  __esModule: true,
+  default: ({
+    highlightNodeId,
+    selectedConnectionId,
+  }: {
+    highlightNodeId: string;
+    selectedConnectionId: string;
+  }) => (
+    <div
+      data-testid="citation-graph"
+      data-focus={highlightNodeId}
+      data-connection={selectedConnectionId}
+    />
+  ),
+}));
+
+jest.mock('@/pages/dataset/compilation/graph-relation-sources', () => ({
+  GraphRelationSources: () => <p>关系原文</p>,
+}));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -21,6 +58,35 @@ jest.mock('@/hooks/use-document-request', () => ({
 
 jest.mock('@/hooks/use-loading-pause', () => ({
   useLoadingPause: () => false,
+}));
+
+jest.mock('@/hooks/use-knowledge-request', () => ({
+  useFetchArtifactPage: jest.fn(),
+}));
+
+jest.mock('@/components/markdown-editor', () => ({
+  __esModule: true,
+  default: ({
+    content,
+    onWikiLinkClick,
+  }: {
+    content: string;
+    onWikiLinkClick: (pageType: string, slug: string) => void;
+  }) => {
+    const ReactLib = jest.requireActual('react');
+    return ReactLib.createElement(
+      'div',
+      null,
+      content,
+      ReactLib.createElement(
+        'button',
+        {
+          onClick: () => onWikiLinkClick('entity', 'system/知识库'),
+        },
+        '知识库',
+      ),
+    );
+  },
 }));
 
 // Only the artifact download handlers use these; mocking them keeps the
@@ -173,6 +239,142 @@ const popoverTexts = () =>
   screen.getAllByTestId('popover').map((popover) => popover.textContent);
 
 describe('MarkdownContent citations', () => {
+  it('opens the cited edge in a focused graph drawer without navigating', async () => {
+    const relation = {
+      dataset_id: 'kb',
+      template_id: 'template',
+      focus: '武松',
+      from: '陈文昭',
+      to: '武松',
+      type: 'related',
+    };
+    jest.mocked(getArtifactsStructure).mockResolvedValue({
+      data: {
+        data: {
+          templates: [
+            {
+              template_id: 'template',
+              kind: 'knowledge_graph',
+              entities: [
+                { id: 'wu', name: '武松' },
+                { id: 'chen', name: '陈文昭' },
+              ],
+              relations: [
+                { from: 'wu', to: 'chen', type: 'other' },
+                { from: 'chen', to: 'wu', type: 'related' },
+              ],
+            },
+          ],
+        },
+      },
+    } as never);
+    const reference = buildReference();
+    reference.chunks[0] = { ...HappyPrince, graph_relations: [relation] };
+    const location = window.location.href;
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MarkdownContent
+          content="Answer [ID:0]"
+          loading={false}
+          reference={reference}
+        />
+      </QueryClientProvider>,
+    );
+    const popover = within(screen.getByTestId('popover'));
+    expect(popover.getByText('HAPPY_PRINCE_CHUNK_CONTENT')).toBeInTheDocument();
+    fireEvent.click(popover.getByRole('button', { name: /陈文昭 → 武松/ }));
+    const drawer = await screen.findByRole('dialog', {
+      name: 'chat.citationGraph',
+    });
+    const graph = await within(drawer).findByTestId('citation-graph');
+    expect(graph).toHaveAttribute('data-focus', 'wu');
+    expect(graph).toHaveAttribute('data-connection', '["chen","wu"]');
+    const selected = within(drawer).getByRole('button', {
+      name: /陈文昭 → 武松/,
+    });
+    expect(selected).toHaveAttribute('aria-expanded', 'true');
+    expect(getArtifactsStructure).toHaveBeenCalledWith(
+      'kb',
+      'graph',
+      '武松',
+      'template',
+    );
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(window.location.href).toBe(location);
+  });
+
+  it('opens the cited document-scoped Wiki entry in a drawer without navigating', async () => {
+    const fetchArtifact = jest.mocked(useFetchArtifactPage);
+    fetchArtifact.mockImplementation((artifact) => ({
+      data: {
+        title: artifact?.slug === 'system/知识库' ? '知识库' : 'API 网关',
+        content_md_rendered: 'Wiki 条目正文',
+        page_type: 'entity',
+        slug: 'system/网关',
+        summary: '',
+        entity_names: [],
+        outlinks: [],
+        related_kb_pages: [],
+        source_chunk_ids: [],
+        source_doc_ids: ['source-doc'],
+      },
+      loading: false,
+    }));
+    const location = window.location.href;
+    const reference = buildReference();
+    reference.chunks[0] = {
+      ...HappyPrince,
+      wiki_pages: [
+        {
+          dataset_id: 'kb',
+          page_id: 'wiki-entry',
+          page_type: 'entity',
+          slug: 'system/网关',
+          title: 'API 网关',
+          document_id: 'source-doc',
+        },
+      ],
+    };
+    render(
+      <MarkdownContent
+        content="Answer [ID:0]"
+        loading={false}
+        reference={reference}
+      />,
+    );
+    expect(chipTexts()).toEqual(['[1]']);
+    const popover = within(screen.getByTestId('popover'));
+    expect(popover.getByText('HAPPY_PRINCE_CHUNK_CONTENT')).toBeInTheDocument();
+    expect(
+      popover.getByRole('button', { name: 'The Happy Prince.txt' }),
+    ).toBeInTheDocument();
+    expect(fetchArtifact).not.toHaveBeenCalled();
+    fireEvent.click(popover.getByRole('button', { name: 'API 网关' }));
+    const drawer = await screen.findByRole('dialog', { name: 'API 网关' });
+    expect(within(drawer).getByText('Wiki 条目正文')).toBeInTheDocument();
+    expect(fetchArtifact).toHaveBeenCalledWith(
+      expect.objectContaining({ page_type: 'entity', slug: 'system/网关' }),
+      true,
+      { datasetId: 'kb', pageId: 'wiki-entry', documentId: 'source-doc' },
+    );
+    fireEvent.click(within(drawer).getByRole('button', { name: '知识库' }));
+    expect(screen.getByRole('dialog', { name: '知识库' })).toBe(drawer);
+    expect(fetchArtifact).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page_type: 'entity', slug: 'system/知识库' }),
+      true,
+      { datasetId: 'kb', pageId: undefined, documentId: 'source-doc' },
+    );
+    fireEvent.click(
+      within(drawer).getByRole('button', { name: 'common.back' }),
+    );
+    expect(screen.getByRole('dialog', { name: 'API 网关' })).toBe(drawer);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(window.location.href).toBe(location);
+  });
+
   it('isolates reasoning link definitions from answer citations', () => {
     render(
       <MarkdownContent

@@ -13,11 +13,15 @@ import (
 func TestWorkspaceTeamsRequireActiveMembership(t *testing.T) {
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.WorkspaceDepartment{}); err != nil {
+		t.Fatal(err)
+	}
 	joined, invited, removed := entity.TenantMembershipStatusJoined, entity.TenantMembershipStatusInvited, entity.TenantMembershipStatusRemoved
 	personal, shared := "Personal", "Shared"
+	departmentID := "engineering"
 	tenants := []entity.Tenant{
 		{ID: "me", Name: &personal, Status: &joined},
-		{ID: "shared", Name: &shared, Status: &joined},
+		{ID: "shared", Name: &shared, Status: &joined, WorkspaceType: entity.WorkspaceEnterprise},
 		{ID: "pending", Status: &joined},
 		{ID: "inactive", Status: &removed},
 		{ID: "unrelated", Status: &joined},
@@ -25,19 +29,32 @@ func TestWorkspaceTeamsRequireActiveMembership(t *testing.T) {
 	if err := db.Create(&tenants).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&entity.WorkspaceDepartment{ID: departmentID, TenantID: "shared", Name: "技术部", NameKey: "技术部"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	memberships := []entity.UserTenant{
 		{ID: "owner", UserID: "me", TenantID: "me", Role: "owner", Status: &joined},
-		{ID: "member", UserID: "me", TenantID: "shared", Role: "normal", Status: &joined},
+		{ID: "member", UserID: "me", TenantID: "shared", Role: "normal", Status: &joined, WorkspaceDepartmentID: &departmentID},
 		{ID: "invitation", UserID: "me", TenantID: "pending", Role: "normal", Status: &invited},
 		{ID: "inactive-member", UserID: "me", TenantID: "inactive", Role: "normal", Status: &joined},
 	}
 	if err := db.Create(&memberships).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&entity.Knowledgebase{ID: "private", Name: "私有库", TenantID: "shared",
+		CreatedBy: "other", Permission: "me", Status: &joined}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.Document{ID: "doc", KbID: "private", Size: 1234, ParserConfig: entity.JSONMap{}}).Error; err != nil {
+		t.Fatal(err)
+	}
 	ctx := permission.WithIdentity(t.Context(), "me", "")
 	service := NewUserService()
 	current, teams, err := service.WorkspaceTeams(ctx)
-	want := []WorkspaceTeam{{ID: "me", Name: personal, WorkspaceType: entity.WorkspacePersonal, Role: "owner"}, {ID: "shared", Name: shared, Role: "normal"}}
+	want := []WorkspaceTeam{
+		{ID: "me", Name: personal, WorkspaceType: entity.WorkspacePersonal, Role: "owner", MemberCount: 1, StorageQuotaBytes: entity.DefaultWorkspaceQuotaBytes, CreateTime: tenants[0].CreateTime},
+		{ID: "shared", Name: shared, WorkspaceType: entity.WorkspaceEnterprise, Role: "normal", DepartmentName: "技术部", MemberCount: 1, StorageQuotaBytes: entity.DefaultWorkspaceQuotaBytes, CreateTime: tenants[1].CreateTime, StorageUsedBytes: 1234, DatasetCount: 1},
+	}
 	if err != nil || current != "me" || !reflect.DeepEqual(teams, want) {
 		t.Fatalf("WorkspaceTeams() = %q, %+v, %v, want %q, %+v", current, teams, err, "me", want)
 	}
@@ -104,15 +121,15 @@ func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
 	if err := checkWorkspaceTeam(guest, db, tenantID); err != nil {
 		t.Fatalf("joined member cannot select the workspace: %v", err)
 	}
-	if rows, total, err := svc.ListWorkspaceMembers(guest, tenantID, "", "", 1, 20); err != nil || total != 2 || len(rows) != 2 {
+	if rows, total, err := svc.ListWorkspaceMembers(guest, tenantID, WorkspaceMemberFilter{Keywords: "", DepartmentID: ""}, 1, 20); err != nil || total != 2 || len(rows) != 2 {
 		t.Fatalf("list personal workspace members: %v, %d, %v", rows, total, err)
 	}
 	for _, ref := range resources {
 		if err := checker.CheckResource(guest, ref, permission.OperationRead); err != nil {
 			t.Fatalf("joined member cannot read %v: %v", ref, err)
 		}
-		if err := checker.CheckResource(guest, ref, permission.OperationDelete); err == nil {
-			t.Fatalf("ordinary member can delete %v", ref)
+		if err := checker.CheckResource(guest, ref, permission.OperationDelete); (err == nil) != (ref.Kind == permission.ResourceKindDataset) {
+			t.Fatalf("editor delete permission for %v: %v", ref, err)
 		}
 	}
 	if err := checker.CheckResource(guest, resources[2], permission.OperationUpdate); err == nil {
@@ -121,16 +138,29 @@ func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
 	if _, err := svc.ListWorkspaceDepartments(owner, tenantID); !errors.Is(err, permission.ErrResourceNotFound) {
 		t.Fatalf("list personal workspace departments: %v", err)
 	}
-	if _, err := svc.SaveWorkspaceDepartment(owner, tenantID, "", "Operations"); !errors.Is(err, permission.ErrResourceNotFound) {
+	if _, err := svc.SaveWorkspaceDepartment(owner, tenantID, "", DepartmentInput{Name: "Operations"}); !errors.Is(err, permission.ErrResourceNotFound) {
 		t.Fatalf("create personal workspace department: %v", err)
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, tenantID, nil, []string{"guest"}); !errors.Is(err, permission.ErrResourceNotFound) {
+	if err := svc.AssignWorkspaceDepartment(owner, tenantID, nil, []string{"guest"}, nil); !errors.Is(err, permission.ErrResourceNotFound) {
 		t.Fatalf("assign personal workspace department: %v", err)
+	}
+	if err := svc.SetWorkspaceMemberRole(owner, tenantID, "guest", TenantRoleViewer); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range resources {
+		if err := checker.CheckResource(guest, ref, permission.OperationRead); err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []permission.Operation{permission.OperationDelete, permission.OperationUpdate, permission.OperationShare} {
+			if err := checker.CheckResource(guest, ref, op); err == nil {
+				t.Fatalf("viewer allowed %s %v", op, ref)
+			}
+		}
 	}
 	if err := svc.SetWorkspaceMemberRole(owner, tenantID, "guest", TenantRoleAdmin); err != nil {
 		t.Fatalf("promote personal workspace member: %v", err)
 	}
-	if code, err := svc.RemoveMember(owner, tenantID, "guest"); err != nil || code != common.CodeSuccess {
+	if code, err := svc.RemoveMember(owner, tenantID, "guest", ""); err != nil || code != common.CodeSuccess {
 		t.Fatalf("remove member: %v, %v", code, err)
 	}
 	for _, ref := range resources {
@@ -147,14 +177,15 @@ func TestEnterpriseWorkspaceMembershipAndOwnership(t *testing.T) {
 	owner := permission.WithIdentity(t.Context(), "owner", "")
 	member := permission.WithIdentity(t.Context(), "member", "")
 
-	workspace, err := service.CreateWorkspace(owner, "  Engineering  ")
+	workspace, err := service.CreateWorkspace(owner, "  Engineering  ", "研发资料")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if workspace.ID == "owner" || workspace.Name != "Engineering" || workspace.WorkspaceType != entity.WorkspaceEnterprise {
 		t.Fatalf("unexpected enterprise workspace: %+v", workspace)
 	}
-	if err := service.RenameWorkspace(member, workspace.ID, "Forbidden"); err == nil {
+	newName := "Forbidden"
+	if err := service.UpdateWorkspace(member, workspace.ID, &newName, nil); err == nil {
 		t.Fatal("non-member was allowed to rename workspace")
 	}
 	joined := entity.TenantMembershipStatusJoined
@@ -162,11 +193,27 @@ func TestEnterpriseWorkspaceMembershipAndOwnership(t *testing.T) {
 		Role: TenantRoleNormal, Status: &joined}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := service.SetWorkspaceStorageQuota(member, workspace.ID, 20); err == nil {
+		t.Fatal("ordinary member changed the storage quota")
+	}
+	if err := service.SetWorkspaceStorageQuota(owner, workspace.ID, 20); err != nil {
+		t.Fatalf("owner could not change the storage quota: %v", err)
+	}
 	if err := service.SetWorkspaceMemberRole(owner, workspace.ID, "member", TenantRoleOwner); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.ArchiveWorkspace(owner, workspace.ID); err == nil {
 		t.Fatal("former owner was allowed to archive workspace")
+	}
+	if err := db.Create(&entity.Knowledgebase{ID: "private", Name: "私有库", TenantID: workspace.ID, CreatedBy: "owner", Permission: "me", Status: &joined}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var conflict *common.CodedError
+	if err := service.ArchiveWorkspace(member, workspace.ID); !errors.As(err, &conflict) || conflict.Code != common.CodeConflict {
+		t.Fatalf("archive with a private empty dataset: %v", err)
+	}
+	if err := db.Delete(&entity.Knowledgebase{}, "id = ?", "private").Error; err != nil {
+		t.Fatal(err)
 	}
 	if err := service.ArchiveWorkspace(member, workspace.ID); err != nil {
 		t.Fatal(err)

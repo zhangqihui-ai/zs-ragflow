@@ -16,9 +16,16 @@ package storage
 
 import (
 	"crypto/tls"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"ragflow/internal/server/config"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/minio/minio-go/v7"
 )
 
 func TestNewMinioTransport_SecureWithVerify(t *testing.T) {
@@ -122,5 +129,38 @@ func TestNewMinioStorage_InitializesClientWithTransport(t *testing.T) {
 	}
 	if storage == nil || storage.client == nil {
 		t.Fatal("expected non-nil storage and client")
+	}
+}
+
+func TestMinioPutReportsLowDiskSpace(t *testing.T) {
+	const message = "Storage backend has reached its minimum free drive threshold. Please delete a few objects to proceed."
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/test-bucket/dataset/chunk-image" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusInsufficientStorage)
+		_, _ = io.WriteString(w, "<Error><Code>XMinioStorageFull</Code><Message>"+message+"</Message></Error>")
+	}))
+	defer server.Close()
+
+	store, err := NewMinioStorage(config.MinioConfig{
+		Host: strings.TrimPrefix(server.URL, "http://"), Bucket: "test-bucket",
+		Region: "us-east-1", User: "test-access", Password: "test-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Put(t.Context(), "dataset", "chunk-image", []byte("image"))
+	var response minio.ErrorResponse
+	if !errors.As(err, &response) || response.Code != "XMinioStorageFull" {
+		t.Fatalf("expected wrapped MinIO storage error, got %v", err)
+	}
+	for _, want := range []string{"MinIO 存储磁盘空间不足", "XMinioStorageFull", message} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in error %q", want, err)
+		}
 	}
 }

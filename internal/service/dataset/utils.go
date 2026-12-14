@@ -103,6 +103,9 @@ func datasetListItemToMap(latestByCanvas map[string]string, kb *entity.Knowledge
 		"embedding_model":            kb.EmbdID,
 		"nickname":                   kb.Nickname,
 	}
+	if creator := strings.TrimSpace(kb.CreatorNickname); creator != "" {
+		item["creator_nickname"] = creator
+	}
 	if kb.TenantAvatar != nil {
 		item["tenant_avatar"] = *kb.TenantAvatar
 	}

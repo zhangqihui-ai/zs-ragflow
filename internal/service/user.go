@@ -56,6 +56,7 @@ type AuthIdentity struct {
 	TenantID        string
 	APIToken        *entity.APIToken
 	WorkspaceTeamID string
+	WorkspaceRole   permission.TenantRole
 }
 
 // NewUserService create user service
@@ -212,7 +213,9 @@ func (s *UserService) Register(ctx context.Context, req *RegisterRequest) (*enti
 		Status:        &status,
 	}
 	userTenantID := common.GenerateToken()
+	joinedAt := now.UnixMilli()
 	userTenant := &entity.UserTenant{
+		JoinedAt:  &joinedAt,
 		ID:        userTenantID,
 		UserID:    userID,
 		TenantID:  userID,
@@ -538,11 +541,12 @@ func (s *UserService) ResolveAccessToken(ctx context.Context, authorization stri
 	identity := &AuthIdentity{User: user, TenantID: tenantID}
 	if tenantID == "" && tokenContext.TenantID != "" {
 		target := tokenContext.TenantID
-		err := s.CheckWorkspaceTeam(permission.WithIdentity(ctx, user.ID, ""), target)
+		role, err := workspaceRole(ctx, dao.DB, user.ID, target)
 		switch {
 		case err == nil:
 			identity.TenantID = target
 			identity.WorkspaceTeamID = target
+			identity.WorkspaceRole = role
 		case !errors.Is(err, permission.ErrMembershipNotFound):
 			return nil, common.CodeUnauthorized, err
 		}
@@ -553,11 +557,12 @@ func (s *UserService) ResolveAccessToken(ctx context.Context, authorization stri
 			return nil, common.CodeUnauthorized, err
 		}
 		if sharedWorkspace {
-			err := s.CheckWorkspaceTeam(permission.WithIdentity(ctx, user.ID, ""), user.ID)
+			role, err := workspaceRole(ctx, dao.DB, user.ID, user.ID)
 			switch {
 			case err == nil:
 				identity.TenantID = user.ID
 				identity.WorkspaceTeamID = user.ID
+				identity.WorkspaceRole = role
 			case !errors.Is(err, permission.ErrMembershipNotFound):
 				return nil, common.CodeUnauthorized, err
 			}
@@ -854,8 +859,9 @@ func (s *UserService) resolveAPITokenIdentity(ctx context.Context, apiToken *ent
 		return nil, common.CodeUnauthorized, err
 	}
 	var workspaceID string
+	var role permission.TenantRole
 	if sharedWorkspace {
-		if err = s.CheckWorkspaceTeam(permission.WithIdentity(ctx, user.ID, ""), apiToken.TenantID); err != nil {
+		if role, err = workspaceRole(ctx, dao.DB, user.ID, apiToken.TenantID); err != nil {
 			return nil, common.CodeUnauthorized, err
 		}
 		tenantID = apiToken.TenantID
@@ -863,7 +869,7 @@ func (s *UserService) resolveAPITokenIdentity(ctx context.Context, apiToken *ent
 	}
 	apiTokenMetadata := *apiToken
 	apiTokenMetadata.TenantID = tenantID
-	return &AuthIdentity{User: user, TenantID: tenantID, APIToken: &apiTokenMetadata, WorkspaceTeamID: workspaceID}, common.CodeSuccess, nil
+	return &AuthIdentity{User: user, TenantID: tenantID, APIToken: &apiTokenMetadata, WorkspaceTeamID: workspaceID, WorkspaceRole: role}, common.CodeSuccess, nil
 }
 
 func parseAuthorizationToken(authorization string) (string, error) {

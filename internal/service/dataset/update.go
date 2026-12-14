@@ -34,7 +34,8 @@ type datasetPagerankUpdate struct {
 func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, req service.UpdateDatasetRequest) (map[string]interface{}, common.ErrorCode, error) {
 	datasetID = strings.TrimSpace(datasetID)
 	userID := strings.TrimSpace(permission.UserIDFromContext(ctx))
-	if _, err := d.kbDAO.GetByID(ctx, dao.DB, datasetID); err != nil {
+	dataset, err := d.kbDAO.GetByID(ctx, dao.DB, datasetID)
+	if err != nil {
 		if dao.IsNotFoundErr(err) {
 			code, permissionErr := permissionresponse.NormalizeHidden(permission.ErrResourceNotFound)
 			return nil, code, permissionErr
@@ -184,6 +185,19 @@ func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, re
 	var scheduledTaskIDs []string
 	var pagerankUpdate *datasetPagerankUpdate
 	err = dao.DB.Transaction(func(tx *gorm.DB) error {
+		sharedWorkspace := false
+		if req.Permission != nil {
+			// Serialize visibility changes with a member's departure from a shared workspace.
+			var workspace entity.Tenant
+			err := tx.WithContext(ctx).Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).
+				Take(&workspace, "id = ? AND status = ? AND workspace_type IN ?", dataset.TenantID, entity.StatusValid,
+					[]string{entity.WorkspacePersonal, entity.WorkspaceEnterprise}).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				txCode = common.CodeServerError
+				return err
+			}
+			sharedWorkspace = err == nil
+		}
 		lockedKB, code, authErr := d.lockAccessibleDatasetForUpdate(ctx, tx, datasetID)
 		if authErr != nil {
 			txCode = code
@@ -226,6 +240,12 @@ func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, re
 				if accessErr != nil {
 					txCode, accessErr = permissionresponse.Normalize(accessErr)
 					return accessErr
+				}
+				if sharedWorkspace && lockedKB.Permission == string(entity.TenantPermissionTeam) &&
+					permissionValue == string(entity.TenantPermissionMe) {
+					// "Only me" grants private access to the member making the change.
+					updates["created_by"] = userID
+					updates["user_id"] = userID
 				}
 			}
 			if permissionValue == lockedKB.Permission {

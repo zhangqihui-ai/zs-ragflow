@@ -167,6 +167,7 @@ type TenantInfoByUserID struct {
 
 // TenantMemberItem holds user details for a tenant member listing.
 type TenantMemberItem struct {
+	JoinedAt        *int64
 	DepartmentID    *string `json:"department_id"`
 	ID              string  `json:"id"`
 	UserID          string  `json:"user_id"`
@@ -268,7 +269,7 @@ func (dao *UserTenantDAO) UpdateRoleByUserAndTenant(ctx context.Context, db *gor
 }
 
 // ListWorkspaceMembers returns one page and the matching count.
-func (dao *UserTenantDAO) ListWorkspaceMembers(ctx context.Context, db *gorm.DB, tenantID string, statuses []string, keywords, departmentID string, page, size int) ([]*TenantMemberItem, int64, error) {
+func (dao *UserTenantDAO) ListWorkspaceMembers(ctx context.Context, db *gorm.DB, tenantID string, statuses []string, keywords, departmentID, role string, page, size int) ([]*TenantMemberItem, int64, error) {
 	query := db.WithContext(ctx).Table("user_tenant").
 		Joins("JOIN user ON user.id = user_tenant.user_id").
 		Where("user_tenant.tenant_id = ? AND user_tenant.status IN ?", tenantID, statuses)
@@ -277,12 +278,16 @@ func (dao *UserTenantDAO) ListWorkspaceMembers(ctx context.Context, db *gorm.DB,
 		pattern := "%" + escaped + "%"
 		query = query.Where("(LOWER(user.nickname) LIKE ? ESCAPE '!' OR LOWER(user.email) LIKE ? ESCAPE '!')", pattern, pattern)
 	}
+	if role != "" {
+		query = query.Where("user_tenant.role = ?", role)
+	}
 	switch departmentID {
 	case "":
 	case "unassigned":
-		query = query.Where("user_tenant.workspace_department_id IS NULL AND user_tenant.status = ?", entity.TenantMembershipStatusJoined)
+		query = query.Where("user_tenant.workspace_department_id IS NULL")
 	default:
-		query = query.Where("user_tenant.workspace_department_id = ? AND user_tenant.status = ?", departmentID, entity.TenantMembershipStatusJoined)
+		children := db.WithContext(ctx).Model(&entity.WorkspaceDepartment{}).Select("id").Where("tenant_id = ? AND parent_id = ?", tenantID, departmentID)
+		query = query.Where("(user_tenant.workspace_department_id = ? OR user_tenant.workspace_department_id IN (?))", departmentID, children)
 	}
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -292,7 +297,7 @@ func (dao *UserTenantDAO) ListWorkspaceMembers(ctx context.Context, db *gorm.DB,
 	if size > 0 {
 		query = query.Offset((page - 1) * size).Limit(size)
 	}
-	err := query.Select("user_tenant.id, user_tenant.user_id, user_tenant.role, user_tenant.status, user_tenant.workspace_department_id AS department_id, " +
+	err := query.Select("user_tenant.id, user_tenant.user_id, user_tenant.role, user_tenant.status, user_tenant.joined_at, user_tenant.workspace_department_id AS department_id, " +
 		"user.nickname, user.email, user.avatar, user.is_authenticated, user.status AS is_active, user.is_anonymous, user.is_superuser, user.update_date").
 		Order("user_tenant.status, user.nickname, user_tenant.id").Scan(&members).Error
 	return members, total, err

@@ -22,7 +22,9 @@ export const VisibleViewModes = Object.values(ViewMode).filter(
 );
 
 export enum LeftPanelTab {
+  Index = 'index',
   Contents = 'contents',
+  Summary = 'summary',
   Graph = 'graph',
 }
 

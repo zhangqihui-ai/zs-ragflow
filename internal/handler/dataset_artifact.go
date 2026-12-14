@@ -234,10 +234,21 @@ func (h *DatasetArtifactHandler) GetArtifact(c *gin.Context) {
 	ctx := c.Request.Context()
 	var detail *service.WikiPageDetail
 	var err error
-	if documentID := strings.TrimSpace(c.Query("document_id")); documentID != "" {
-		if !checkWikiDocument(c, datasetID, documentID) {
-			return
+	documentID := strings.TrimSpace(c.Query("document_id"))
+	pageID := strings.TrimSpace(c.Query("wiki_page_id"))
+	if documentID != "" && !checkWikiDocument(c, datasetID, documentID) {
+		return
+	}
+	if pageID != "" {
+		if documentID != "" {
+			ref := permission.ResourceRef{Kind: permission.ResourceKindDocument, ID: documentID}
+			if checkErr := permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, ref, permission.OperationRead); checkErr != nil {
+				respondPermissionError(c, checkErr, true)
+				return
+			}
 		}
+		detail, err = h.svc.GetWikiCitationPage(ctx, tenantID, datasetID, documentID, pageType, slug, pageID)
+	} else if documentID != "" {
 		detail, err = h.svc.GetDocumentWikiPage(ctx, tenantID, datasetID, documentID, pageType, slug)
 	} else {
 		detail, err = h.svc.GetWikiPage(ctx, tenantID, datasetID, pageType, slug)
@@ -287,7 +298,7 @@ func (h *DatasetArtifactHandler) GetArtifactAlteration(c *gin.Context) {
 }
 
 // GetArtifactGraph handles GET /artifacts/graph — wiki entity/relation graph.
-// keywords seeds the graph with BM25 matches; top_n/topN controls the entity cap.
+// keywords returns page candidates; node selects a direct neighborhood.
 func (h *DatasetArtifactHandler) GetArtifactGraph(c *gin.Context) {
 	_, tenantID, _ := h.datasetOwner(c, c.Param("dataset_id"))
 	if tenantID == "" {
@@ -313,7 +324,7 @@ func (h *DatasetArtifactHandler) GetArtifactGraph(c *gin.Context) {
 		}
 		topN = &value
 	}
-	graph, err := h.svc.GetWikiGraph(c.Request.Context(), tenantID, datasetID, keywords, topN)
+	graph, err := h.svc.GetWikiGraph(c.Request.Context(), tenantID, datasetID, keywords, topN, strings.TrimSpace(c.Query("node")))
 	if err != nil {
 		common.RespondError(c, common.CodeDataError, err.Error())
 		return
@@ -338,10 +349,11 @@ func (h *DatasetArtifactHandler) ListStructures(c *gin.Context) {
 		return
 	}
 	in := service.DatasetStructureGraphInput{
-		TenantID:  tenantID,
-		DatasetID: datasetID,
-		Kind:      kind,
-		Keywords:  strings.TrimSpace(c.Query("keywords")),
+		TenantID:   tenantID,
+		DatasetID:  datasetID,
+		Kind:       kind,
+		Keywords:   strings.TrimSpace(c.Query("keywords")),
+		TemplateID: strings.TrimSpace(c.Query("template_id")),
 	}
 	resp, err := h.svc.GetDatasetStructure(c.Request.Context(), in)
 	if err != nil {
@@ -483,6 +495,7 @@ func (h *DatasetArtifactHandler) GetDocumentGraph(c *gin.Context) {
 		DatasetID:  datasetID,
 		DocumentID: documentID,
 		Keywords:   c.Query("keywords"),
+		TemplateID: strings.TrimSpace(c.Query("template_id")),
 	})
 	if err != nil {
 		common.RespondError(c, common.CodeDataError, err.Error())

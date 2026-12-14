@@ -155,8 +155,18 @@ func TestEmbedCutsToTheWindow(t *testing.T) {
 func TestEmbedRetriesWithASmallerBudget(t *testing.T) {
 	driver := &recordingEmbedDriver{rejectFor: 1}
 	model := newEmbedModel(t, driver, "", 8192)
+	var recorded int
+	model.RecordUsage = func(_ context.Context, n int, estimated bool) {
+		if !estimated || n <= 0 {
+			t.Fatal("expected estimated tokens")
+		}
+		recorded++
+	}
 	if _, err := model.Embed(t.Context(), EmbedRequest{Texts: []string{strings.Repeat("中", 20000)}}, nil, nil); err != nil {
 		t.Fatalf("Embed: %v", err)
+	}
+	if recorded != 1 {
+		t.Fatalf("recorded %d calls", recorded)
 	}
 	if len(driver.attempts) != 2 {
 		t.Fatalf("attempts = %d, want 2", len(driver.attempts))

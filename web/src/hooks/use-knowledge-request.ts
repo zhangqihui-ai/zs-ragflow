@@ -72,6 +72,7 @@ import {
   useIsMutating,
   useMutation,
   useMutationState,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
@@ -475,10 +476,25 @@ export const ArtifactKeys = {
       topic,
       pageType,
     ] as const,
+  folderPage: (datasetId: string, topic: string, page: number) =>
+    [...ArtifactKeys.list(datasetId, '', topic), page] as const,
   listByDataset: (datasetId: string) =>
     [KnowledgeApiAction.FetchArtifactList, datasetId] as const,
-  detail: (datasetId: string, pageType: string, slug: string) =>
-    [KnowledgeApiAction.FetchArtifactPage, datasetId, pageType, slug] as const,
+  detail: (
+    datasetId: string,
+    pageType: string,
+    slug: string,
+    pageId?: string,
+    documentId?: string,
+  ) =>
+    [
+      KnowledgeApiAction.FetchArtifactPage,
+      datasetId,
+      pageType,
+      slug,
+      pageId,
+      documentId,
+    ] as const,
 };
 
 export const ArtifactTopicKeys = {
@@ -555,38 +571,94 @@ type UseFetchArtifactListOptions = {
   enabled?: boolean;
 };
 
+async function fetchArtifactListPage(
+  datasetId: string,
+  page: number,
+  { keywords, topic, pageType }: UseFetchArtifactListOptions,
+) {
+  const { data } = await listArtifacts(datasetId, {
+    page,
+    page_size: 30,
+    keywords,
+    topic,
+    page_type: pageType,
+  });
+  if (data?.code !== 0) {
+    throw new Error('Failed to load Wiki pages');
+  }
+  return {
+    artifacts: data?.data?.items ?? [],
+    total: data?.data?.total ?? 0,
+  };
+}
+
+type ArtifactFolderPages = {
+  artifacts: IArtifact[];
+  total: number;
+  loading: boolean;
+  retry?: () => unknown;
+};
+
+export function useFetchArtifactFolderPages(
+  requestedPages: ReadonlyMap<string, number>,
+) {
+  const datasetId = useKnowledgeBaseId();
+  const requests = Array.from(requestedPages).flatMap(([topic, pageCount]) =>
+    Array.from({ length: pageCount }, (_, index) => ({
+      topic,
+      page: index + 1,
+    })),
+  );
+  return useQueries({
+    queries: requests.map(({ topic, page }) => ({
+      queryKey: ArtifactKeys.folderPage(datasetId, topic, page),
+      queryFn: () => fetchArtifactListPage(datasetId, page, { topic }),
+      enabled: !!datasetId,
+      gcTime: 0,
+    })),
+    combine: (results) => {
+      const folders = new Map<string, ArtifactFolderPages>();
+      requests.forEach(({ topic }, index) => {
+        const query = results[index]!;
+        let folder = folders.get(topic);
+        if (!folder) {
+          folder = { artifacts: [], total: 0, loading: false };
+          folders.set(topic, folder);
+        }
+        if (query.data) {
+          folder.artifacts.push(...query.data.artifacts);
+          folder.total = query.data.total;
+        }
+        folder.loading ||= query.isPending;
+        if (query.isError) folder.retry = query.refetch;
+      });
+      return folders;
+    },
+  });
+}
+
 export const useFetchArtifactList = (
   options: UseFetchArtifactListOptions = {},
 ) => {
   const { keywords = '', topic, pageType, enabled = true } = options;
   const knowledgeBaseId = useKnowledgeBaseId();
 
-  const { data, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage } =
+  const { data, fetchNextPage, hasNextPage, isFetching, isError, refetch } =
     useInfiniteQuery<{
       artifacts: IArtifact[];
       total: number;
     }>({
       queryKey: ArtifactKeys.list(knowledgeBaseId, keywords, topic, pageType),
-      enabled: !!knowledgeBaseId && enabled && !!topic,
+      enabled:
+        !!knowledgeBaseId && enabled && Boolean(topic || keywords.trim()),
       gcTime: 0,
       initialPageParam: 1,
-      queryFn: async ({ pageParam }) => {
-        const page = pageParam as number;
-        const { data } = await listArtifacts(knowledgeBaseId, {
-          page,
-          page_size: 30,
+      queryFn: ({ pageParam }) =>
+        fetchArtifactListPage(knowledgeBaseId, pageParam as number, {
           keywords,
           topic,
-          page_type: pageType,
-        });
-
-        const responseData = data?.data;
-
-        return {
-          artifacts: responseData?.items ?? [],
-          total: responseData?.total ?? 0,
-        };
-      },
+          pageType,
+        }),
       getNextPageParam: (lastPage, allPages) => {
         const loadedCount = allPages.reduce(
           (sum, page) => sum + page.artifacts.length,
@@ -601,28 +673,14 @@ export const useFetchArtifactList = (
     [data],
   );
 
-  const loading = isFetching || isFetchingNextPage;
-
-  const handleScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-      const threshold = 50;
-      if (
-        scrollHeight - scrollTop - clientHeight <= threshold &&
-        hasNextPage &&
-        !isFetchingNextPage
-      ) {
-        fetchNextPage();
-      }
-    },
-    [fetchNextPage, hasNextPage, isFetchingNextPage],
-  );
-
   return {
     artifacts,
-    loading,
-    handleScroll,
+    loading: isFetching,
+    error: isError,
+    refetch,
     hasMore: !!hasNextPage,
+    total: data?.pages[0]?.total ?? 0,
+    fetchNextPage,
   };
 };
 
@@ -703,16 +761,29 @@ export const useFetchArtifactTopicList = (
 export function useFetchArtifactPage(
   artifact: IArtifact | null,
   enabled = true,
+  citation?: { pageId?: string; documentId?: string; datasetId?: string },
 ) {
-  const knowledgeBaseId = useKnowledgeBaseId();
+  const routeDatasetId = useKnowledgeBaseId();
+  const knowledgeBaseId = citation?.datasetId ?? routeDatasetId;
   const pageType = artifact?.page_type ?? '';
   const slug = artifact?.slug ?? '';
 
   const { data, isFetching: loading } = useQuery<IArtifactPage | null>({
-    queryKey: ArtifactKeys.detail(knowledgeBaseId, pageType, slug),
+    queryKey: ArtifactKeys.detail(
+      knowledgeBaseId,
+      pageType,
+      slug,
+      citation?.pageId,
+      citation?.documentId,
+    ),
     enabled: !!knowledgeBaseId && !!artifact && !!pageType && !!slug && enabled,
     queryFn: async () => {
-      const { data } = await getArtifactPage(knowledgeBaseId, pageType, slug);
+      const { data } = await getArtifactPage(
+        knowledgeBaseId,
+        pageType,
+        slug,
+        citation,
+      );
       return data?.data ?? null;
     },
   });
@@ -828,30 +899,33 @@ export function useFetchDatasetStructureGraph(kind: string, keywords?: string) {
   const enabled = !!knowledgeBaseId && !!kind;
   const trimmedKeywords = keywords?.trim();
 
-  const { data, isFetching: loading } =
-    useQuery<IStructureGraphResponse | null>({
-      queryKey: trimmedKeywords
-        ? DatasetStructureKeys.kindWithKeywords(
-            knowledgeBaseId,
-            kind,
-            trimmedKeywords,
-          )
-        : DatasetStructureKeys.kind(knowledgeBaseId, kind),
-      initialData: null,
-      enabled,
-      gcTime: 0,
-      placeholderData: keepPreviousData,
-      queryFn: async () => {
-        const { data } = await getArtifactsStructure(
+  const {
+    data,
+    isFetching: loading,
+    isPlaceholderData,
+  } = useQuery<IStructureGraphResponse | null>({
+    queryKey: trimmedKeywords
+      ? DatasetStructureKeys.kindWithKeywords(
           knowledgeBaseId,
           kind,
           trimmedKeywords,
-        );
-        return (data?.data as IStructureGraphResponse | null) ?? null;
-      },
-    });
+        )
+      : DatasetStructureKeys.kind(knowledgeBaseId, kind),
+    initialData: null,
+    enabled,
+    gcTime: 0,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const { data } = await getArtifactsStructure(
+        knowledgeBaseId,
+        kind,
+        trimmedKeywords,
+      );
+      return (data?.data as IStructureGraphResponse | null) ?? null;
+    },
+  });
 
-  return { data, loading };
+  return { data, loading, isPlaceholderData };
 }
 
 export function useFetchKnowledgeMetadata(kbIds: string[] = []) {
@@ -964,6 +1038,7 @@ export const KnowledgeListKeys = {
     keywords: string,
     pageSize: number,
     canvasID?: string,
+    ownerId?: string,
   ) =>
     [
       KnowledgeApiAction.FetchKnowledgeList,
@@ -971,6 +1046,7 @@ export const KnowledgeListKeys = {
       keywords,
       pageSize,
       canvasID,
+      ownerId,
     ] as const,
   byIds: (ids: string[], canvasID?: string) =>
     [KnowledgeApiAction.FetchKnowledgeList, 'byIds', ids, canvasID] as const,
@@ -981,6 +1057,7 @@ export const useFetchKnowledgeList = (
   keywords = '',
   pageSize: number = KNOWLEDGE_LIST_PAGE_SIZE,
   canvasID?: string,
+  ownerId?: string,
 ): {
   list: IDataset[];
   loading: boolean;
@@ -996,7 +1073,9 @@ export const useFetchKnowledgeList = (
         keywords,
         pageSize,
         canvasID,
+        ownerId,
       ),
+      enabled: ownerId !== '',
       gcTime: 0,
       initialPageParam: 1,
       queryFn: async ({ pageParam }) => {
@@ -1006,6 +1085,7 @@ export const useFetchKnowledgeList = (
           page_size: pageSize,
           ...(keywords ? { keywords } : {}),
           ...(canvasID ? { canvas_id: canvasID } : {}),
+          ...(ownerId ? { owner_ids: [ownerId] } : {}),
         });
         return {
           items: (data?.data ?? []) as IDataset[],

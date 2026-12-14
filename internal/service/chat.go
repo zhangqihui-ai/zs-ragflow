@@ -32,6 +32,7 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"ragflow/internal/dao"
 	"ragflow/internal/dao/transaction"
 )
@@ -77,10 +78,11 @@ func NewChatService() *ChatService {
 // ChatWithKBNames chat with knowledge base names
 type ChatWithKBNames struct {
 	*entity.Chat
-	KBNames      []string `json:"kb_names"`
-	DatasetIDs   []string `json:"dataset_ids"`
-	Nickname     string   `json:"nickname"`
-	TenantAvatar *string  `json:"tenant_avatar,omitempty"`
+	KBNames         []string `json:"kb_names"`
+	DatasetIDs      []string `json:"dataset_ids"`
+	Nickname        string   `json:"nickname"`
+	CreatorNickname *string  `json:"creator_nickname,omitempty"`
+	TenantAvatar    *string  `json:"tenant_avatar,omitempty"`
 }
 
 // MarshalJSON exposes the keyword weight while keeping the persisted vector
@@ -93,6 +95,9 @@ func (chat *ChatWithKBNames) MarshalJSON() ([]byte, error) {
 	data["kb_names"] = chat.KBNames
 	data["dataset_ids"] = chat.DatasetIDs
 	data["nickname"] = chat.Nickname
+	if chat.CreatorNickname != nil && strings.TrimSpace(*chat.CreatorNickname) != "" {
+		data["creator_nickname"] = *chat.CreatorNickname
+	}
 	if chat.TenantAvatar != nil {
 		data["tenant_avatar"] = *chat.TenantAvatar
 	}
@@ -158,11 +163,12 @@ func (s *ChatService) ListChats(ctx context.Context, status, keywords, id, name 
 		chat.Chat.OperatorPermission = access.PermissionMask
 		kbNames, datasetIDs := s.getDatasetNamesAndIDs(ctx, chat.KBIDs)
 		chatsWithKBNames = append(chatsWithKBNames, &ChatWithKBNames{
-			Chat:         &chat.Chat,
-			KBNames:      kbNames,
-			DatasetIDs:   datasetIDs,
-			Nickname:     ownerNickname(chat.Nickname, chat.TenantID),
-			TenantAvatar: chat.TenantAvatar,
+			Chat:            &chat.Chat,
+			KBNames:         kbNames,
+			DatasetIDs:      datasetIDs,
+			Nickname:        ownerNickname(chat.Nickname, chat.TenantID),
+			CreatorNickname: chat.CreatorNickname,
+			TenantAvatar:    chat.TenantAvatar,
 		})
 	}
 
@@ -373,11 +379,19 @@ func (s *ChatService) Create(ctx context.Context, req map[string]interface{}) (m
 	chat := buildCreateChatEntity(req, tenantID)
 	chat.UserID = userID
 	if err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if chat.Permission == string(entity.TenantPermissionTeam) {
+			if err := validateTeamChatDatasets(ctx, tx, chat.TenantID, chat.KBIDs); err != nil {
+				return err
+			}
+		}
 		if err := s.chatDAO.Create(ctx, tx, chat); err != nil {
 			return err
 		}
 		return permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chat.ID})
 	}); err != nil {
+		if errors.Is(err, errTeamChatDatasetScope) {
+			return nil, common.CodeDataError, err
+		}
 		return nil, common.CodeDataError, fmt.Errorf("failed to create chat: %w", err)
 	}
 
@@ -447,7 +461,7 @@ func (s *ChatService) validateCreateDatasetIDs(ctx context.Context, value interf
 			return nil, fmt.Errorf("you don't own the dataset %s", normalizedIDs[i])
 		}
 		if kb.ChunkNum == 0 {
-			return nil, fmt.Errorf("the dataset %s doesn't own parsed file", normalizedIDs[i])
+			return nil, fmt.Errorf("dataset %s has no searchable chunks", normalizedIDs[i])
 		}
 		kbs = append(kbs, kb)
 	}
@@ -468,6 +482,36 @@ func validateChatDatasetAccess(ctx context.Context, kbIDs entity.JSONSlice) erro
 			_, permissionErr := permissionresponse.Normalize(err)
 			return permissionErr
 		}
+	}
+	return nil
+}
+
+var errTeamChatDatasetScope = errors.New("团队聊天只能绑定本团队已共享的知识库。请在聊天设置中解除绑定个人知识库或其他不符合条件的知识库后再保存。")
+
+func validateTeamChatDatasets(ctx context.Context, db *gorm.DB, tenantID string, kbIDs entity.JSONSlice) error {
+	ids := make(map[string]struct{}, len(kbIDs))
+	for _, rawID := range kbIDs {
+		if id, ok := rawID.(string); ok && strings.TrimSpace(id) != "" {
+			ids[id] = struct{}{}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	datasetIDs := make([]string, 0, len(ids))
+	for id := range ids {
+		datasetIDs = append(datasetIDs, id)
+	}
+	var sharedIDs []string
+	err := db.WithContext(ctx).Model(&entity.Knowledgebase{}).
+		Where("id IN ? AND tenant_id = ? AND permission = ? AND status = ?",
+			datasetIDs, tenantID, string(entity.TenantPermissionTeam), string(entity.StatusValid)).
+		Pluck("id", &sharedIDs).Error
+	if err != nil {
+		return err
+	}
+	if len(sharedIDs) != len(datasetIDs) {
+		return errTeamChatDatasetScope
 	}
 	return nil
 }
@@ -1081,11 +1125,8 @@ func (s *ChatService) updateChatREST(ctx context.Context, chatID string, req map
 	}
 
 	if len(updates) > 0 {
-		if err = s.chatDAO.UpdateByID(ctx, dao.DB, chatID, updates); err != nil {
-			if patch {
-				return nil, errors.New("failed to update chat")
-			}
-			return nil, errors.New("chat not found")
+		if err = s.saveRESTChatUpdates(ctx, chatID, updates, patch); err != nil {
+			return nil, err
 		}
 	}
 
@@ -1094,6 +1135,42 @@ func (s *ChatService) updateChatREST(ctx context.Context, chatID string, req map
 		return nil, errors.New("failed to retrieve updated chat")
 	}
 	return s.buildRESTChatResponse(ctx, updatedChat), nil
+}
+
+func (s *ChatService) saveRESTChatUpdates(ctx context.Context, chatID string, updates map[string]interface{}, patch bool) error {
+	save := func(db *gorm.DB) error {
+		if err := s.chatDAO.UpdateByID(ctx, db, chatID, updates); err != nil {
+			if patch {
+				return errors.New("failed to update chat")
+			}
+			return errors.New("chat not found")
+		}
+		return nil
+	}
+	visibility, changesVisibility := updates["permission"].(string)
+	datasets, changesDatasets := updates["kb_ids"].(entity.JSONSlice)
+	if !changesVisibility && !changesDatasets {
+		return save(dao.DB)
+	}
+	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialize visibility and binding writes so each checks the saved state.
+		chat, err := s.chatDAO.GetByID(ctx, tx.Clauses(clause.Locking{Strength: "UPDATE"}), chatID)
+		if err != nil {
+			return err
+		}
+		if !changesVisibility {
+			visibility = chat.Permission
+		}
+		if !changesDatasets {
+			datasets = chat.KBIDs
+		}
+		if visibility == string(entity.TenantPermissionTeam) {
+			if err := validateTeamChatDatasets(ctx, tx, chat.TenantID, datasets); err != nil {
+				return err
+			}
+		}
+		return save(tx)
+	})
 }
 
 func validatePromptConfigParameters(promptConfig map[string]interface{}) error {
@@ -1236,7 +1313,7 @@ func (s *ChatService) validateRESTDatasetIDs(ctx context.Context, value interfac
 			return nil, fmt.Errorf("you don't own the dataset %s", kbIDs[i])
 		}
 		if kb.ChunkNum == 0 {
-			return nil, fmt.Errorf("the dataset %s doesn't own parsed file", kbIDs[i])
+			return nil, fmt.Errorf("dataset %s has no searchable chunks", kbIDs[i])
 		}
 		kbs = append(kbs, kb)
 	}

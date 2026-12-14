@@ -43,6 +43,18 @@ func NewLockingDatabaseChecker(tx *gorm.DB) *Checker {
 	return NewChecker(&databaseSource{db: tx, lockRows: true})
 }
 
+// WorkspaceRole returns the current role of a joined workspace member.
+func WorkspaceRole(ctx context.Context, db *gorm.DB, userID, tenantID string) (TenantRole, error) {
+	member, err := (&databaseSource{db: db}).GetMembership(ctx, userID, tenantID)
+	if err != nil {
+		return "", err
+	}
+	if member == nil || !membershipSatisfies(member, TenantMember) {
+		return "", ErrMembershipNotFound
+	}
+	return member.Role, nil
+}
+
 func (s *databaseSource) GetMembership(ctx context.Context, userID, tenantID string) (*Membership, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrSourceUnavailable
@@ -77,7 +89,7 @@ func (s *databaseSource) GetMembership(ctx context.Context, userID, tenantID str
 func (s *databaseSource) resolveMembershipRole(ctx context.Context, tenantID, roleValue string) (TenantRole, bool, error) {
 	role := TenantRole(strings.TrimSpace(roleValue))
 	switch role {
-	case RoleOwner, RoleAdmin, RoleNormal:
+	case RoleOwner, RoleAdmin, RoleNormal, RoleViewer:
 		return role, true, nil
 	}
 	valid, err := isTenantRoleID(ctx, s.db, tenantID, string(role))

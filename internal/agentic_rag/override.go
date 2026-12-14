@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"ragflow/internal/engine"
 )
 
 // Override contains only the per-chat fields that replace template values.
@@ -139,8 +141,9 @@ func applyOverride(template Template, override *Override) Template {
 }
 
 type ToolDescription struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name             string `json:"name"`
+	Description      string `json:"description"`
+	CompiledArtifact bool   `json:"compiled_artifact,omitempty"`
 }
 
 // Settings describes configured tools, whose execution still depends on the
@@ -154,7 +157,8 @@ type Settings struct {
 	UsingDefaults  bool              `json:"using_defaults"`
 }
 
-func GetSettings(ctx context.Context, override *Override) (*Settings, error) {
+// GetSettings resolves the template and describes the tools for authorized datasets.
+func GetSettings(ctx context.Context, override *Override, datasetIDs []string) (*Settings, error) {
 	defaults, err := ResolveTemplate("smart-reasoning", nil)
 	if err != nil {
 		return nil, err
@@ -163,26 +167,34 @@ func GetSettings(ctx context.Context, override *Override) (*Settings, error) {
 		return nil, err
 	}
 	effective := applyOverride(defaults, override)
-	registry := toolRegistry()
-	names := make([]string, 0, len(registry))
-	for name := range registry {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	available := make([]ToolDescription, 0, len(names))
-	for _, name := range names {
-		info, err := registry[name]("", nil).Info(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("agentic_rag: describe tool %q: %w", name, err)
-		}
-		if info == nil {
-			return nil, fmt.Errorf("agentic_rag: tool %q has no description", name)
-		}
-		available = append(available, ToolDescription{Name: name, Description: info.Desc})
+	available, err := describeAvailableTools(ctx, effective, datasetIDs, engine.Get())
+	if err != nil {
+		return nil, err
 	}
 	return &Settings{
 		BaseTemplate: defaults.ID, Defaults: defaults, Override: override,
 		Effective: effective, AvailableTools: available,
 		UsingDefaults: override == nil || (override.Content == nil && override.Tools == nil),
 	}, nil
+}
+
+func describeAvailableTools(ctx context.Context, effective Template, datasetIDs []string, de engine.DocEngine) ([]ToolDescription, error) {
+	tools, capabilities := toolsForRun(ctx, effective, Input{DatasetIDs: datasetIDs}, de)
+	available := make([]ToolDescription, 0, len(tools))
+	for _, tool := range tools {
+		info, err := tool.Info(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("agentic_rag: describe tool: %w", err)
+		}
+		if info == nil {
+			continue
+		}
+		compiledArtifact := capabilities.hasTool(info.Name)
+		if slices.Contains(compiledToolNames, info.Name) && !compiledArtifact {
+			continue
+		}
+		available = append(available, ToolDescription{Name: info.Name, Description: info.Desc, CompiledArtifact: compiledArtifact})
+	}
+	slices.SortFunc(available, func(a, b ToolDescription) int { return strings.Compare(a.Name, b.Name) })
+	return available, nil
 }

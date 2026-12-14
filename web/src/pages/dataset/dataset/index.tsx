@@ -86,7 +86,7 @@ export default function Dataset() {
 
   useEffect(() => {
     checkValue(filters);
-  }, [filters]);
+  }, [checkValue, filters]);
 
   const {
     rowSelection,
@@ -179,27 +179,31 @@ export default function Dataset() {
           }
         >
           <div className="flex items-center gap-4">
-            <CancelParsingDropdown />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  data-creation-action
-                  size="default"
-                  disabled={datasetEditButtonDisabled}
-                >
-                  <LucidePlus />
-                  {t('knowledgeDetails.addFile')}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-auto min-w-40" align="end">
-                <DropdownMenuItem onClick={showDocumentUploadModal}>
-                  {t('fileManager.uploadFile')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={showCreateModal}>
-                  {t('knowledgeDetails.emptyFiles')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {!datasetEditButtonDisabled && (
+              <>
+                <CancelParsingDropdown />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      data-creation-action
+                      size="default"
+                      disabled={datasetEditButtonDisabled}
+                    >
+                      <LucidePlus />
+                      {t('knowledgeDetails.addFile')}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="w-auto min-w-40" align="end">
+                    <DropdownMenuItem onClick={showDocumentUploadModal}>
+                      {t('fileManager.uploadFile')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={showCreateModal}>
+                      {t('knowledgeDetails.emptyFiles')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
           </div>
         </ListFilterBar>
 

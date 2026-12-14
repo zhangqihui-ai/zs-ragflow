@@ -164,6 +164,7 @@ const (
 	RoleOwner  TenantRole = "owner"
 	RoleAdmin  TenantRole = "admin"
 	RoleNormal TenantRole = "normal"
+	RoleViewer TenantRole = "viewer"
 )
 
 // Membership is the normalized active membership fact returned by Source.

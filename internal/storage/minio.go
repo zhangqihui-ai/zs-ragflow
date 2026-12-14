@@ -20,10 +20,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/server/config"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -137,7 +139,7 @@ func (m *MinioStorage) Health(ctx context.Context) bool {
 func (m *MinioStorage) Put(ctx context.Context, bucket, fnm string, binary []byte, tenantID ...string) error {
 	bucket, fnm = m.resolveBucketAndPath(bucket, fnm)
 
-	return retryObjectOp(ctx, 3, nil, func() error {
+	err := retryObjectOp(ctx, 3, nil, func() error {
 		// Ensure bucket exists
 		if m.bucket == "" {
 			exists, err := m.client.BucketExists(ctx, bucket)
@@ -162,6 +164,16 @@ func (m *MinioStorage) Put(ctx context.Context, bucket, fnm string, binary []byt
 
 		return nil
 	})
+	if err == nil {
+		return nil
+	}
+	var response minio.ErrorResponse
+	if errors.As(err, &response) &&
+		(response.Code == "XMinioStorageFull" ||
+			strings.Contains(strings.ToLower(response.Message), "minimum free drive threshold")) {
+		return fmt.Errorf("MinIO 存储磁盘空间不足（错误码 %s）：剩余空间低于允许写入的阈值。请释放 MinIO 数据卷所在磁盘的空间后重试。原始错误：%w", response.Code, err)
+	}
+	return err
 }
 
 // Get retrieves an object from MinIO

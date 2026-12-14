@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 /*
  *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
  *
@@ -35,6 +36,7 @@ import { SearchCard } from './search-card';
 import { useShowPrivilegeDialog } from '@/ee/pages/next-searches/use-show-privilege-dialog';
 
 export default function SearchList() {
+  const viewer = useWorkspaceReadOnly();
   // const { data } = useFetchFlowList();
   const { t } = useTranslate('search');
   const { t: tc } = useTranslate('common');
@@ -97,7 +99,7 @@ export default function SearchList() {
   });
 
   const [searchUrl, setSearchUrl] = useSearchParams();
-  const isCreate = searchUrl.get('isCreate') === 'true';
+  const isCreate = !viewer && searchUrl.get('isCreate') === 'true';
   useEffect(() => {
     if (isCreate) {
       openCreateModalFun();

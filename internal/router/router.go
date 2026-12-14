@@ -190,7 +190,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 	// Beta-token routes. Mirrors python's
 	// @login_required(auth_types=AUTH_BETA) on bot_api.py bot endpoints.
 	apiBetaAuth := engine.Group("/api/v1")
-	apiBetaAuth.Use(r.authHandler.BetaAuthMiddleware())
+	apiBetaAuth.Use(r.authHandler.BetaAuthMiddleware(), handler.WorkspaceAccess)
 	{
 		searchBotGroup := apiBetaAuth.Group("/searchbots")
 		searchBotGroup.POST("/related-questions", r.searchBotHandler.Handle)
@@ -225,7 +225,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 
 	// Protected routes
 	authorized := engine.Group("")
-	authorized.Use(r.authHandler.AuthMiddleware())
+	authorized.Use(r.authHandler.AuthMiddleware(), handler.WorkspaceAccess)
 	RegisterEEProtectedRouter(authorized, r)
 	RegisterEEAuthRouter(authorized, r)
 	{
@@ -266,11 +266,13 @@ func (r *Router) Setup(engine *gin.Engine) {
 			{
 				tenants.GET("", r.tenantHandler.TenantList)
 				tenants.POST("", r.tenantHandler.CreateWorkspace)
-				tenants.PATCH("/:tenant_id/workspace", r.tenantHandler.RenameWorkspace)
+				tenants.PATCH("/:tenant_id/workspace", r.tenantHandler.UpdateWorkspace)
+				tenants.PATCH("/:tenant_id/storage-quota", r.tenantHandler.SetWorkspaceStorageQuota)
 				tenants.DELETE("/:tenant_id/workspace", r.tenantHandler.ArchiveWorkspace)
 				tenants.PATCH("/:tenant_id/users/:user_id", r.tenantHandler.SetWorkspaceMemberRole)
 				tenants.PATCH("/:tenant_id", r.tenantHandler.AcceptTenantInvite)
 				tenants.GET("/:tenant_id/users", r.tenantHandler.ListTenantMembers)
+				tenants.GET("/:tenant_id/leave", r.tenantHandler.GetWorkspaceLeaveDetails)
 				tenants.GET("/:tenant_id/departments", r.tenantHandler.ListWorkspaceDepartments)
 				tenants.POST("/:tenant_id/departments", r.tenantHandler.CreateWorkspaceDepartment)
 				tenants.PATCH("/:tenant_id/departments/assignment", r.tenantHandler.AssignWorkspaceDepartment)
@@ -360,6 +362,9 @@ func (r *Router) Setup(engine *gin.Engine) {
 				datasets.GET("/:dataset_id/artifacts/:page_type/*slug", r.datasetArtifactHandler.GetArtifact)
 				datasets.PUT("/:dataset_id/artifacts/:page_type/*slug", r.datasetArtifactHandler.UpdateArtifact)
 				datasets.GET("/:dataset_id/artifacts/structure", r.datasetArtifactHandler.ListStructures)
+				datasets.GET("/:dataset_id/wiki-index", r.datasetArtifactHandler.ListWikiIndex)
+				datasets.GET("/:dataset_id/wiki-summaries", r.datasetArtifactHandler.ListWikiSummaryDocuments)
+				datasets.GET("/:dataset_id/wiki-summaries/:document_id", r.datasetArtifactHandler.GetWikiDocumentSummary)
 
 				// Knowledge-compilation navigation
 				datasets.GET("/:dataset_id/navigation", r.datasetArtifactHandler.ListNavigation)

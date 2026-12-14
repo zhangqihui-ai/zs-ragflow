@@ -215,6 +215,19 @@ it('applies the saved settings only after Yes', async () => {
   expect(mockSave).toHaveBeenCalledTimes(1);
 });
 
+it('reopens the apply dialog for saved settings without saving again', async () => {
+  setup();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'knowledgeConfiguration.applySavedParserSettings',
+    }),
+  );
+  await screen.findByRole('alertdialog');
+  fireEvent.click(screen.getByRole('button', { name: 'common.yes' }));
+  await waitFor(() => expect(mockApply).toHaveBeenCalledWith('kb-1'));
+  expect(mockSave).not.toHaveBeenCalled();
+});
+
 it('does not prompt when saving fails', async () => {
   mockSave.mockResolvedValue({ code: 101 });
   setup();

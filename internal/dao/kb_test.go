@@ -191,6 +191,41 @@ func TestKnowledgebaseDAOListByResourceIDsOrderByExpressionFallsBack(t *testing.
 	}
 }
 
+func TestKnowledgebaseDAOListsCreatorNickname(t *testing.T) {
+	db := setupKBTestDB(t)
+	if err := db.AutoMigrate(&entity.User{}); err != nil {
+		t.Fatal(err)
+	}
+	users := []entity.User{
+		{ID: "tenant-1", Email: "owner@example.com", Nickname: "Owner"},
+		{ID: "creator", Email: "creator@example.com", Nickname: "Creator"},
+	}
+	if err := db.Create(&users).Error; err != nil {
+		t.Fatal(err)
+	}
+	testKnowledgebase(t, db, "kb-1", 0, 0, 0)
+	if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", "kb-1").
+		Updates(map[string]interface{}{"created_by": "creator", "user_id": "tenant-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	testKnowledgebase(t, db, "kb-2", 0, 0, 0)
+	if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", "kb-2").
+		Update("user_id", "creator").Error; err != nil {
+		t.Fatal(err)
+	}
+	testKnowledgebase(t, db, "kb-3", 0, 0, 0)
+	rows, total, err := NewKnowledgebaseDAO().ListByResourceIDs(t.Context(), db, []string{"kb-1", "kb-2", "kb-3"}, nil, 1, 3, nil, "", "", "")
+	if err != nil || total != 3 || len(rows) != 3 {
+		t.Fatalf("list knowledge bases: %d rows, total %d, error %v", len(rows), total, err)
+	}
+	want := map[string]string{"kb-1": "Creator", "kb-2": "Creator", "kb-3": ""}
+	for _, row := range rows {
+		if row.CreatorNickname != want[row.ID] || row.Nickname != "Owner" {
+			t.Errorf("%s creator = %q, owner = %q", row.ID, row.CreatorNickname, row.Nickname)
+		}
+	}
+}
+
 // TestKnowledgebaseDAOOrderByAllowedColumn checks that the list query honors a
 // real column in both directions.
 func TestKnowledgebaseDAOOrderByAllowedColumn(t *testing.T) {

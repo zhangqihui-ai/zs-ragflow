@@ -20,9 +20,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
@@ -161,125 +163,111 @@ func (s *File2DocumentService) LinkToDatasets(ctx context.Context, req *LinkToDa
 		}
 	}
 
-	// ── 6. Run conversion in background (fire-and-forget) ────────────────────
-	kbIDs := req.KbIDs
-	go func() {
-		newCtx := context.WithoutCancel(ctx)
-		if err := s.convertFiles(newCtx, allFileIDs, kbIDs, mode); err != nil {
-			common.Warn("file2document.convertFiles failed",
-				zap.Strings("file_ids", allFileIDs),
-				zap.Strings("kb_ids", kbIDs),
-				zap.Error(err))
-		}
-	}()
-
-	return nil
+	return s.convertFiles(ctx, allFileIDs, req.KbIDs, mode, kbMap)
 }
 
-// convertFiles mirrors Python _convert_files: keep existing links, remove links
-// outside the requested KBs in replace mode, then add any missing links.
-func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs []string, mode string) error {
+func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs []string, mode string, kbMap map[string]*entity.Knowledgebase) error {
 	userID := permission.UserIDFromContext(ctx)
-	replaceExisting := mode != "add"
 	kbIDs = dedupeStrings(kbIDs)
-	requestedKBIDs := make(map[string]struct{}, len(kbIDs))
-	for _, kbID := range kbIDs {
-		requestedKBIDs[kbID] = struct{}{}
+	tenantIDs := make([]string, 0, len(kbIDs))
+	for _, id := range kbIDs {
+		tenantIDs = append(tenantIDs, kbMap[id].TenantID)
 	}
-	for _, fileID := range fileIDs {
-		mappings, err := s.file2DocumentDAO.GetByFileID(ctx, dao.DB, fileID)
-		if err != nil {
-			common.Warn("convertFiles: GetByFileID failed", zap.String("fileID", fileID), zap.Error(err))
-		}
-
-		existingKBIDs := make(map[string]struct{})
-		for _, m := range mappings {
-			if m.DocumentID == nil {
-				continue
-			}
-			doc, getErr := s.documentDAO.GetByID(ctx, dao.DB, *m.DocumentID)
-			if getErr != nil || doc == nil {
-				continue
-			}
-			existingKBIDs[doc.KbID] = struct{}{}
-			if replaceExisting {
-				if _, exists := requestedKBIDs[doc.KbID]; exists {
-					continue
-				}
-				if err = s.documentSvc.RemoveDocumentKeepFile(ctx, doc.ID); err != nil {
-					common.Warn("convertFiles: RemoveDocumentKeepFile failed", zap.String("docID", doc.ID), zap.Error(err))
-					continue
-				}
-				if err = s.file2DocumentDAO.DeleteByDocumentID(ctx, dao.DB, doc.ID); err != nil {
-					common.Warn("convertFiles: DeleteByDocumentID failed", zap.String("docID", doc.ID), zap.Error(err))
-				}
-			}
-		}
-
-		// Reload the source file.
-		file, err := s.fileDAO.GetByID(ctx, dao.DB, fileID)
-		if err != nil || file == nil {
-			continue
-		}
-
-		// Create a document + mapping in each target KB.
-		for _, kbID := range kbIDs {
-			if _, exists := existingKBIDs[kbID]; exists {
-				continue
-			}
-			kb, err := s.kbDAO.GetByID(ctx, dao.DB, kbID)
-			if err != nil || kb == nil {
-				continue
-			}
-
-			// Mirror Python duplicate_name: generate a non-colliding document
-			// name within the dataset so that linking does not silently create
-			// duplicate-name documents in the same KB.
-			docName, err := s.documentSvc.UniqueDocumentName(ctx, kbID, file.Name)
+	tenantIDs = dedupeStrings(tenantIDs)
+	sort.Strings(tenantIDs)
+	var remove []string
+	err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tenants := make(map[string]*entity.Tenant, len(tenantIDs))
+		for _, id := range tenantIDs {
+			tenant, err := dao.LockActiveWorkspace(ctx, tx, id)
 			if err != nil {
-				common.Warn("convertFiles: UniqueDocumentName failed",
-					zap.String("kbID", kbID), zap.String("fileID", fileID), zap.Error(err))
-				continue
+				return err
 			}
-
-			selection, parserConfig := resolveDocumentParser(ctx, kb, docName, utility.FileType(file.Type), cloneParserConfigForDocument(kb.ParserConfig))
-			parserID, pipelineID := parserSelectionColumns(selection)
-			suffix := strings.TrimPrefix(filepath.Ext(docName), ".")
-			doc := &entity.Document{
-				ID:                common.GenerateUUID(),
-				KbID:              kb.ID,
-				UserID:            userID,
-				ParserID:          parserID,
-				PipelineID:        pipelineID,
-				PipelineVersionID: kb.PipelineVersionID,
-				ParserConfig:      parserConfig,
-				CreatedBy:         userID,
-				Type:              file.Type,
-				Name:              &docName,
-				Suffix:            suffix,
-				Size:              file.Size,
+			tenants[id] = tenant
+		}
+		for _, fileID := range fileIDs {
+			file, err := s.fileDAO.GetByID(ctx, tx, fileID)
+			if err != nil {
+				return ErrLinkFileNotFound
 			}
-			if file.Location != nil {
-				doc.Location = file.Location
+			mappings, err := s.file2DocumentDAO.GetByFileID(ctx, tx, fileID)
+			if err != nil {
+				return err
 			}
-
-			// InsertDocument creates the row and increments KB doc_num in one
-			// transaction, so a failed insert never leaves a stale counter.
-			if err = s.documentSvc.InsertDocument(ctx, doc); err != nil {
-				common.Warn("convertFiles: InsertDocument failed",
-					zap.String("kbID", kbID), zap.String("fileID", fileID), zap.Error(err))
-				continue
+			existing := make(map[string]bool)
+			for _, mapping := range mappings {
+				if mapping.DocumentID == nil {
+					continue
+				}
+				doc, err := s.documentDAO.GetByID(ctx, tx, *mapping.DocumentID)
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				existing[doc.KbID] = true
+				if mode == "replace" && kbMap[doc.KbID] == nil {
+					ref := permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: doc.KbID}
+					if err := permission.NewDatabaseChecker(tx).CheckResource(ctx, ref, permission.OperationUpdate); err != nil {
+						return err
+					}
+					remove = append(remove, doc.ID)
+				}
 			}
-
-			mapping := &entity.File2Document{
-				ID:         common.GenerateUUID(),
-				FileID:     &fileID,
-				DocumentID: &doc.ID,
+			for _, kbID := range kbIDs {
+				if existing[kbID] {
+					continue
+				}
+				kb := kbMap[kbID]
+				if err := dao.CheckWorkspaceStorage(ctx, tx, tenants[kb.TenantID], file.Size); err != nil {
+					return err
+				}
+				name, err := common.UniqueFileName(file.Name, common.NameLimit255, func(candidate string) (bool, error) {
+					return s.documentDAO.NameExistsInKB(ctx, tx, kbID, candidate)
+				})
+				if err != nil {
+					return err
+				}
+				selection, config := resolveDocumentParser(ctx, kb, name, utility.FileType(file.Type), cloneParserConfigForDocument(kb.ParserConfig))
+				parserID, pipelineID := parserSelectionColumns(selection)
+				doc := &entity.Document{
+					ID: common.GenerateUUID(), KbID: kbID, UserID: userID, CreatedBy: userID,
+					ParserID: parserID, PipelineID: pipelineID, PipelineVersionID: kb.PipelineVersionID,
+					ParserConfig: config, Type: file.Type, Name: &name, Suffix: strings.TrimPrefix(filepath.Ext(name), "."),
+					Size: file.Size, Location: file.Location,
+				}
+				if err := s.documentSvc.insertDocument(ctx, tx, doc); err != nil {
+					return err
+				}
+				if err := s.file2DocumentDAO.Create(ctx, tx, &entity.File2Document{
+					ID: common.GenerateUUID(), FileID: &fileID, DocumentID: &doc.ID,
+				}); err != nil {
+					return err
+				}
 			}
-			if err = s.file2DocumentDAO.Create(ctx, dao.DB, mapping); err != nil {
-				common.Warn("convertFiles: Create file2document mapping failed",
-					zap.String("fileID", fileID), zap.String("docID", doc.ID), zap.Error(err))
-			}
+		}
+		return nil
+	})
+	if err != nil {
+		var coded *common.CodedError
+		if errors.As(err, &coded) || errors.Is(err, ErrLinkFileNotFound) {
+			return err
+		}
+		if code, normalized := permissionresponse.Normalize(err); code == common.CodeForbidden || code == common.CodeUnauthorized {
+			return normalized
+		}
+		common.Warn("LinkToDatasets: conversion failed", zap.Error(err))
+		return ErrLinkInternal
+	}
+	for _, id := range dedupeStrings(remove) {
+		if err := s.documentSvc.RemoveDocumentKeepFile(ctx, id); err != nil {
+			common.Warn("LinkToDatasets: remove old document failed", zap.Error(err))
+			return ErrLinkInternal
+		}
+		if err := s.file2DocumentDAO.DeleteByDocumentID(ctx, dao.DB, id); err != nil {
+			common.Warn("LinkToDatasets: remove old document link failed", zap.Error(err))
+			return ErrLinkInternal
 		}
 	}
 	return nil

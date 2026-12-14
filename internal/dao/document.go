@@ -156,6 +156,23 @@ func (dao *DocumentDAO) ListByKBID(ctx context.Context, db *gorm.DB, kbID, keywo
 	})
 }
 
+// ListActiveDocumentNames provides a paginated document index for Wiki summaries.
+func (dao *DocumentDAO) ListActiveDocumentNames(ctx context.Context, db *gorm.DB, datasetID, keywords string, offset, limit int) ([]entity.Document, int64, error) {
+	query := db.WithContext(ctx).Model(&entity.Document{}).
+		Where("kb_id = ? AND status = ?", datasetID, entity.StatusValid)
+	if keywords = strings.TrimSpace(keywords); keywords != "" {
+		query = query.Where("LOWER(name) LIKE ?", "%"+strings.ToLower(keywords)+"%")
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var documents []entity.Document
+	err := query.Select("id", "name").Order("name ASC, id ASC").
+		Offset(offset).Limit(limit).Find(&documents).Error
+	return documents, total, err
+}
+
 const latestIngestionTaskJoin = `LEFT JOIN ingestion_task ON ingestion_task.document_id = document.id
 	AND NOT EXISTS (
 		SELECT 1

@@ -116,14 +116,14 @@ func TestResolveOverrideInheritanceIsolationAndReload(t *testing.T) {
 func TestSettingsRegistryAndDefaultIsolation(t *testing.T) {
 	setupTestConfig(t)
 	content := "custom"
-	settings, err := GetSettings(t.Context(), &Override{Content: &content})
+	settings, err := GetSettings(t.Context(), &Override{Content: &content}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if settings.BaseTemplate != "smart-reasoning" || settings.UsingDefaults || settings.Defaults.Content != "FULL-MODE PROMPT\n" || settings.Effective.Content != content {
 		t.Fatalf("settings: %+v", settings)
 	}
-	if len(settings.AvailableTools) != len(toolRegistry()) {
+	if len(settings.AvailableTools) != len(settings.Effective.Tools) {
 		t.Fatalf("catalog length: %d", len(settings.AvailableTools))
 	}
 	var previous string
@@ -137,7 +137,7 @@ func TestSettingsRegistryAndDefaultIsolation(t *testing.T) {
 	if settings.Defaults.Tools[0] == "changed" {
 		t.Fatal("effective template aliases defaults")
 	}
-	defaults, err := GetSettings(t.Context(), nil)
+	defaults, err := GetSettings(t.Context(), nil, nil)
 	if err != nil || !defaults.UsingDefaults || defaults.Override != nil || defaults.Defaults.Content != defaults.Effective.Content {
 		t.Fatalf("default settings: %+v, %v", defaults, err)
 	}
@@ -265,27 +265,17 @@ func TestStrictEmptyToolsNeverExpandToRegistry(t *testing.T) {
 
 func TestStrictToolsPreventCompiledInjection(t *testing.T) {
 	setupTestConfig(t)
-	de := &kgProbeFakeEngine{entityRows: []map[string]any{{"id": "compiled"}}}
-	if !datasetsHaveCompiledKnowledge(t.Context(), de, []string{"kb1"}) {
-		t.Fatal("mock corpus must have compiled knowledge")
-	}
+	de := &compiledProbeEngine{rows: []map[string]string{
+		{"kb_id": "kb1", "compile_kwd": "graph", "type_kwd": "entity"},
+	}}
 	in := Input{TenantID: "tenant", DatasetIDs: []string{"kb1"}}
-	defaults, err := ResolveTemplate("smart-reasoning", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defaultTools := toolsForRun(t.Context(), defaults, in, de)
-	if len(defaultTools) != len(defaults.Tools)+len(compiledKnowledgeToolNames) {
-		t.Fatalf("default tools lost automatic compilation capabilities: %d", len(defaultTools))
-	}
 	names := []string{"grep_chunks", "list_chunks"}
 	strict, err := ResolveTemplate("smart-reasoning", &Override{Tools: &names})
 	if err != nil {
 		t.Fatal(err)
 	}
-	de.probeCalled = false
-	selected := toolsForRun(t.Context(), strict, in, de)
-	if de.probeCalled {
+	selected, _ := toolsForRun(t.Context(), strict, in, de)
+	if de.requests != 0 {
 		t.Error("restricted configuration should not probe compiled capability")
 	}
 	var got []string

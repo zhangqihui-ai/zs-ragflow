@@ -701,6 +701,17 @@ func newKnowledgeCompilerDepsResolver() kc.DepsResolver {
 		if contextLengthErr == nil && modelInfo != nil && modelInfo.MaxOutput > 0 {
 			llmMaxOutput = modelInfo.MaxOutput
 		}
+		if contextLengthErr == nil && modelInfo != nil {
+			message := fmt.Sprintf("Resolved chat model: model=%q, provider=%q", modelInfo.Name, modelInfo.ProviderName)
+			if modelInfo.InstanceName != "" {
+				message += fmt.Sprintf(", instance=%q", modelInfo.InstanceName)
+			}
+			message += fmt.Sprintf(", compiler_context_window=%d tokens", llmMax)
+			if llmMaxOutput > 0 {
+				message += fmt.Sprintf(", model_max_output=%d tokens", llmMaxOutput)
+			}
+			runtime.ReportProgressMessage(ctx, "Compiler", message)
+		}
 
 		embedder := &kcEmbedder{factory: modelFactory, tenantID: tenantID, embdID: embeddingModel}
 		var graphModelIdentity string

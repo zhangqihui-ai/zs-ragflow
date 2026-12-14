@@ -674,6 +674,12 @@ func insertTestKB(t *testing.T, id, tenantID string, docNum, tokenNum, chunkNum 
 
 func ensureTestTenantOwner(t *testing.T, userID, tenantID string) {
 	t.Helper()
+	if dao.DB.Migrator().HasTable(&entity.Tenant{}) {
+		tenant := entity.Tenant{ID: tenantID}
+		if err := dao.DB.FirstOrCreate(&tenant, "id = ?", tenantID).Error; err != nil {
+			t.Fatalf("insert test tenant: %v", err)
+		}
+	}
 	var user entity.User
 	if err := dao.DB.Where("id = ?", userID).First(&user).Error; err != nil {
 		if !dao.IsNotFoundErr(err) {
@@ -1404,11 +1410,11 @@ func TestUploadLocalDocuments_MirrorsPythonCoreFields(t *testing.T) {
 	ctx := permission.WithIdentity(t.Context(), "user-1", "")
 	svc := testDocumentService(t)
 	fh := makeTestFileHeader(t, "file", "deck.pptx", []byte("abc"))
-	got, errs := svc.UploadLocalDocuments(ctx, kb, []*multipart.FileHeader{fh}, "nested/path", map[string]interface{}{
+	got, errs, uploadErr := svc.UploadLocalDocuments(ctx, kb, []*multipart.FileHeader{fh}, "nested/path", map[string]interface{}{
 		"table_column_mode": "assist",
 	})
-	if len(errs) != 0 {
-		t.Fatalf("unexpected errs: %v", errs)
+	if uploadErr != nil || len(errs) != 0 {
+		t.Fatalf("unexpected upload errors: %v, %v", uploadErr, errs)
 	}
 	if len(got) != 1 {
 		t.Fatalf("expected 1 uploaded doc, got %d", len(got))
@@ -1472,9 +1478,9 @@ func TestUploadLocalDocumentsKeepsStorageKeyWithinByteLimit(t *testing.T) {
 	svc := testDocumentService(t)
 	filename := strings.Repeat("界", 100) + ".pdf"
 	fh := makeTestFileHeader(t, "file", filename, []byte("%PDF-1.7"))
-	got, errs := svc.UploadLocalDocuments(ctx, kb, []*multipart.FileHeader{fh}, "", nil)
-	if len(errs) != 0 {
-		t.Fatalf("unexpected errs: %v", errs)
+	got, errs, uploadErr := svc.UploadLocalDocuments(ctx, kb, []*multipart.FileHeader{fh}, "", nil)
+	if uploadErr != nil || len(errs) != 0 {
+		t.Fatalf("unexpected upload errors: %v, %v", uploadErr, errs)
 	}
 	if len(got) != 1 {
 		t.Fatalf("expected 1 uploaded doc, got %d", len(got))

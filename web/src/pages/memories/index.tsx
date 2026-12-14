@@ -1,3 +1,4 @@
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
 import { CardContainer } from '@/components/card-container';
 import { EmptyCardType } from '@/components/empty/constant';
 import { EmptyAppCard } from '@/components/empty/empty';
@@ -25,6 +26,7 @@ import { MemoryCard } from './memory-card';
 import { useShowPrivilegeDialog } from '@/ee/pages/memories/use-show-privilege-dialog';
 
 export default function MemoryList() {
+  const viewer = useWorkspaceReadOnly();
   // const { data } = useFetchFlowList();
   const { t } = useTranslate('memories');
   const [addOrEditType, setAddOrEditType] = useState<'add' | 'edit'>('add');
@@ -85,7 +87,7 @@ export default function MemoryList() {
 
   const [searchUrl, setMemoryUrl] = useSearchParams();
   const { filters } = useSelectFilters(filterData);
-  const isCreate = searchUrl.get('isCreate') === 'true';
+  const isCreate = !viewer && searchUrl.get('isCreate') === 'true';
   useEffect(() => {
     if (isCreate) {
       openCreateModalFun();

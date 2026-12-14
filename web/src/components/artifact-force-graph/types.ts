@@ -19,6 +19,7 @@ import {
   type IArtifactGraphEntity,
 } from '@/interfaces/database/dataset';
 import { type LinkObject, type NodeObject } from 'react-force-graph-2d';
+import { type GraphConnection } from './connections';
 
 export type ArtifactGraphNode = NodeObject<IArtifactGraphEntity> & {
   id: string;
@@ -30,13 +31,20 @@ export type ArtifactGraphNode = NodeObject<IArtifactGraphEntity> & {
 
 export type ArtifactGraphLink = LinkObject<
   ArtifactGraphNode,
-  { source: string; target: string; type?: string }
+  { connection: GraphConnection }
 >;
 
 export interface ArtifactForceGraphProps<TNodeValue = IArtifactGraphEntity> {
   data?: IArtifactGraph;
   show?: boolean;
   onNodeClick?: (node: TNodeValue) => void;
+  onConnectionClick?: (connection: GraphConnection) => void;
+  selectedConnectionId?: string;
+  onClearConnection?: () => void;
+  showEntityLegend?: boolean;
+  legendKind?: 'entity' | 'wikiPage';
+  showLinkDirections?: boolean;
+  countLabel?: string;
   mapNodeToValue?: (node: IArtifactGraphEntity) => TNodeValue;
   getNodeId?: (node: IArtifactGraphEntity) => string;
   getNodeColor?: (node: IArtifactGraphEntity) => string;

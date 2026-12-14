@@ -75,17 +75,23 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 	if tenantID != resource.TenantID {
 		return Access{}, ErrPermissionDenied
 	}
-	if err := e.checkTenantForUser(ctx, userID, resource.TenantID, TenantMember); err != nil {
+	member, err := e.getMembership(ctx, userID, resource.TenantID)
+	if err != nil {
 		return Access{}, err
 	}
 
+	if !membershipSatisfies(member, TenantMember) {
+		return Access{}, ErrMembershipNotFound
+	}
 	switch resource.Ref.Kind {
 	case ResourceKindDataset, ResourceKindDocument, ResourceKindChat:
 		if resource.Visibility == VisibilityPrivate {
 			if resource.OwnerUserID != userID {
 				return Access{}, ErrPermissionDenied
 			}
-			return resourceAccess(resource, AccessSourceOwner), nil
+			if member.Role != RoleViewer {
+				return resourceAccess(resource, AccessSourceOwner), nil
+			}
 		}
 	case ResourceKindAgentSession, ResourceKindChatSession:
 		if resource.CreatedBy != userID || (resource.Visibility == VisibilityPrivate && resource.OwnerUserID != userID && resource.Ref.Kind == ResourceKindChatSession) {
@@ -94,7 +100,19 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		return resourceAccessWithOperations(resource, AccessSourceCreator, resource.OwnerOperations), nil
 	}
 
-	operations := []Operation{OperationRead, OperationUse, OperationRun, OperationUpdate, OperationCreate, OperationDeleteContent}
+	operations := []Operation{OperationRead, OperationUse, OperationRun}
+	if member.Role == RoleViewer {
+		if resource.Ref.Kind == ResourceKindChat {
+			operations = append(operations, OperationCreate)
+		}
+		access := resourceAccessWithOperations(resource, AccessSourceTenant, operations)
+		access.PermissionMask = ResourcePermissionRead
+		return access, nil
+	}
+	operations = append(operations, OperationUpdate, OperationCreate, OperationDeleteContent)
+	if resource.Ref.Kind == ResourceKindDataset {
+		operations = append(operations, OperationDelete)
+	}
 	admin := e.checkTenantForUser(ctx, userID, resource.TenantID, TenantAdmin)
 	if admin != nil && !errors.Is(admin, ErrMembershipNotFound) && !errors.Is(admin, ErrPermissionDenied) {
 		return Access{}, admin
@@ -105,7 +123,10 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 			operations = []Operation{OperationRead, OperationUse}
 		}
 	} else {
-		operations = append(operations, OperationDelete, OperationShare)
+		if resource.Ref.Kind != ResourceKindDataset {
+			operations = append(operations, OperationDelete)
+		}
+		operations = append(operations, OperationShare)
 	}
 	return resourceAccessWithOperations(resource, AccessSourceTenant, operations), nil
 }

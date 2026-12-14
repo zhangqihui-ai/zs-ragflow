@@ -19,9 +19,19 @@ import {
   useFetchDatasetsByIds,
   useFetchKnowledgeList,
 } from '@/hooks/use-knowledge-request';
-import { renderHook } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { FormProvider, useForm } from 'react-hook-form';
-import { useDisableDifferenceEmbeddingDataset } from '../knowledge-base-item';
+import {
+  KnowledgeBaseFormField,
+  useDisableDifferenceEmbeddingDataset,
+} from '../knowledge-base-item';
 
 type IDataset = import('@/interfaces/database/dataset').IDataset;
 
@@ -33,6 +43,22 @@ jest.mock('@/hooks/use-knowledge-request', () => ({
 jest.mock('@/pages/agent/hooks/use-get-begin-query', () => ({
   useBuildQueryVariableOptions: jest.fn(),
 }));
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { defaultValue?: string }) =>
+      options?.defaultValue ?? key,
+  }),
+}));
+
+beforeAll(() => {
+  global.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Element.prototype.scrollIntoView = () => {};
+});
 
 function dataset(
   id: string,
@@ -54,6 +80,8 @@ function renderDisabledOptions(
   list: IDataset[],
   selectedId?: string,
   selectedDatasets: IDataset[] = [],
+  workspaceTenantId?: string,
+  sharedOnly = true,
 ) {
   jest.mocked(useFetchKnowledgeList).mockReturnValue({
     list,
@@ -76,7 +104,19 @@ function renderDisabledOptions(
   }
 
   const { result } = renderHook(
-    () => useDisableDifferenceEmbeddingDataset('dataset_ids'),
+    () =>
+      useDisableDifferenceEmbeddingDataset(
+        'dataset_ids',
+        undefined,
+        undefined,
+        workspaceTenantId === undefined
+          ? undefined
+          : {
+              tenantId: workspaceTenantId,
+              sharedOnly,
+              unavailableHint: 'Workspace only',
+            },
+      ),
     { wrapper: Wrapper },
   );
   return Object.fromEntries(
@@ -209,4 +249,130 @@ describe('dataset embedding selection', () => {
       });
     },
   );
+
+  it('only enables shared datasets in the chat team for a team chat', () => {
+    const list = [
+      {
+        ...dataset('shared', Composite),
+        tenant_id: 'team-a',
+        permission: 'team',
+      },
+      {
+        ...dataset('private', Composite),
+        tenant_id: 'team-a',
+        permission: 'me',
+      },
+      {
+        ...dataset('other-team', Composite),
+        tenant_id: 'team-b',
+        permission: 'team',
+      },
+    ];
+    expect(renderDisabledOptions(list, undefined, [], 'team-a')).toEqual({
+      shared: false,
+      private: true,
+    });
+    expect(renderDisabledOptions(list)).toEqual({
+      shared: false,
+      private: false,
+      'other-team': false,
+    });
+  });
+
+  it('keeps an existing private selection visible without using its embedding model', () => {
+    const shared = {
+      ...dataset('shared', Composite),
+      tenant_id: 'team-a',
+      permission: 'team',
+    };
+    const privateDataset = {
+      ...dataset('private', 'other@local@Ollama'),
+      tenant_id: 'team-a',
+      permission: 'me',
+    };
+    expect(
+      renderDisabledOptions([shared], 'private', [privateDataset], 'team-a'),
+    ).toEqual({ shared: false, private: true });
+  });
+
+  it('scopes personal chats to their workspace, including paginated searches', () => {
+    const personal = {
+      ...dataset('personal', Composite),
+      tenant_id: 'personal-space',
+      permission: 'me',
+    };
+    const previousSelection = {
+      ...dataset('other-space', 'other@local@Ollama'),
+      tenant_id: 'team-space',
+      permission: 'team',
+    };
+    expect(
+      renderDisabledOptions(
+        [personal],
+        previousSelection.id,
+        [previousSelection],
+        'personal-space',
+        false,
+      ),
+    ).toEqual({ personal: false, 'other-space': true });
+    expect(useFetchKnowledgeList).toHaveBeenLastCalledWith(
+      false,
+      '',
+      undefined,
+      undefined,
+      'personal-space',
+    );
+  });
+
+  it('shows private and shared knowledge bases in separate groups', () => {
+    const list = [
+      {
+        ...dataset('Shared library', Composite),
+        tenant_id: 'space',
+        permission: 'team',
+      },
+      {
+        ...dataset('Personal library', Composite),
+        tenant_id: 'space',
+        permission: 'me',
+      },
+      {
+        ...dataset('Other workspace', Composite),
+        tenant_id: 'other',
+        permission: 'team',
+      },
+    ];
+    renderDisabledOptions(list);
+
+    function Harness() {
+      const form = useForm({ defaultValues: { dataset_ids: [] } });
+      return (
+        <TooltipProvider>
+          <FormProvider {...form}>
+            <KnowledgeBaseFormField
+              workspaceScope={{
+                tenantId: 'space',
+                sharedOnly: false,
+                unavailableHint: 'Workspace only',
+              }}
+            />
+          </FormProvider>
+        </TooltipProvider>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByTestId('chat-datasets-combobox'));
+
+    const personal = within(
+      screen.getByRole('group', { name: 'Personal knowledge bases' }),
+    );
+    const workspace = within(
+      screen.getByRole('group', { name: 'Workspace knowledge bases' }),
+    );
+    expect(personal.getByText('Personal library')).toBeTruthy();
+    expect(personal.queryByText('Shared library')).toBeNull();
+    expect(workspace.getByText('Shared library')).toBeTruthy();
+    expect(workspace.queryByText('Personal library')).toBeNull();
+    expect(screen.queryByText('Other workspace')).toBeNull();
+  });
 });

@@ -885,6 +885,7 @@ Example: A 1 KB message with 1024-dim embedding uses ~9 KB. The 5 MB default lim
       manualSetup: 'Custom ingestion pipeline',
       builtIn: 'Built-in parsing template',
       applyParserSettingsTitle: 'Apply parser settings to existing files?',
+      applySavedParserSettings: 'Apply saved settings to existing files',
       parserSettingsChangeWarning:
         'Updated parser settings apply only to newly uploaded files by default. Choose “Yes” to also apply them to all existing files in this dataset, replacing any file-specific parser settings. You’ll need to manually re-parse those files for the changes to affect their content. Choose “No” to keep existing files’ settings unchanged.',
       parserSettingsApplied:
@@ -909,7 +910,7 @@ Example: A 1 KB message with 1024-dim embedding uses ~9 KB. The 5 MB default lim
       embeddingModelTip:
         'The default embedding model used by the dataset. Once the dataset has chunks, when switching the embedding model, the system randomly samples a few chunks for a compatibility check, re-embeds them with the new embedding model, and computes cosine similarity between the new and old vectors. Switching is allowed only when the average similarity of the sample is ≥ 0.9. Otherwise, you must delete all chunks in the dataset before you can change it.',
       permissionsTip:
-        "If it is set to 'Team', all your team members will be able to manage the dataset.",
+        'Select the workspace name to share this dataset with its members. Available actions depend on member permissions.',
       chunkTokenNumberTip:
         'It kind of sets the token threshold for a creating a chunk. A segment with fewer tokens than this threshold will be combined with the following segments until the token count exceeds the threshold, at which point a chunk is created. No new chunk is created unless a delimiter is encountered, even if the threshold is exceeded.',
       upload: 'Upload',
@@ -1238,7 +1239,7 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       datasetUnavailable:
         'The selected dataset is unavailable (deleted or has no chunks), please re-select',
       knowledgeBasesTip:
-        'Select the datasets to associate with this chat assistant. An empty dataset will not appear in the dropdown list.',
+        'Select the datasets to associate with this chat assistant. A dataset can be selected once it has searchable chunks.',
       system: 'System prompt',
       systemPlaceholder: `You are an intelligent assistant. Your primary function is to answer questions based strictly on the provided dataset.
 
@@ -1322,6 +1323,7 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       naiveSettings: 'Naive',
       agenticSettings: 'Agentic',
       agenticTemplate: 'Agentic template',
+      agenticAvailableTools: 'Available tools',
       agenticTemplateTip:
         'The system template the agentic RAG agent runs with. Editing it overrides the shipped default for this chat; reset to restore it.',
       agenticTemplateTooLong: 'Template must be at most 32768 characters',
@@ -2748,9 +2750,76 @@ Example: Virtual Hosted Style`,
       noStructureMindmap: 'No mind map yet',
       noStructureTimeline: 'No timeline yet',
       contents: 'Navigation',
+      wikiSummary: 'Summary',
+      wikiIndex: 'Index',
+      wikiIndexSearch: 'Search Wiki titles or summaries',
+      wikiIndexPrevious: 'Previous',
+      wikiIndexNext: 'Next',
+      wikiIndexSections: {
+        summary: 'Summaries',
+        topic: 'Topics',
+        entity: 'Entities',
+        concept: 'Concepts',
+      },
+      wikiSummarySearch: 'Search document names',
+      wikiSummaryEmpty: 'No summary yet',
+      wikiSummaryOverview: 'Overview',
+      wikiSummaryPoints: 'Key points',
+      wikiSummarySource: 'Original passage',
+      wikiSummarySourceNumber: 'Open source citation {{number}}',
       topics: 'Topics',
       searchEntity: 'Search entity',
       graphEntityCount: '{{returned}} / {{total}} entities',
+      graphEntityLegend: 'Entity types',
+      graphOverviewCount: '{{returned}} / {{total}} entities · {{edges}} edges',
+      graphVisibleCount: 'Showing {{nodes}} entities · {{edges}} edges',
+      graphEntityTypes: {
+        person: 'Person',
+        org: 'Organization',
+        product: 'Product or item',
+        regulation: 'Regulation',
+        location: 'Location',
+        system: 'System',
+        equipment: 'Equipment',
+        other: 'Other',
+      },
+      graphNeighborhoodCount:
+        '{{neighbors}} related entities · {{edges}} edges',
+      wikiGraphNeighborhoodCount:
+        '{{pages}} related pages · {{links}} directed links',
+      wikiGraphOverviewCount:
+        '{{returned}} / {{total}} pages · {{edges}} directed links',
+      wikiGraphVisibleCount:
+        'Showing {{nodes}} pages · {{edges}} directed links',
+      wikiGraphPageLegend: 'Page types',
+      wikiGraphEntitySubtypes: 'Entity subtypes',
+      wikiGraphPageTypes: {
+        entity: 'Entity',
+        concept: 'Concept',
+        topic: 'Topic',
+        other: 'Other',
+      },
+      wikiGraphLinkDetails: 'Wiki link details',
+      wikiGraphMutualLink: 'Bidirectional link',
+      wikiGraphOneWayLink: 'One-way link',
+      wikiGraphDirections: 'Link direction',
+      wikiGraphDirection: { all: 'All', in: 'Incoming', out: 'Outgoing' },
+      graphConnectionCount_one: '{{count}} relation',
+      graphConnectionCount_other: '{{count}} relations',
+      searchRelatedEntity: 'Search related entities',
+      graphRelationSources: 'View sources',
+      graphSourcesLoading: 'Loading source chunks…',
+      graphSourcesError: 'Could not load source chunks.',
+      graphSourcesEmpty: 'No source chunks available.',
+      graphRelations: {
+        owns: 'Owns',
+        part_of: 'Part of',
+        caused_by: 'Caused by',
+        regulates: 'Regulates',
+        located_in: 'Located in',
+        other: 'Other relation',
+        unknown: 'Unlabeled relation',
+      },
       sourceDocuments: 'Source documents',
       clearWikiTitle: 'Clear wiki',
       clearWikiDescription:
@@ -4101,7 +4170,8 @@ Important structured information may include: names, dates, locations, events, k
         agentStatus: 'Agent status:',
       },
       saveToMemory: 'Save to memory',
-      enterpriseMemoryVisibility: 'Workspace members can see content saved to the team memory store.',
+      enterpriseMemoryVisibility:
+        'Workspace members can see content saved to the team memory store.',
       retrievalFrom: 'Retrieval from',
       id: 'ID',
       state: 'State',

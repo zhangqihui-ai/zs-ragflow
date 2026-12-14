@@ -18,10 +18,12 @@ package entity
 
 // WorkspaceDepartment organizes members inside one team workspace.
 type WorkspaceDepartment struct {
-	ID       string `gorm:"column:id;primaryKey;size:32" json:"id"`
-	TenantID string `gorm:"column:tenant_id;size:32;not null;uniqueIndex:idx_workspace_department_name,priority:1" json:"-"`
-	Name     string `gorm:"column:name;size:128;not null" json:"name"`
-	NameKey  string `gorm:"column:name_key;size:128;not null;uniqueIndex:idx_workspace_department_name,priority:2" json:"-"`
+	ID          string  `gorm:"column:id;primaryKey;size:32" json:"id"`
+	TenantID    string  `gorm:"column:tenant_id;size:32;not null;uniqueIndex:idx_workspace_department_name,priority:1" json:"-"`
+	Name        string  `gorm:"column:name;size:128;not null" json:"name"`
+	ParentID    *string `gorm:"column:parent_id;size:32;index" json:"parent_id"`
+	Description string  `gorm:"size:512;not null;default:''" json:"description"`
+	NameKey     string  `gorm:"column:name_key;size:128;not null;uniqueIndex:idx_workspace_department_name,priority:2" json:"-"`
 	BaseModel
 }
 

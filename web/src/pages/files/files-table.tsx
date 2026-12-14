@@ -1,5 +1,7 @@
 'use client';
 
+import { useWorkspaceReadOnly } from '@/hooks/use-workspace-read-only';
+
 import {
   ColumnDef,
   ColumnFiltersState,
@@ -76,6 +78,7 @@ export function FilesTable({
   connectKnowledgeModal,
   showPrivilegeModal,
 }: FilesTableProps) {
+  const viewer = useWorkspaceReadOnly();
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     [],
@@ -291,7 +294,9 @@ export function FilesTable({
 
   const table = useReactTable({
     data: sortedFiles,
-    columns,
+    columns: viewer
+      ? columns.filter((col) => col.id !== 'actions' && col.id !== 'select')
+      : columns,
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     getCoreRowModel: getCoreRowModel(),

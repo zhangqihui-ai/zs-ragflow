@@ -25,7 +25,8 @@ import (
 )
 
 type workspaceNameRequest struct {
-	Name string `json:"name" binding:"required"`
+	Name        string `json:"name" binding:"required"`
+	Description string `json:"description"`
 }
 
 // CreateWorkspace creates an enterprise workspace for the authenticated user.
@@ -35,23 +36,43 @@ func (h *TenantHandler) CreateWorkspace(c *gin.Context) {
 		common.RespondError(c, common.CodeBadRequest, "workspace name is required")
 		return
 	}
-	workspace, err := h.tenantService.CreateWorkspace(c.Request.Context(), req.Name)
+	workspace, err := h.tenantService.CreateWorkspace(c.Request.Context(), req.Name, req.Description)
 	respondWorkspace(c, workspace, err)
 }
 
-// RenameWorkspace updates an enterprise workspace name.
-func (h *TenantHandler) RenameWorkspace(c *gin.Context) {
-	var req workspaceNameRequest
+// UpdateWorkspace updates a workspace's editable metadata.
+func (h *TenantHandler) UpdateWorkspace(c *gin.Context) {
+	var req struct {
+		Name        *string `json:"name"`
+		Description *string `json:"description"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.RespondError(c, common.CodeBadRequest, "workspace name is required")
+		common.RespondError(c, common.CodeBadRequest, "空间信息格式不正确。")
 		return
 	}
-	respondWorkspace(c, nil, h.tenantService.RenameWorkspace(c.Request.Context(), c.Param("tenant_id"), req.Name))
+	respondWorkspace(c, nil, h.tenantService.UpdateWorkspace(c.Request.Context(), c.Param("tenant_id"), req.Name, req.Description))
+}
+
+func (h *TenantHandler) SetWorkspaceStorageQuota(c *gin.Context) {
+	var req struct {
+		QuotaBytes int64 `json:"storage_quota_bytes" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.RespondError(c, common.CodeBadRequest, "请输入有效的存储配额。")
+		return
+	}
+	respondWorkspace(c, nil, h.tenantService.SetWorkspaceStorageQuota(c.Request.Context(), c.Param("tenant_id"), req.QuotaBytes))
 }
 
 // ArchiveWorkspace archives an enterprise workspace.
 func (h *TenantHandler) ArchiveWorkspace(c *gin.Context) {
 	respondWorkspace(c, nil, h.tenantService.ArchiveWorkspace(c.Request.Context(), c.Param("tenant_id")))
+}
+
+func (h *TenantHandler) GetWorkspaceLeaveDetails(c *gin.Context) {
+	tenantID := c.Param("tenant_id")
+	details, err := h.tenantService.WorkspaceLeaveDetails(c.Request.Context(), tenantID)
+	respondWorkspace(c, details, err)
 }
 
 // SetWorkspaceMemberRole changes a member's role or transfers ownership.

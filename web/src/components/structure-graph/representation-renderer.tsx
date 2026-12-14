@@ -15,6 +15,7 @@
  */
 
 import ArtifactForceGraph from '@/components/artifact-force-graph';
+import { type GraphConnection } from '@/components/artifact-force-graph/connections';
 import { TreeView, type TreeDataItem } from '@/components/ui/tree-view';
 import { CompilationTemplateKind } from '@/constants/compilation';
 import {
@@ -59,6 +60,10 @@ const EmptyForceGraphData: IArtifactGraph = { entities: [], relations: [] };
 interface RepresentationRendererProps {
   template?: IStructureGraphTemplate;
   onNodeClick?: (node: ClickableNode) => void;
+  onGraphEntitySelect?: (name: string) => void;
+  onGraphConnectionClick?: (connection: GraphConnection) => void;
+  selectedGraphConnectionId?: string;
+  onClearGraphConnection?: () => void;
   highlightNodeId?: string | null;
   totalEntities?: number;
   returnedEntities?: number;
@@ -85,6 +90,10 @@ function UnsupportedPlaceholder({ kind }: { kind: StructureTemplateKind }) {
 export function RepresentationRenderer({
   template,
   onNodeClick,
+  onGraphEntitySelect,
+  onGraphConnectionClick,
+  selectedGraphConnectionId,
+  onClearGraphConnection,
   highlightNodeId,
   totalEntities,
   returnedEntities,
@@ -129,6 +138,14 @@ export function RepresentationRenderer({
       }
     },
     [onNodeClick],
+  );
+
+  const handleGraphEntityClick = useCallback(
+    (node: IArtifactGraphEntity) => {
+      onGraphEntitySelect?.(node.name);
+      handleArtifactNodeClick(node);
+    },
+    [handleArtifactNodeClick, onGraphEntitySelect],
   );
 
   const handleMindMapNodeClick = useCallback(
@@ -200,7 +217,11 @@ export function RepresentationRenderer({
             getNodeId={getArtifactNodeName}
             getNodeColor={getKnowledgeGraphNodeColor}
             getNodeLabel={getKnowledgeGraphNodeLabel}
-            onNodeClick={handleArtifactNodeClick}
+            onNodeClick={handleGraphEntityClick}
+            onConnectionClick={onGraphConnectionClick}
+            selectedConnectionId={selectedGraphConnectionId}
+            onClearConnection={onClearGraphConnection}
+            showEntityLegend={Boolean(onGraphConnectionClick)}
             highlightNodeId={highlightNodeId}
             totalEntities={totalEntities}
             returnedEntities={returnedEntities}

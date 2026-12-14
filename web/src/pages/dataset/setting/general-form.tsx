@@ -21,7 +21,7 @@ import { useOwnerTenantId } from '../contexts/knowledge-base-context';
 import { EmbeddingModelItem } from './embedding-model-form-field';
 import { PermissionFormField } from './permission-form-field';
 
-export function GeneralForm() {
+export function GeneralForm({ workspaceName }: { workspaceName?: string }) {
   const form = useFormContext();
   const { t } = useTranslation();
   const ownerTenantId = useOwnerTenantId();
@@ -128,7 +128,7 @@ export function GeneralForm() {
           );
         }}
       />
-      <PermissionFormField></PermissionFormField>
+      <PermissionFormField workspaceName={workspaceName} />
       <EmbeddingModelItem
         isEdit={true}
         ownerTenantId={ownerTenantId}

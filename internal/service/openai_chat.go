@@ -76,6 +76,8 @@ type FormattedChunk struct {
 	RowID            interface{} `json:"row_id"`
 	DocType          interface{} `json:"doc_type"`
 	DocumentMetadata interface{} `json:"document_metadata"`
+	WikiPages        interface{} `json:"wiki_pages,omitempty"`
+	GraphRelations   interface{} `json:"graph_relations,omitempty"`
 }
 
 // OpenAICompletionResponse is the non-streaming response payload.
@@ -1099,6 +1101,8 @@ func formatChunks(chunks []map[string]interface{}) []FormattedChunk {
 			RowID:            chunk["row_id"],
 			DocType:          getValue(chunk, "doc_type_kwd", "doc_type"),
 			DocumentMetadata: chunk["document_metadata"],
+			WikiPages:        chunk["wiki_pages"],
+			GraphRelations:   chunk["graph_relations"],
 		})
 	}
 	return out

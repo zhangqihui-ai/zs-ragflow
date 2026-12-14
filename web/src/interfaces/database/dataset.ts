@@ -58,6 +58,7 @@ export interface IDataset {
   tenant_avatar: string;
   tenant_embd_id: number;
   tenant_id: string;
+  workspace_name?: string;
   operator_permission: number;
   token_num: number;
   update_date: string;
@@ -239,6 +240,7 @@ export interface IArtifact {
   slug: string;
   title: string;
   page_type?: string;
+  topic?: string;
   summary?: string;
 }
 
@@ -247,6 +249,34 @@ export interface IArtifactTopic {
   title: string;
   slug: string;
   page_count?: number;
+}
+
+export type WikiIndexKind = 'summary' | 'topic' | 'entity' | 'concept';
+
+export interface IWikiIndexEntry extends IArtifact {
+  document_id?: string;
+}
+
+export interface IWikiIndexSection {
+  kind: WikiIndexKind;
+  total: number;
+  items: IWikiIndexEntry[];
+}
+
+export interface IWikiSummaryDocument {
+  id: string;
+  name: string;
+  has_summary: boolean;
+}
+
+export interface IWikiSummaryPoint {
+  text: string;
+  chunk_ids: string[];
+}
+
+export interface IWikiDocumentSummary {
+  overview: IWikiSummaryPoint;
+  points: IWikiSummaryPoint[];
 }
 
 export interface IArtifactPage {
@@ -284,6 +314,8 @@ export interface IWikiCommitListResponse {
 
 export interface IArtifactGraphEntity {
   slug: string;
+  graph_id?: string;
+  page_type?: string;
   name: string;
   aliases: string[];
   description: string;
@@ -309,14 +341,20 @@ export interface IArtifactAlteration {
 export interface IArtifactGraphRelation {
   from: string;
   to: string;
+  from_id?: string;
+  to_id?: string;
   type?: string;
+  source_chunk_ids?: string[];
+  source_doc_ids?: string[];
 }
 
 export interface IArtifactGraph {
+  root_id?: string;
   entities: IArtifactGraphEntity[];
   relations: IArtifactGraphRelation[];
   total_entities?: number;
   returned_entities?: number;
+  returned_relations?: number;
 }
 
 // Permission types for dataset configuration
