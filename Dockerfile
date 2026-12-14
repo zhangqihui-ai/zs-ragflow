@@ -158,7 +158,7 @@ RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
 
 # ── web-builder stage ──
 
-FROM runner-${TARGETARCH} AS web-builder
+FROM runner-${TARGETARCH} AS web-deps
 USER root
 
 WORKDIR /ragflow
@@ -172,6 +172,8 @@ RUN --mount=type=cache,id=ragflow_npm,target=/root/.npm,sharing=locked \
 COPY zs-rag-web/package.json zs-rag-web/package-lock.json ./zs-rag-web/
 RUN --mount=type=cache,id=ragflow_npm,target=/root/.npm,sharing=locked \
     cd zs-rag-web && npm ci --no-audit --no-fund
+
+FROM web-deps AS web-builder
 
 # The new frontend imports shared components and assets from web/.
 COPY web web
@@ -199,7 +201,7 @@ RUN --mount=type=bind,source=.git,target=/ragflow/.git \
 FROM runner-${TARGETARCH} AS ragflow-native-libs
 
 # ── go-builder stage ──
-FROM runner-${TARGETARCH} AS go-builder
+FROM runner-${TARGETARCH} AS go-deps
 USER root
 SHELL ["/bin/bash", "-c"]
 WORKDIR /ragflow
@@ -262,6 +264,7 @@ COPY build.sh ./
 COPY internal/binding/cpp internal/binding/cpp
 RUN git config --global safe.directory "*" && ./build.sh --cpp
 
+FROM go-deps AS go-builder
 COPY internal internal
 COPY cmd cmd
 COPY Dockerfile ./
