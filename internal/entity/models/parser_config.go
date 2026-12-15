@@ -27,17 +27,15 @@ type ParserConfig struct {
 	StreamParser func(map[string]any) (*TokenUsage, bool)
 	// ExtractStreamReasoning extracts the reasoning text from a parsed
 	// delta map (the delta field of one streaming event), if any.
-	// Defaults to reading delta.reasoning_content.
 	ExtractStreamReasoning func(delta map[string]any) string
 }
 
-// extractDefaultStreamReasoning reads the reasoning text from a parsed
-// delta (delta.reasoning_content).
 func extractDefaultStreamReasoning(delta map[string]any) string {
-	if r, ok := delta["reasoning_content"].(string); ok {
-		return r
+	if reasoning, ok := delta["reasoning_content"].(string); ok && reasoning != "" {
+		return reasoning
 	}
-	return ""
+	reasoning, _ := delta["reasoning"].(string)
+	return reasoning
 }
 
 // OpenAIParserConfig is the ParserConfig for OpenAI-compatible APIs

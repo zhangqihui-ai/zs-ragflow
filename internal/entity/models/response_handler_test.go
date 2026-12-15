@@ -23,6 +23,37 @@ import (
 	"testing"
 )
 
+func TestStreamingReasoningAliases(t *testing.T) {
+	stream := `data: {"choices":[{"delta":{"reasoning":"one"}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"","reasoning":" two"}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":null,"reasoning":" three"}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":" four","reasoning":"duplicate","content":"answer"}}]}
+
+data: [DONE]
+
+`
+	var answer, reasoning strings.Builder
+	err := HandleStreamingResponse(io.NopCloser(strings.NewReader(stream)), nil, nil, OpenAIParserConfig,
+		func(content, thought *string) error {
+			if thought != nil {
+				reasoning.WriteString(*thought)
+			}
+			if content != nil {
+				answer.WriteString(*content)
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reasoning.String() != "one two three four" || answer.String() != "answer[DONE]" {
+		t.Fatalf("reasoning=%q answer=%q", reasoning.String(), answer.String())
+	}
+}
+
 // TestHandleStreamingResponseBareRootFinishReason verifies the shared handler
 // terminates the stream when an event carries only a root-level finish_reason
 // with no choices and no trailing [DONE]. Before the fix this event was

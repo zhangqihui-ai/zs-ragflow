@@ -52,16 +52,17 @@ func (v *VllmModel) Name() string {
 	return "VLLM"
 }
 
-// applyVllmCompatibleThinking maps Qwen3 controls to the chat-template payload
-// expected by vLLM while preserving the generic thinking payload for other models.
 func applyVllmCompatibleThinking(reqBody map[string]interface{}, modelName string, config *ChatConfig) {
 	modelNameLower := strings.ToLower(modelName)
-	if strings.Contains(modelNameLower, "qwen3") {
+	isQwen3 := strings.Contains(modelNameLower, "qwen3")
+	if isQwen3 || strings.Contains(modelNameLower, "deepseek-v4") {
 		enableThinking := false
 		if config != nil && config.Thinking != nil {
 			enableThinking = *config.Thinking
+		} else if !isQwen3 {
+			return
 		}
-		if strings.Contains(modelNameLower, "-preview") || strings.Contains(modelNameLower, "2.4t-a95b") {
+		if isQwen3 && (strings.Contains(modelNameLower, "-preview") || strings.Contains(modelNameLower, "2.4t-a95b")) {
 			enableThinking = true
 		}
 

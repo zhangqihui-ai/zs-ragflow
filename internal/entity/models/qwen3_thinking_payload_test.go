@@ -69,7 +69,7 @@ func runThinkingPayloadRequest(t *testing.T, driver ModelDriver, modelName strin
 	}
 }
 
-func TestVllmCompatibleQwen3ThinkingPayload(t *testing.T) {
+func TestVllmCompatibleThinkingPayload(t *testing.T) {
 	withSSRFBypass(t)
 
 	drivers := []struct {
@@ -90,16 +90,20 @@ func TestVllmCompatibleQwen3ThinkingPayload(t *testing.T) {
 		},
 	}
 	cases := []struct {
-		name     string
-		model    string
-		thinking *bool
-		want     bool
+		name         string
+		model        string
+		thinking     *bool
+		want         bool
+		omitTemplate bool
 	}{
 		{name: "default disabled", model: "qwen3-8b", want: false},
 		{name: "explicit enabled", model: "Qwen/Qwen3-8B", thinking: boolPointer(true), want: true},
 		{name: "explicit disabled", model: "qwen3-8b", thinking: boolPointer(false), want: false},
 		{name: "preview forced enabled", model: "qwen3.8-max-preview", thinking: boolPointer(false), want: true},
 		{name: "flagship forced enabled", model: "qwen3.8-2.4t-a95b", thinking: boolPointer(false), want: true},
+		{name: "deepseek default", model: "deepseek-v4-flash-w8a8", omitTemplate: true},
+		{name: "deepseek enabled", model: "deepseek-v4-flash-w8a8", thinking: boolPointer(true), want: true},
+		{name: "deepseek disabled", model: "deepseek-ai/DeepSeek-V4-Pro-preview", thinking: boolPointer(false)},
 	}
 
 	for _, driverCase := range drivers {
@@ -121,6 +125,14 @@ func TestVllmCompatibleQwen3ThinkingPayload(t *testing.T) {
 					runThinkingPayloadRequest(t, driverCase.new(server.URL), testCase.model, stream, config)
 
 					body := <-requestBody
+					if testCase.omitTemplate {
+						for _, field := range []string{"thinking", "enable_thinking", "chat_template_kwargs"} {
+							if _, exists := body[field]; exists {
+								t.Errorf("unexpected default override: %s", field)
+							}
+						}
+						return
+					}
 					templateKwargs, ok := body["chat_template_kwargs"].(map[string]interface{})
 					if !ok {
 						t.Fatalf("chat_template_kwargs=%#v, want object", body["chat_template_kwargs"])
