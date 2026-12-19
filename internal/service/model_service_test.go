@@ -881,6 +881,72 @@ func TestResolveSavedProviderModelConfigUsePermissionCannotOverrideSavedEndpoint
 	}
 }
 
+func TestResolveSavedProviderModelConfigPersonalWorkspaceOwnerOverrides(t *testing.T) {
+	db := setupModelProviderServiceTestDB(t)
+	useModelProviderServiceTestDB(t, db)
+	seedModelProviderServiceScope(t, db)
+	activeStatus := string(entity.TenantMembershipStatusJoined)
+	validStatus := string(entity.StatusValid)
+	tenantName := "personal-workspace"
+	if err := db.AutoMigrate(&entity.Tenant{}); err != nil {
+		t.Fatalf("migrate tenant table: %v", err)
+	}
+	if err := db.Create(&entity.Tenant{
+		ID:            "tenant-1",
+		Name:          &tenantName,
+		WorkspaceType: entity.WorkspacePersonal,
+		Status:        &validStatus,
+	}).Error; err != nil {
+		t.Fatalf("seed personal workspace tenant: %v", err)
+	}
+	if err := db.Model(&entity.TenantModelProvider{}).Where("id = ?", "provider-1").Update("tenant_id", "tenant-1").Error; err != nil {
+		t.Fatalf("move provider into personal workspace: %v", err)
+	}
+	if err := db.Model(&entity.TenantModelInstance{}).Where("id = ?", "instance-1").Updates(map[string]interface{}{
+		"api_key": "sk-owner-secret",
+		"extra":   `{"region":"","base_url":"https://ark.cn-beijing.volces.com/api/plan/v3"}`,
+	}).Error; err != nil {
+		t.Fatalf("update saved instance: %v", err)
+	}
+	if err := db.Create(&entity.UserTenant{
+		ID: "user-tenant-owner", UserID: "user-1", TenantID: "tenant-1", Role: string(permission.RoleOwner), Status: &activeStatus,
+	}).Error; err != nil {
+		t.Fatalf("seed workspace owner: %v", err)
+	}
+	if err := db.Create(&entity.UserTenant{
+		ID: "user-tenant-member", UserID: "member-1", TenantID: "tenant-1", Role: string(permission.RoleNormal), Status: &activeStatus,
+	}).Error; err != nil {
+		t.Fatalf("seed workspace member: %v", err)
+	}
+
+	service := NewModelProviderService()
+	ownerCtx := serviceTestContext(t, "user-1", "tenant-1")
+
+	instances, code, err := service.ListProviderInstances(ownerCtx, "OpenAI")
+	if err != nil || code != common.CodeSuccess || len(instances) != 1 || instances[0]["is_owner"] != true {
+		t.Fatalf("ListProviderInstances(owner in personal workspace) = (%v, %v, %v), want is_owner=true", instances, code, err)
+	}
+
+	overrideURL := "https://ark.cn-beijing.volces.com/api/plan/v3"
+	ownerConfig, err := service.ResolveSavedProviderModelConfig(ownerCtx, "OpenAI", "default", SavedProviderModelOptions{
+		BaseURL: &overrideURL,
+	})
+	if err != nil {
+		t.Fatalf("ResolveSavedProviderModelConfig(owner in personal workspace) error = %v, want success", err)
+	}
+	if ownerConfig.APIKey != "sk-owner-secret" || ownerConfig.BaseURL != overrideURL {
+		t.Fatalf("ownerConfig = %+v, want stored key and overridden base URL", ownerConfig)
+	}
+
+	memberCtx := serviceTestContext(t, "member-1", "tenant-1")
+	_, err = service.ResolveSavedProviderModelConfig(memberCtx, "OpenAI", "default", SavedProviderModelOptions{
+		BaseURL: &overrideURL,
+	})
+	if err == nil || !errors.Is(err, permission.ErrPermissionDenied) {
+		t.Fatalf("ResolveSavedProviderModelConfig(member override in personal workspace) error = %v, want hidden denial", err)
+	}
+}
+
 func TestCheckConnectionDeniesBeforeCallingProvider(t *testing.T) {
 	db := setupModelProviderServiceTestDB(t)
 	useModelProviderServiceTestDB(t, db)

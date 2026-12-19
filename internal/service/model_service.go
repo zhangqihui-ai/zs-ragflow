@@ -352,6 +352,10 @@ type SavedProviderModelConfig struct {
 	Region  string
 }
 
+func canManageProviderInstance(access permission.Access) bool {
+	return access.Source == permission.AccessSourceOwner || access.Allows(permission.OperationUpdate)
+}
+
 // ResolveSavedProviderModelConfig validates access to a saved provider
 // instance and returns the credentials and endpoint for model discovery.
 func (m *ModelProviderService) ResolveSavedProviderModelConfig(ctx context.Context, providerName, instanceName string, options SavedProviderModelOptions) (SavedProviderModelConfig, error) {
@@ -384,7 +388,7 @@ func (m *ModelProviderService) ResolveSavedProviderModelConfig(ctx context.Conte
 		_, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return SavedProviderModelConfig{}, normalizedErr
 	}
-	if access.Source != permission.AccessSourceOwner && hasSavedProviderInstanceOverrides(options.APIKeyConfig, options.BaseURL, options.Region) {
+	if !canManageProviderInstance(access) && hasSavedProviderInstanceOverrides(options.APIKeyConfig, options.BaseURL, options.Region) {
 		_, normalizedErr := permissionresponse.NormalizeHidden(permission.ErrPermissionDenied)
 		return SavedProviderModelConfig{}, normalizedErr
 	}
@@ -1109,7 +1113,7 @@ func (m *ModelProviderService) ListProviderInstances(ctx context.Context, provid
 			"region":              extraFields["region"],
 			"status":              instance.Status,
 			"operator_permission": access.PermissionMask,
-			"is_owner":            access.Source == permission.AccessSourceOwner,
+			"is_owner":            canManageProviderInstance(access),
 		})
 	}
 
@@ -1170,9 +1174,9 @@ func (m *ModelProviderService) ShowProviderInstance(ctx context.Context, provide
 		"region":        extraFields["region"],
 		"base_url":      extraFields["base_url"],
 		"status":        instance.Status,
-		"is_owner":      access.Allows(permission.OperationUpdate),
+		"is_owner":      canManageProviderInstance(access),
 	}
-	if access.Source == permission.AccessSourceOwner || access.Allows(permission.OperationUpdate) {
+	if canManageProviderInstance(access) {
 		configured, config, credentialStatus, credentialMasks := providerInstanceCredentialMetadata(instance.APIKey)
 		result["api_key_configured"] = configured
 		result["api_key_config"] = config
@@ -1322,7 +1326,7 @@ func (m *ModelProviderService) CheckConnection(ctx context.Context, providerName
 			if clearAPIKey || apiKey != "" {
 				return common.CodeBadRequest, errors.New("saved credentials cannot be combined with submitted credentials")
 			}
-			if instanceAccess.Source != permission.AccessSourceOwner && (region != "" || baseURL != "" || hasSavedProviderAPIKeyConfig(req.APIKeyConfig)) {
+			if !canManageProviderInstance(instanceAccess) && (region != "" || baseURL != "" || hasSavedProviderAPIKeyConfig(req.APIKeyConfig)) {
 				code, normalizedErr := permissionresponse.NormalizeHidden(permission.ErrPermissionDenied)
 				return code, normalizedErr
 			}

@@ -52,6 +52,37 @@ describe('Azure OpenAI provider configuration', () => {
   });
 });
 
+describe('VolcEngine provider configuration', () => {
+  const config = ProviderConfigMap[LLMFactory.VolcEngine];
+
+  it('exposes an editable base_url field and forwards it on verify and submit', () => {
+    expect(
+      config.fields.find((field) => field.name === 'base_url'),
+    ).toMatchObject({
+      type: 'inputSelect',
+      required: false,
+      shouldRender: 'hideWhenInstanceExists',
+    });
+
+    const values = {
+      instance_name: 'volcengine',
+      api_key: 'ark-test-key',
+      base_url: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+    };
+
+    expect(config.verifyTransform?.(values)).toMatchObject({
+      apiKey: 'ark-test-key',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+    });
+    expect(config.submitTransform?.(values)).toMatchObject({
+      instance_name: 'volcengine',
+      llm_factory: LLMFactory.VolcEngine,
+      api_key: 'ark-test-key',
+      base_url: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+    });
+  });
+});
+
 describe('MinerU provider configuration', () => {
   const config = ProviderConfigMap[LLMFactory.MinerU];
 
