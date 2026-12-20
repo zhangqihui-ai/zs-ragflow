@@ -1,4 +1,6 @@
+import CopyToClipboard from '@/components/copy-to-clipboard';
 import Image from '@/components/image';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
@@ -8,156 +10,235 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useDatasetEditButtonDisabled } from '@/ee/hooks/logic-hooks/use-permission';
-import type { ChunkDocType, IChunk } from '@/interfaces/database/dataset';
+import type { IChunk } from '@/interfaces/database/dataset';
 import { cn } from '@/lib/utils';
 import { sanitizeHtmlWithImagesAsText } from '@/utils/dom-util';
-import { CheckedState } from '@radix-ui/react-checkbox';
-import classNames from 'classnames';
-import { useEffect, useState } from 'react';
+import type { CheckedState } from '@radix-ui/react-checkbox';
+import { Pencil } from 'lucide-react';
+import { memo, type MouseEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChunkTextMode } from '../../constant';
+import { sourceBoxes } from '../../locations';
 import styles from './index.module.less';
 
-interface IProps {
+interface Props {
   item: IChunk;
+  index: number;
   checked: boolean;
-  switchChunk: (available?: number, chunkIds?: string[]) => void;
-  editChunk: (chunkId: string) => void;
-  handleCheckboxClick: (chunkId: string, checked: boolean) => void;
+  switchChunk: (available: number, ids: string[]) => void;
+  editChunk: (id: string) => void;
+  handleCheckboxClick?: (id: string, checked: boolean) => void;
   selected: boolean;
-  cited?: boolean;
-  clickChunkCard: (chunkId: string) => void;
+  clickChunkCard: (id: string, locate?: boolean) => void;
   textMode: ChunkTextMode;
-  t?: string | number; // Cache-busting key for images
+  imageCacheKey?: number;
+  focus: boolean;
+  json: boolean;
+  pdf: boolean;
+  highlighted: boolean;
+  onHover: (id: string) => void;
 }
-
-const ChunkCard = ({
+function ChunkCard({
   item,
+  index,
   checked,
-  handleCheckboxClick,
-  editChunk,
   switchChunk,
+  editChunk,
+  handleCheckboxClick,
   selected,
-  cited,
   clickChunkCard,
   textMode,
-  t: imageCacheKey,
-}: IProps) => {
+  imageCacheKey,
+  focus,
+  json,
+  pdf,
+  highlighted,
+  onHover,
+}: Props) {
   const { t } = useTranslation();
-  const datasetEditButtonDisabled = useDatasetEditButtonDisabled();
-
-  const available = Number(item.available_int);
-  const [enabled, setEnabled] = useState(false);
-
-  const onChange = (checked: boolean) => {
-    setEnabled(checked);
-    switchChunk(available === 0 ? 1 : 0, [item.chunk_id]);
-  };
-
-  const handleCheck = (e: CheckedState) => {
-    handleCheckboxClick(item.chunk_id, e === 'indeterminate' ? false : e);
-  };
-
-  const handleContentDoubleClick = () => {
-    editChunk(item.chunk_id);
-  };
-
-  const handleContentClick = () => {
-    clickChunkCard(item.chunk_id);
-  };
-
-  useEffect(() => {
-    setEnabled(available === 1);
-  }, [available]);
-
-  const chunkType =
-    ((item.doc_type_kwd &&
-      String(item.doc_type_kwd)?.toLowerCase()) as ChunkDocType) || 'text';
-
+  const readOnly = useDatasetEditButtonDisabled() || json;
+  const id = item.chunk_id;
+  const type = String(item.doc_type_kwd ?? '').toLowerCase() || 'other';
+  const typeName = t('chunk.docType.' + type, {
+    defaultValue: t('chunk.docType.other'),
+  });
+  const pages = pdf
+    ? Array.from(new Set(sourceBoxes([item]).map((box) => box.page)))
+    : [];
+  const pageLabel =
+    pages.length > 0 ? t('chunk.pageNumber', { page: pages.join(', ') }) : '';
+  function change(value: boolean) {
+    switchChunk(value ? 1 : 0, [id]);
+  }
+  function check(value: CheckedState) {
+    handleCheckboxClick?.(id, value === true);
+  }
+  function edit() {
+    if (!readOnly) editChunk(id);
+  }
+  function select() {
+    clickChunkCard(id);
+  }
+  function locate() {
+    clickChunkCard(id, true);
+  }
+  function handleClick(e: MouseEvent) {
+    if (
+      !(e.target as Element).closest('a,button') &&
+      !window.getSelection()?.toString()
+    )
+      select();
+  }
+  function handleKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' && e.target === e.currentTarget) select();
+  }
+  function enter() {
+    onHover(id);
+  }
+  function leave() {
+    onHover('');
+  }
+  const thumbnail = item.image_id && (!focus || type === 'image') && !json;
+  const jsonText = json
+    ? JSON.stringify(
+        {
+          chunk_id: id,
+          type,
+          content: item.content_with_weight,
+          positions: item.positions,
+          available: item.available_int === 1,
+        },
+        null,
+        2,
+      )
+    : '';
   return (
     <Card
       as="article"
-      className={classNames(
-        'relative flex-none p-3 pt-6 shadow-none transition-colors',
-        cited
-          ? 'bg-nav-active-bg border-nav-active-text'
-          : selected && 'bg-text-primary/15',
+      data-chunk={id}
+      aria-current={selected || undefined}
+      onMouseEnter={enter}
+      onMouseLeave={leave}
+      className={cn(
+        'flex items-start gap-2.5 px-3 py-3 shadow-none',
+        focus && 'rounded-none border-0 border-b',
+        highlighted && 'border-[var(--dashboard-blue)] bg-bg-card',
+        selected && styles.selected,
       )}
     >
-      <span
-        className="
-        absolute top-0 right-0 px-4 py-1
-        leading-none text-xs text-text-disabled
-        bg-bg-card rounded-bl-2xl rounded-tr-lg
-        border-l-0.5 border-b-0.5 border-border-button"
-      >
-        {t(`chunk.docType.${chunkType}`)}
-      </span>
-
-      <div className="flex items-start justify-between gap-2.5">
+      {!readOnly && handleCheckboxClick && (
         <Checkbox
-          className="mt-1"
-          onCheckedChange={handleCheck}
+          className="mt-1.5"
           checked={checked}
+          onCheckedChange={check}
+          aria-label={t('chunk.selectRow', { index })}
         />
-
-        {/* Using <Tooltip> instead of <Popover> to avoid flickering when hovering over the image */}
-        {item.image_id && (
-          <Tooltip>
-            <TooltipTrigger>
-              <Image
-                t={imageCacheKey}
-                id={item.image_id}
-                documentId={item.doc_id}
-                className="mt-1 rounded !w-28 object-contain"
-              />
-            </TooltipTrigger>
-
-            <TooltipContent
-              className="p-0"
-              align="start"
-              side="left"
-              sideOffset={-20}
-              tabIndex={-1}
-            >
-              <Image
-                t={imageCacheKey}
-                id={item.image_id}
-                documentId={item.doc_id}
-                className="size-full max-w-[50vw] max-h-[50vh] object-contain"
-              />
-            </TooltipContent>
-          </Tooltip>
-        )}
-
-        <section
-          className={cn(styles.content, 'flex-1')}
-          onDoubleClick={handleContentDoubleClick}
-          onClick={handleContentClick}
-        >
-          <div
-            dangerouslySetInnerHTML={{
-              __html: sanitizeHtmlWithImagesAsText(item.content_with_weight),
-            }}
-            className={classNames(
-              'whitespace-pre-wrap break-words',
-              textMode === ChunkTextMode.Ellipse && 'line-clamp-3',
+      )}
+      {thumbnail && (
+        <Tooltip>
+          <TooltipTrigger
+            onClick={select}
+            aria-label={t('chunk.selectRow', { index })}
+            className="w-[16%] max-w-28 shrink-0"
+          >
+            <Image
+              t={imageCacheKey}
+              id={item.image_id}
+              documentId={item.doc_id}
+              className={cn(
+                'w-full rounded object-contain',
+                textMode === ChunkTextMode.Ellipse ? 'max-h-24' : 'max-h-36',
+              )}
+            />
+          </TooltipTrigger>
+          <TooltipContent className="p-0 max-w-[50vw]" side="left">
+            <Image
+              t={imageCacheKey}
+              id={item.image_id}
+              documentId={item.doc_id}
+              className="max-h-[50vh] object-contain"
+            />
+          </TooltipContent>
+        </Tooltip>
+      )}
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 mb-1.5 text-xs text-text-secondary">
+          <Button
+            variant="static"
+            size="auto"
+            onClick={select}
+            className={cn(
+              'text-xs',
+              selected && 'text-[var(--dashboard-blue)]',
             )}
-          />
-        </section>
-
-        <div>
-          <Switch
-            checked={enabled}
-            onCheckedChange={onChange}
-            aria-readonly
-            className="!m-0"
-            disabled={datasetEditButtonDisabled}
-          />
+          >
+            #{String(index).padStart(2, '0')}　{typeName}
+          </Button>
+          {pageLabel && (
+            <Button
+              variant="static"
+              size="auto"
+              className="min-w-0 text-xs text-text-secondary hover:underline"
+              onClick={locate}
+              title={t('chunk.locate')}
+            >
+              <span className="truncate">{pageLabel}</span>
+            </Button>
+          )}
+          <div className="ms-auto flex items-center gap-2">
+            <CopyToClipboard
+              text={json ? jsonText : item.content_with_weight}
+              size="icon-xs"
+              className="text-text-secondary hover:text-text-primary"
+              aria-label={t('common.copy')}
+            />
+            {!readOnly && (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={t('chunk.editChunk')}
+                title={t('chunk.editChunk')}
+                onClick={edit}
+              >
+                <Pencil className="size-3.5" />
+              </Button>
+            )}
+            {!json && (
+              <Switch
+                checked={item.available_int === 1}
+                aria-label={t('chunk.enabled')}
+                onCheckedChange={change}
+                disabled={readOnly}
+              />
+            )}
+          </div>
+        </div>
+        <div
+          className={cn(styles.content, 'cursor-pointer text-sm leading-6')}
+          tabIndex={0}
+          onKeyDown={handleKey}
+          onClick={handleClick}
+          onDoubleClick={edit}
+        >
+          {json ? (
+            <pre className="whitespace-pre-wrap break-all text-xs">
+              {jsonText}
+            </pre>
+          ) : (
+            <div
+              className={cn(
+                'whitespace-pre-wrap break-words',
+                textMode === ChunkTextMode.Ellipse &&
+                  'line-clamp-3 max-h-24 [&_tr:nth-child(n+3)]:hidden [&_thead~tbody_tr:nth-child(n+2)]:hidden',
+              )}
+              dangerouslySetInnerHTML={{
+                __html: sanitizeHtmlWithImagesAsText(item.content_with_weight),
+              }}
+            />
+          )}
         </div>
       </div>
     </Card>
   );
-};
-
-export default ChunkCard;
+}
+export default memo(ChunkCard);

@@ -903,6 +903,17 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 			"must_not": map[string]interface{}{"exists": "compile_kwd"},
 		},
 	}
+	// Keep the same search and ordering so a location's offset maps to the
+	// corresponding page of the filtered management list.
+	if req.LocationsOnly {
+		searchReq.SelectFields = []string{"id", "position_int", "doc_type_kwd"}
+	}
+	if req.ChunkType != "" {
+		searchReq.Filter["doc_type_kwd"] = req.ChunkType
+	}
+	if len(req.PDFPages) > 0 {
+		searchReq.Filter["page_num_int"] = req.PDFPages
+	}
 	if len(req.ChunkIDs) > 0 {
 		searchReq.Filter["id"] = req.ChunkIDs
 	}
@@ -919,6 +930,16 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 	}
 
 	chunks := make([]map[string]interface{}, 0, len(searchResp.Chunks))
+	if req.LocationsOnly {
+		for _, hit := range searchResp.Chunks {
+			chunks = append(chunks, map[string]interface{}{
+				"chunk_id":     hit["id"],
+				"positions":    hit["position_int"],
+				"doc_type_kwd": hit["doc_type_kwd"],
+			})
+		}
+		return &service.ListChunksResponse{Total: searchResp.Total, Chunks: chunks}, nil
+	}
 	for _, chunk := range searchResp.Chunks {
 		// Inline formatChunkForList
 		result := make(map[string]interface{})
@@ -1043,11 +1064,121 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 		"update_date":      utility.FormatTimeToString(doc.UpdateDate, timeFormat),
 	}
 
+	var typeCounts map[string]int64
+	if req.IncludeTypeCounts {
+		typeCounts = s.resolveChunkTypeCounts(ctx, req, searchReq, searchResp)
+	}
+
 	return &service.ListChunksResponse{
-		Total:  searchResp.Total,
-		Chunks: chunks,
-		Doc:    docInfo,
+		Total:      searchResp.Total,
+		Chunks:     chunks,
+		Doc:        docInfo,
+		TypeCounts: typeCounts,
 	}, nil
+}
+
+func (s *ChunkService) resolveChunkTypeCounts(
+	ctx context.Context,
+	req *service.ListChunksRequest,
+	searchReq *types.SearchRequest,
+	searchResp *types.SearchResult,
+) map[string]int64 {
+	counts := map[string]int64{
+		"all":   searchResp.Total,
+		"text":  0,
+		"table": 0,
+		"image": 0,
+	}
+	if req.ChunkType == "" && int64(len(searchResp.Chunks)) == searchResp.Total {
+		for _, row := range searchResp.Chunks {
+			switch normalizeChunkDocType(row["doc_type_kwd"]) {
+			case "text":
+				counts["text"]++
+			case "table":
+				counts["table"]++
+			case "image":
+				counts["image"]++
+			}
+		}
+		if other := counts["all"] - counts["text"] - counts["table"] - counts["image"]; other > 0 {
+			counts["other"] = other
+		}
+		return counts
+	}
+
+	baseFilter := make(map[string]interface{}, len(searchReq.Filter))
+	for k, v := range searchReq.Filter {
+		if k == "doc_type_kwd" {
+			continue
+		}
+		baseFilter[k] = v
+	}
+
+	countFor := func(chunkType string) (int64, bool) {
+		filter := make(map[string]interface{}, len(baseFilter)+1)
+		for k, v := range baseFilter {
+			filter[k] = v
+		}
+		if chunkType != "" {
+			filter["doc_type_kwd"] = chunkType
+		}
+		resp, err := s.docEngine.Search(ctx, &types.SearchRequest{
+			IndexNames:         searchReq.IndexNames,
+			MatchExprs:         searchReq.MatchExprs,
+			KbIDs:              searchReq.KbIDs,
+			Offset:             0,
+			Limit:              1,
+			IncludeUnavailable: searchReq.IncludeUnavailable,
+			SelectFields:       []string{"id"},
+			Filter:             filter,
+		})
+		if err != nil {
+			return 0, false
+		}
+		return resp.Total, true
+	}
+
+	if req.ChunkType != "" {
+		total, ok := countFor("")
+		if !ok {
+			return nil
+		}
+		counts["all"] = total
+	}
+
+	for _, chunkType := range []string{"text", "table", "image"} {
+		if req.ChunkType == chunkType {
+			counts[chunkType] = searchResp.Total
+			continue
+		}
+		total, ok := countFor(chunkType)
+		if !ok {
+			return nil
+		}
+		counts[chunkType] = total
+	}
+	if other := counts["all"] - counts["text"] - counts["table"] - counts["image"]; other > 0 {
+		counts["other"] = other
+	}
+	return counts
+}
+
+func normalizeChunkDocType(v interface{}) string {
+	switch raw := v.(type) {
+	case string:
+		return strings.ToLower(strings.TrimSpace(raw))
+	case []string:
+		if len(raw) > 0 {
+			return strings.ToLower(strings.TrimSpace(raw[0]))
+		}
+	case []interface{}:
+		if len(raw) > 0 {
+			if s, ok := raw[0].(string); ok {
+				return strings.ToLower(strings.TrimSpace(s))
+			}
+		}
+	}
+	return ""
 }
 
 func (s *ChunkService) SwitchChunks(ctx context.Context, datasetID, documentID string, availableInt int, chunkIDs []string) error {

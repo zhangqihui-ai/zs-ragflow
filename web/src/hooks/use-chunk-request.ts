@@ -19,11 +19,13 @@ import message from '@/components/ui/message';
 import { PaginationProps } from '@/interfaces/antd-compat';
 import { ResponseGetType, ResponseType } from '@/interfaces/database/base';
 import {
+  ChunkDocType,
   IArtifactGraphRelation,
   IChunk,
   IKnowledgeFile,
 } from '@/interfaces/database/dataset';
 import kbService from '@/services/knowledge-service';
+import { isPdf } from '@/utils/document-util';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDebounce } from 'ahooks';
 import chunk from 'lodash/chunk';
@@ -45,41 +47,27 @@ export interface IChunkListResult {
   setPagination?: (pagination: { page: number; pageSize?: number }) => void;
   available: number | undefined;
   handleSetAvailable: (available: number | undefined) => void;
+  locations?: IChunkLocation[];
+  documentLocations?: IChunkLocation[];
+  clearFilters: () => void;
+  locationsLoading?: boolean;
+  locationsError?: boolean;
+  isPlaceholderData?: boolean;
+  listError?: boolean;
   dataUpdatedAt?: number; // Timestamp when data was last updated - useful for cache busting
 }
 
+export type IChunkLocation = Pick<
+  IChunk,
+  'chunk_id' | 'positions' | 'doc_type_kwd'
+>;
+
 const ChunkKeys = {
   lists: () => ['fetchChunkList'] as const,
-  list: (
-    knowledgeId: string,
-    documentId: string,
-    page: number,
-    pageSize: number,
-    keywords?: string,
-    available?: number,
-    chunkIds?: string[],
-  ) =>
-    [
-      ...ChunkKeys.lists(),
-      knowledgeId,
-      documentId,
-      page,
-      pageSize,
-      keywords,
-      available,
-      chunkIds,
-    ] as const,
-};
-
-export const useSelectChunkList = () => {
-  const queryClient = useQueryClient();
-  const data = queryClient.getQueriesData<{
-    data: IChunk[];
-    total: number;
-    documentInfo: IKnowledgeFile;
-  }>({ queryKey: ChunkKeys.lists() });
-
-  return data?.at(-1)?.[1];
+  list: (filters: object, page: number, size: number) =>
+    [...ChunkKeys.lists(), filters, page, size] as const,
+  locations: (filters: object) =>
+    [...ChunkKeys.lists(), filters, 'locations'] as const,
 };
 
 export const useDeleteChunk = () => {
@@ -214,11 +202,17 @@ export function useFetchGraphRelationSources(
 
 export const useFetchNextChunkList = (
   enabled = true,
-  options?: { chunkIds?: string[]; focusChunkId?: string },
+  options?: {
+    chunkIds?: string[];
+    focusChunkId?: string;
+    chunkType?: ChunkDocType;
+    locations?: boolean;
+  },
 ): ResponseGetType<{
   data: IChunk[];
   total: number;
   documentInfo: IKnowledgeFile;
+  typeCounts?: Record<string, number>;
 }> &
   IChunkListResult => {
   const focusChunkId = options?.focusChunkId;
@@ -227,40 +221,48 @@ export const useFetchNextChunkList = (
     : options?.chunkIds?.slice(0, 100);
   const { pagination, setPagination } = useGetPaginationWithRouter();
   const { documentId, knowledgeId } = useGetKnowledgeSearchParams();
-  const { searchString, handleInputChange } = useHandleSearchChange();
+  const { searchString, handleInputChange, setSearchString } =
+    useHandleSearchChange();
   const [available, setAvailable] = useState<number | undefined>();
   const debouncedSearchString = useDebounce(searchString, { wait: 500 });
   const page = focusChunkId ? 1 : pagination.current;
-  const keywords = focusChunkId ? undefined : debouncedSearchString;
-  const availability = focusChunkId ? undefined : available;
-
+  const keywords =
+    focusChunkId || !searchString
+      ? undefined
+      : debouncedSearchString || undefined;
+  const filters = {
+    kb_id: knowledgeId,
+    doc_id: documentId,
+    keywords,
+    available_int: focusChunkId ? undefined : available,
+    chunk_ids: chunkIds?.join(',') || undefined,
+    chunk_type: focusChunkId ? undefined : options?.chunkType,
+  };
   const {
-    data,
+    data = {
+      data: [] as IChunk[],
+      total: 0,
+      documentInfo: {} as IKnowledgeFile,
+      typeCounts: undefined as Record<string, number> | undefined,
+    },
     isFetching: loading,
+    isPlaceholderData,
+    isError: listError,
     dataUpdatedAt,
   } = useQuery({
-    queryKey: ChunkKeys.list(
-      knowledgeId,
-      documentId,
-      page,
-      pagination.pageSize,
-      keywords,
-      availability,
-      chunkIds,
-    ),
+    queryKey: ChunkKeys.list(filters, page, pagination.pageSize),
     placeholderData: (previousData: any) =>
       previousData ?? { data: [], total: 0, documentInfo: {} }, // https://github.com/TanStack/query/issues/8183
     gcTime: 0,
     enabled: enabled && !!knowledgeId && !!documentId,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await kbService.chunkList({
-        kb_id: knowledgeId,
-        doc_id: documentId,
+        ...filters,
+        include_type_counts:
+          options?.locations && !focusChunkId ? true : undefined,
+        signal,
         page,
         size: Math.min(pagination.pageSize, 100),
-        available_int: availability,
-        keywords,
-        chunk_ids: chunkIds,
       });
       if (data.code === 0) {
         const res = data.data;
@@ -268,26 +270,39 @@ export const useFetchNextChunkList = (
           data: res.chunks,
           total: res.total,
           documentInfo: res.doc,
+          typeCounts: res.type_counts,
         };
       }
 
-      return (
-        data?.data ?? {
-          data: [],
-          total: 0,
-          documentInfo: {},
-        }
-      );
+      throw new Error(data.message);
     },
   });
 
-  const onInputChange: React.ChangeEventHandler<HTMLInputElement> = useCallback(
-    (e) => {
-      setPagination({ page: 1 });
-      handleInputChange(e);
-    },
-    [handleInputChange, setPagination],
+  const canLocate = Boolean(
+    enabled &&
+    options?.locations &&
+    !focusChunkId &&
+    (isPdf(data.documentInfo?.name) || data.documentInfo?.type === 'pdf'),
   );
+  const needsIndex = canLocate && data.total > pagination.pageSize;
+  const locations = useChunkLocations(
+    filters,
+    needsIndex && !isPlaceholderData,
+  );
+  // Keep document offsets separate from search ranking. Citation and
+  // Artifact scopes stay restricted to their own source IDs.
+  const filtered =
+    canLocate &&
+    !filters.chunk_ids &&
+    !!(keywords || filters.chunk_type || available !== undefined);
+  const documentLocations = useChunkLocations(
+    { kb_id: knowledgeId, doc_id: documentId },
+    filtered && !isPlaceholderData,
+  );
+  const clearFilters = useCallback(() => {
+    setSearchString('');
+    setAvailable(undefined);
+  }, [setSearchString]);
 
   const handleSetAvailable = useCallback(
     (a: number | undefined) => {
@@ -303,14 +318,82 @@ export const useFetchNextChunkList = (
     pagination,
     setPagination,
     searchString,
-    handleInputChange: onInputChange,
+    handleInputChange,
+    isPlaceholderData,
+    listError,
+    clearFilters,
+    locations: needsIndex ? locations.data : undefined,
+    documentLocations:
+      filtered && (!needsIndex || locations.data)
+        ? documentLocations.data
+        : undefined,
+    locationsLoading:
+      (needsIndex && locations.isPending) ||
+      (filtered && documentLocations.isPending),
+    locationsError:
+      (needsIndex && locations.isError) ||
+      (filtered && documentLocations.isError),
     available,
     handleSetAvailable,
-    dataUpdatedAt, // Timestamp when data was last updated - useful for cache busting
+    dataUpdatedAt,
   };
 };
 
+const LocationsBatchSize = 500;
+const MaxLocationsChunks = 5000;
+const LocationsConcurrency = 4;
+
+function useChunkLocations(filters: object, enabled: boolean) {
+  return useQuery({
+    queryKey: ChunkKeys.locations(filters),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const fetchBatch = async (page: number) => {
+        signal.throwIfAborted();
+        const { data: response } = await kbService.chunkList({
+          ...filters,
+          page,
+          size: LocationsBatchSize,
+          view: 'locations',
+          signal,
+        });
+        if (response.code !== 0) throw new Error(response.message);
+        return response.data as { chunks: IChunkLocation[]; total: number };
+      };
+
+      const first = await fetchBatch(1);
+      const total = Math.min(first.total, MaxLocationsChunks);
+      if (first.chunks.length >= total) return first.chunks;
+      if (first.chunks.length < LocationsBatchSize) {
+        throw new Error('Incomplete chunk locations');
+      }
+
+      const lastPage = Math.ceil(total / LocationsBatchSize);
+      const result: IChunkLocation[] = [...first.chunks];
+      for (let start = 2; start <= lastPage; start += LocationsConcurrency) {
+        const pages: number[] = [];
+        for (
+          let p = start;
+          p < start + LocationsConcurrency && p <= lastPage;
+          p++
+        ) {
+          pages.push(p);
+        }
+        const batches = await Promise.all(pages.map(fetchBatch));
+        for (const batch of batches) {
+          result.push(...batch.chunks);
+        }
+      }
+      return result;
+    },
+  });
+}
+
 export const useSwitchChunk = () => {
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { knowledgeId } = useGetKnowledgeSearchParams();
   const {
@@ -329,6 +412,7 @@ export const useSwitchChunk = () => {
         kb_id: knowledgeId,
       });
       if (data.code === 0) {
+        await queryClient.invalidateQueries({ queryKey: ChunkKeys.lists() });
         message.success(t('message.modified'));
       }
       return data?.code;

@@ -1,105 +1,100 @@
+import { useGetDocumentUrl } from '@/components/document-preview/hooks';
+import { PageHeader } from '@/components/page-header';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { RAGFlowPagination } from '@/components/ui/ragflow-pagination';
+import { ResizableHandle, ResizablePanel } from '@/components/ui/resizable';
+import { Segmented, type SegmentedValue } from '@/components/ui/segmented';
+import {
+  QueryStringMap,
+  useNavigatePage,
+} from '@/hooks/logic-hooks/navigate-hooks';
 import {
   useFetchNextChunkList,
   useSwitchChunk,
 } from '@/hooks/use-chunk-request';
-import type { IChunk } from '@/interfaces/database/dataset';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router';
-import ChunkCard from './components/chunk-card';
-import CreatingModal from './components/chunk-creating-modal';
-import { ChunkTextMode } from './constant';
-import {
-  useChangeChunkTextMode,
-  useDeleteChunkByIds,
-  useGetChunkHighlights,
-  useHandleChunkCardClick,
-  useUpdateChunk,
-} from './hooks';
-
-import ChunkResultBar from './components/chunk-result-bar';
-import CheckboxSets from './components/chunk-result-bar/checkbox-sets';
-import DocumentViewSwitch from './components/document-view-switch';
-// import DocumentHeader from './components/document-preview/document-header';
-
+import type { ChunkDocType, IChunk } from '@/interfaces/database/dataset';
+import { cn } from '@/lib/utils';
 import {
   ClaimsPanel,
   type ClaimsPanelState,
   type EvidencePanelState,
   NodeDetailPanel,
 } from '@/pages/chunk/representation/components/claim-list';
-import { useGetDocumentUrl } from '@/components/document-preview/hooks';
-import { PageHeader } from '@/components/page-header';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import message from '@/components/ui/message';
-import { RAGFlowPagination } from '@/components/ui/ragflow-pagination';
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from '@/components/ui/resizable';
-import { Spin } from '@/components/ui/spin';
-import {
-  QueryStringMap,
-  useNavigatePage,
-} from '@/hooks/logic-hooks/navigate-hooks';
-import { useClearSelectionOnPageChange } from '@/hooks/logic-hooks/use-clear-selection-on-page-change';
 import { getExtension } from '@/utils/document-util';
-import { useMemoizedFn } from 'ahooks';
-import { LucideArrowBigLeft } from 'lucide-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useMemoizedFn, useSize } from 'ahooks';
+import { ArrowLeft, CircleHelp } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  PanelGroup,
+  type ImperativePanelGroupHandle,
+} from 'react-resizable-panels';
+import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router';
+import ChunkCard from './components/chunk-card';
+import CreatingModal from './components/chunk-creating-modal';
+import ChunkResultBar from './components/chunk-result-bar';
+import CheckboxSets from './components/chunk-result-bar/checkbox-sets';
+import DocumentHeader from './components/document-header';
+import DocumentViewSwitch, {
+  type ArtifactPanel,
+} from './components/document-view-switch';
+import { ChunkTextMode } from './constant';
+import {
+  useChangeChunkTextMode,
+  useDeleteChunkByIds,
+  useUpdateChunk,
+} from './hooks';
+import { useSourceNavigation } from './use-source-navigation';
 
-function Chunk() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const citedChunkId = searchParams.get('chunk_id') ?? '';
-  const [filterChunkIds, setFilterChunkIds] = useState<string[]>([]);
-  const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
-  // The artifact tree publishes its claims / evidence content upward; the page
-  // renders it as a resizable column between the tree and the chunk list, and
-  // shows only two columns while nothing is open.
-  const [claimsPanel, setClaimsPanel] = useState<ClaimsPanelState | null>(null);
-  const [evidencePanel, setEvidencePanel] = useState<EvidencePanelState | null>(
-    null,
-  );
-  const { removeChunk } = useDeleteChunkByIds();
-  const chunkQuery = useFetchNextChunkList(true, {
-    chunkIds: filterChunkIds,
-    focusChunkId: citedChunkId,
-  });
-  const {
-    data: { documentInfo, data = [], total },
-    pagination,
-    loading,
-    searchString,
-    handleInputChange,
-    available,
-    handleSetAvailable,
-    dataUpdatedAt,
-  } = chunkQuery;
-  const { handleChunkCardClick, selectedChunkId: clickedChunkId } =
-    useHandleChunkCardClick();
-  const citedChunk = data.find((chunk) => chunk.chunk_id === citedChunkId);
-  const selectedChunkId = citedChunkId
-    ? (citedChunk?.chunk_id ?? '')
-    : clickedChunkId;
-  const showAllChunks = useCallback(() => {
-    setFilterChunkIds([]);
-    setSearchParams((params) => {
-      const next = new URLSearchParams(params);
-      next.delete('chunk_id');
-      next.delete('page');
-      return next;
-    });
-  }, [setSearchParams]);
-
+type Props = {
+  artifactPanel?: ArtifactPanel;
+  onFocusChange?: (focus: boolean) => void;
+};
+export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const { t } = useTranslation();
-  const { changeChunkTextMode, textMode } = useChangeChunkTextMode();
+  const [params, setParams] = useSearchParams();
+  const citedId = params.get('chunk_id') ?? '';
+  const [filterIds, setFilterIds] = useState<string[]>([]);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [chunkType, setChunkType] = useState<ChunkDocType>();
+  const [claims, setClaims] = useState<ClaimsPanelState | null>(null);
+  const [evidence, setEvidence] = useState<EvidencePanelState | null>(null);
+  const detail = !!(claims || evidence);
+  const [focused, setFocused] = useState(false);
+  const [json, setJson] = useState(false);
+  const group = useRef<ImperativePanelGroupHandle>(null);
+  const previousLayout = useRef<number[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  const width = useSize(root)?.width;
+  const stacked = !!width && width < (detail ? 870 : 610);
+  const fileUrl = useGetDocumentUrl(false);
+  const { navigateToDataFile, getQueryString } = useNavigatePage();
+  const { removeChunk } = useDeleteChunkByIds();
   const { switchChunk } = useSwitchChunk();
-  const [chunkList, setChunkList] = useState(data);
-  useEffect(() => {
-    setChunkList(data);
-  }, [data]);
+  const { changeChunkTextMode, textMode } = useChangeChunkTextMode();
   const {
     chunkUpdatingLoading,
     onChunkUpdatingOk,
@@ -109,335 +104,416 @@ function Chunk() {
     chunkUpdatingVisible,
     documentId,
   } = useUpdateChunk();
-  const { navigateToDataFile, getQueryString } = useNavigatePage();
-  const fileUrl = useGetDocumentUrl(false);
-
-  const clearSelectedChunkIds = useCallback(() => {
-    setSelectedChunkIds([]);
-  }, []);
-
-  // Stable identities: the artifact tree republishes its panel content whenever
-  // the claims request settles, so an unstable callback would loop that effect.
-  const handleClaimsPanelChange = useCallback(
-    (panel: ClaimsPanelState | null) => setClaimsPanel(panel),
-    [],
-  );
-  const handleEvidencePanelChange = useCallback(
-    (panel: EvidencePanelState | null) => setEvidencePanel(panel),
-    [],
-  );
-
-  useClearSelectionOnPageChange(pagination, clearSelectedChunkIds);
-
-  const selectAllChunk = useCallback(
-    (checked: boolean) => {
-      setSelectedChunkIds(checked ? data.map((x) => x.chunk_id) : []);
-    },
-    [data],
-  );
-
-  const handleSingleCheckboxClick = useCallback(
-    (chunkId: string, checked: boolean) => {
-      setSelectedChunkIds((previousIds) => {
-        const idx = previousIds.findIndex((x) => x === chunkId);
-        const nextIds = [...previousIds];
-        if (checked && idx === -1) {
-          nextIds.push(chunkId);
-        } else if (!checked && idx !== -1) {
-          nextIds.splice(idx, 1);
-        }
-        return nextIds;
-      });
-    },
-    [],
-  );
-
-  const handleChunkIdsChange = useMemoizedFn((chunkIds: string[]) => {
-    setFilterChunkIds(chunkIds);
-    clearSelectedChunkIds();
-    pagination.onChange?.(1, pagination.pageSize);
+  const query = useFetchNextChunkList(true, {
+    chunkIds: filterIds,
+    focusChunkId: citedId,
+    chunkType,
+    locations: true,
   });
-
-  const showSelectedChunkWarning = useCallback(() => {
-    message.warning(t('message.pleaseSelectChunk'));
-  }, [t]);
-
-  const handleRemoveChunk = useCallback(async () => {
-    if (selectedChunkIds.length > 0) {
-      const resCode: number = await removeChunk(selectedChunkIds, documentId);
-      if (resCode === 0) {
-        clearSelectedChunkIds();
-      }
-    } else {
-      showSelectedChunkWarning();
-    }
+  const {
+    data: { documentInfo: file, data: rows = [], total = 0, typeCounts },
+    pagination,
+    loading,
+    searchString,
+    available,
+    handleSetAvailable,
+    dataUpdatedAt,
+  } = query;
+  const fileType =
+    file?.type === 'pdf'
+      ? 'pdf'
+      : getExtension(file?.name ?? '') || file?.type || '';
+  const pdf = fileType === 'pdf';
+  function clearType() {
+    setChunkType(undefined);
+  }
+  const nav = useSourceNavigation(
+    query,
+    pdf,
+    focused,
+    citedId,
+    !!checked.length,
+    clearType,
+  );
+  const selected = rows.find((r) => r.chunk_id === nav.selected);
+  const items = citedId ? rows.filter((r) => r.chunk_id === citedId) : rows;
+  const listKey = nav.rowKey;
+  const { current, size } = nav;
+  const stableOffsetRef = useRef(nav.offset);
+  if (!query.isPlaceholderData) {
+    stableOffsetRef.current = nav.offset;
+  }
+  const displayOffset = query.isPlaceholderData
+    ? stableOffsetRef.current
+    : nav.offset;
+  useEffect(() => {
+    if (citedId || loading || query.listError || query.isPlaceholderData)
+      return;
+    const lastPage = Math.max(1, Math.ceil(total / size));
+    if (current > lastPage) pagination.onChange?.(lastPage, size);
   }, [
-    selectedChunkIds,
-    documentId,
-    removeChunk,
-    showSelectedChunkWarning,
-    clearSelectedChunkIds,
+    citedId,
+    loading,
+    query.listError,
+    query.isPlaceholderData,
+    total,
+    current,
+    size,
+    pagination,
   ]);
-
-  const handleSwitchChunk = useCallback(
-    async (available?: number, chunkIds?: string[]) => {
-      let ids = chunkIds;
-      if (!chunkIds) {
-        ids = selectedChunkIds;
-        if (selectedChunkIds.length === 0) {
-          showSelectedChunkWarning();
-          return;
-        }
-      }
-
-      const resCode: number = await switchChunk({
+  useLayoutEffect(() => {
+    setChecked([]);
+  }, [listKey, current, size, available, searchString, chunkType]);
+  useEffect(() => () => onFocusChange?.(false), [onFocusChange]);
+  const handleIds = useMemoizedFn((ids: string[]) => {
+    setFilterIds(ids);
+    setChecked([]);
+    pagination.onChange?.(1, size);
+  });
+  const selectAll = useCallback(
+    (value: boolean) => setChecked(value ? rows.map((r) => r.chunk_id) : []),
+    [rows],
+  );
+  const check = useCallback(
+    (id: string, value: boolean) =>
+      setChecked((ids) => (value ? [...ids, id] : ids.filter((i) => i !== id))),
+    [],
+  );
+  const remove = useMemoizedFn(async () => {
+    if (checked.length && (await removeChunk(checked, documentId)) === 0)
+      setChecked([]);
+  });
+  const toggle = useMemoizedFn(async (value?: number, ids = checked) => {
+    if (ids.length)
+      await switchChunk({
         chunk_ids: ids,
-        available_int: available,
+        available_int: value,
         doc_id: documentId,
       });
-      if (ids?.length && resCode === 0) {
-        chunkList.forEach((x: any) => {
-          if (ids.indexOf(x['chunk_id']) > -1) {
-            x['available_int'] = available;
-          }
-        });
-        setChunkList(chunkList);
-      }
+  });
+  function toggleFocus() {
+    const layout = group.current?.getLayout() ?? [];
+    if (!focused) previousLayout.current = layout;
+    if (detail) {
+      group.current?.setLayout(
+        !focused
+          ? [36, 26, 38]
+          : previousLayout.current.length === 3
+            ? previousLayout.current
+            : [34, 26, 40],
+      );
+    } else {
+      group.current?.setLayout(
+        !focused
+          ? [50, 50]
+          : previousLayout.current.length === 2
+            ? previousLayout.current
+            : [40, 60],
+      );
+    }
+    onFocusChange?.(!focused);
+    setFocused(!focused);
+  }
+  function showAll() {
+    setFilterIds([]);
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('chunk_id');
+      next.delete('page');
+      return next;
+    });
+  }
+  function create() {
+    void showChunkUpdatingModal();
+  }
+  function changeType(next?: ChunkDocType) {
+    setChunkType(next);
+    pagination.onChange?.(1, size);
+  }
+  function changeView(value: SegmentedValue) {
+    setJson(value === 'json');
+  }
+  const preventHash = useCallback((e: React.MouseEvent) => {
+    if ((e.target as Element).closest('a[href="#"]')) e.preventDefault();
+  }, []);
+  const handleConfirmOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) nav.cancelPendingJump();
     },
-    [
-      switchChunk,
-      documentId,
-      selectedChunkIds,
-      showSelectedChunkWarning,
-      chunkList,
-    ],
+    [nav],
   );
-
-  const { highlights, setWidthAndHeight } =
-    useGetChunkHighlights(selectedChunkId);
-  const selectedChunk = citedChunkId
-    ? citedChunk
-    : data.find((chunk) => chunk.chunk_id === selectedChunkId);
-  const positions = Array.isArray(selectedChunk?.positions)
-    ? selectedChunk.positions
-    : [];
-
-  // Two columns until the artifact tree opens a claims / evidence panel: the
-  // middle column only exists while there is something to show in it.
-  const showArtifactDetail = Boolean(claimsPanel || evidencePanel);
-
-  const fileType = useMemo(() => {
-    const name = documentInfo?.name || '';
-    if (name.includes('.')) {
-      return getExtension(name);
-    }
-    switch (documentInfo?.type) {
-      case 'doc':
-      case 'visual':
-        return documentInfo?.name?.split('.').pop() || documentInfo.type;
-      case 'docx':
-      case 'txt':
-      case 'md':
-      case 'mdx':
-      case 'pdf':
-        return documentInfo.type;
-    }
-    return 'unknown';
-  }, [documentInfo]);
-
-  // Remount the virtual list exactly when the rendered set changes. Keying on
-  // the id sequence (instead of dataUpdatedAt) means a background refetch that
-  // returns the same chunks does not reset scroll, while search / page /
-  // filter results get a fresh virtualizer with no stale heights.
-  const listKey = useMemo(
-    () => chunkList.map((x) => x.chunk_id).join(','),
-    [chunkList],
-  );
-
+  const confirmMessageKey =
+    nav.confirmJump?.kind === 'clearChecked'
+      ? 'chunk.clearCheckedConfirm'
+      : nav.confirmJump?.kind === 'clearFilters'
+        ? 'chunk.clearFiltersConfirm'
+        : 'chunk.changePageConfirm';
+  const confirmActionKey =
+    nav.confirmJump?.kind === 'changePage'
+      ? 'chunk.confirmJumpAction'
+      : 'chunk.clearAndLocate';
   return (
-    <main className="h-dvh flex flex-col">
-      <PageHeader>
-        <Button
-          variant="outline"
-          onClick={navigateToDataFile(
-            getQueryString(QueryStringMap.id) as string,
-          )}
-        >
-          <LucideArrowBigLeft />
-          {t('common.back')}
-        </Button>
-      </PageHeader>
-
-      <Card className="mx-5 mb-5 flex-1 h-0 p-0 bg-transparent shadow-none">
-        <CardContent className="p-0 h-full flex flex-row divide-x-0.5 rtl:divide-x-reverse">
-          <ResizablePanelGroup direction="horizontal" className="flex-1">
-            {/* id + order must be explicit: the middle column mounts after the
-                first render, and without them react-resizable-panels orders
-                panels by registration, so it would sit AFTER the chunk list
-                and its resize handles would drag in the wrong direction. */}
+    <main className="flex flex-col h-dvh min-w-0">
+      {!onFocusChange && (
+        <PageHeader>
+          <Button
+            variant="outline"
+            onClick={navigateToDataFile(
+              getQueryString(QueryStringMap.id) as string,
+            )}
+          >
+            <ArrowLeft />
+            {t('common.back')}
+          </Button>
+        </PageHeader>
+      )}
+      <Card className="flex flex-1 flex-col min-h-0 overflow-hidden p-0 shadow-none">
+        <DocumentHeader
+          file={file}
+          focused={focused}
+          onToggle={toggleFocus}
+          pages={nav.pages}
+        />
+        <div ref={root} className="flex-1 min-h-0 min-w-0">
+          <PanelGroup
+            direction={stacked ? 'vertical' : 'horizontal'}
+            ref={group}
+          >
             <ResizablePanel
               id="artifact-tree"
               order={1}
               defaultSize={40}
-              minSize={20}
+              minSize={
+                stacked
+                  ? 25
+                  : Math.min(45, Math.max(20, 30000 / (width || 1200)))
+              }
             >
-              <article className="h-full flex flex-col">
-                <DocumentViewSwitch
-                  documentInfo={documentInfo}
-                  fileType={fileType}
-                  highlights={highlights}
-                  setWidthAndHeight={setWidthAndHeight}
-                  url={fileUrl}
-                  positions={positions}
-                  selectedText={selectedChunk?.content_with_weight}
-                  onChunkIdsChange={handleChunkIdsChange}
-                  onClaimsPanelChange={handleClaimsPanelChange}
-                  onEvidencePanelChange={handleEvidencePanelChange}
-                />
-              </article>
+              <DocumentViewSwitch
+                artifactPanel={artifactPanel}
+                fileType={fileType}
+                url={fileUrl}
+                positions={selected?.positions}
+                selectedText={selected?.content_with_weight}
+                pdf={nav.pdfProps}
+                onToggleLink={nav.toggleLink}
+                onChunkIdsChange={handleIds}
+                onClaimsPanelChange={setClaims}
+                onEvidencePanelChange={setEvidence}
+              />
             </ResizablePanel>
-
-            <ResizableHandle
-              withHandle
-              className="bg-border-button w-[0.5px]"
-            />
-
-            {/* Separate conditionals rather than a fragment: PanelGroup pairs
-                each handle with the panels adjacent to it in registration
-                order, and a fragment would hide these children from it. */}
-            {showArtifactDetail && (
+            <ResizableHandle withHandle className="bg-border-button" />
+            {detail && (
               <ResizablePanel
                 id="artifact-detail"
                 order={2}
                 defaultSize={30}
                 minSize={20}
               >
-                <article className="h-full flex flex-col">
-                  {claimsPanel && (
+                <article className="h-full flex flex-col min-h-0">
+                  {claims && (
                     <div className="flex-1 min-h-0">
-                      <ClaimsPanel {...claimsPanel} />
+                      <ClaimsPanel {...claims} />
                     </div>
                   )}
-                  {evidencePanel && (
+                  {evidence && (
                     <div className="flex-1 min-h-0">
-                      <NodeDetailPanel {...evidencePanel} />
+                      <NodeDetailPanel {...evidence} />
                     </div>
                   )}
                 </article>
               </ResizablePanel>
             )}
-
-            {showArtifactDetail && (
-              <ResizableHandle
-                withHandle
-                className="bg-border-button w-[0.5px]"
-              />
+            {detail && (
+              <ResizableHandle withHandle className="bg-border-button" />
             )}
-
             <ResizablePanel
               id="chunk-list"
-              order={showArtifactDetail ? 3 : 2}
+              order={detail ? 3 : 2}
               defaultSize={60}
-              minSize={30}
+              minSize={
+                stacked
+                  ? 30
+                  : Math.min(50, Math.max(30, 31500 / (width || 1200)))
+              }
             >
-              <article className="h-full flex flex-col">
-                <header className="flex-0 p-5 pb-2.5 border-b-0.5 border-b-border-button">
-                  <h2 className="text-[24px]">{t('chunk.chunkResult')}</h2>
-                  <div className="text-[14px] text-text-secondary">
-                    {t('chunk.chunkResultTip')}
-                  </div>
-                  {citedChunkId && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="mt-3"
-                      onClick={showAllChunks}
-                    >
-                      {t('chunk.viewAllChunks')}
-                    </Button>
-                  )}
-                </header>
-
-                <Spin spinning={loading} className="flex-1 h-0" size="large">
-                  <div className="relative @container h-full px-5 pb-5 overflow-hidden flex flex-col">
-                    {!citedChunkId && (
-                      <div
-                        className="
-                        sticky top-0 z-[1] bg-bg-base space-y-4 py-5
-                        @4xl:flex @4xl:justify-between @4xl:items-center
-                        @4xl:space-y-0 @4xl:gap-4
-                      "
-                        role="toolbar"
+              <article className="flex h-full min-h-0 flex-col @container">
+                <div className="flex items-center h-12 shrink-0 justify-between gap-2 px-3">
+                  <Segmented
+                    className="gap-0"
+                    buttonSize="xs"
+                    options={[
+                      { label: t('chunk.chunkResult'), value: 'chunks' },
+                      {
+                        label: 'JSON',
+                        value: 'json',
+                        title: t('chunk.chunkJson'),
+                      },
+                    ]}
+                    value={json ? 'json' : 'chunks'}
+                    onChange={changeView}
+                  />
+                  <div className="flex items-center gap-1.5">
+                    {citedId ? (
+                      <Button variant="outline" size="xs" onClick={showAll}>
+                        {t('chunk.viewAllChunks')}
+                      </Button>
+                    ) : (
+                      total > 0 &&
+                      rows.length > 0 && (
+                        <span
+                          className={cn(
+                            'text-text-secondary text-xs whitespace-nowrap',
+                            query.isPlaceholderData && 'opacity-50',
+                          )}
+                        >
+                          {displayOffset + 1}–{displayOffset + rows.length} /{' '}
+                          {total}
+                        </span>
+                      )
+                    )}
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={t('chunk.help')}
+                          title={t('chunk.help')}
+                        >
+                          <CircleHelp className="size-3.5 text-text-secondary" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent
+                        align="end"
+                        className="w-72 text-xs leading-5 text-text-secondary space-y-1.5"
                       >
-                        <ChunkResultBar
-                          className="@4xl:order-2"
-                          handleInputChange={handleInputChange}
-                          searchString={searchString}
-                          changeChunkTextMode={changeChunkTextMode}
-                          createChunk={showChunkUpdatingModal}
-                          available={available}
-                          selectAllChunk={selectAllChunk}
-                          handleSetAvailable={handleSetAvailable}
-                        />
-
-                        <CheckboxSets
-                          className="h-8"
-                          selectAllChunk={selectAllChunk}
-                          switchChunk={handleSwitchChunk}
-                          removeChunk={handleRemoveChunk}
-                          checked={selectedChunkIds.length === data.length}
-                          selectedChunkIds={selectedChunkIds}
-                        />
-                      </div>
+                        <p className="font-medium text-text-primary">
+                          {t('chunk.chunkResult')}
+                        </p>
+                        <p>{t('chunk.chunkResultTip')}</p>
+                        <p>{t('chunk.helpEditTip')}</p>
+                        {pdf && <p>{t('chunk.helpLinkTip')}</p>}
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                </div>
+                {!citedId && (
+                  <div
+                    role="toolbar"
+                    className="flex shrink-0 min-h-11 items-center gap-2 border-b border-border-button px-2 @[500px]:px-3 pb-1"
+                  >
+                    {!json && rows.length > 0 && !query.isPlaceholderData && (
+                      <CheckboxSets
+                        switchChunk={toggle}
+                        removeChunk={remove}
+                        selectAllChunk={selectAll}
+                        allChecked={checked.length === rows.length}
+                        count={checked.length}
+                      />
                     )}
-
-                    {citedChunkId && !chunkQuery.loading && !citedChunk && (
-                      <p role="status" className="py-5 text-text-secondary">
-                        {t('chunk.citedChunkUnavailable')}
-                      </p>
+                    {(json || checked.length === 0) && (
+                      <ChunkResultBar
+                        json={json}
+                        textMode={textMode}
+                        changeChunkTextMode={changeChunkTextMode}
+                        available={available}
+                        handleSetAvailable={handleSetAvailable}
+                        createChunk={create}
+                        handleInputChange={query.handleInputChange}
+                        searchString={searchString}
+                        chunkType={chunkType}
+                        typeCounts={typeCounts}
+                        onType={changeType}
+                      />
                     )}
-
+                  </div>
+                )}
+                {loading && (
+                  <div
+                    role="progressbar"
+                    className="h-px bg-accent-primary animate-pulse"
+                  />
+                )}
+                {!items.length && !loading && (
+                  <p
+                    role="status"
+                    className="flex-1 p-5 text-sm text-text-secondary"
+                  >
+                    {query.listError
+                      ? t('chunk.loadError')
+                      : citedId
+                        ? t('chunk.citedChunkUnavailable')
+                        : t('chunk.noResults')}
+                  </p>
+                )}
+                {!!items.length && (
+                  <div
+                    className={cn(
+                      'flex flex-1 min-h-0 flex-col transition-opacity',
+                      query.isPlaceholderData &&
+                        'opacity-50 pointer-events-none',
+                    )}
+                  >
                     <ChunkVirtualList
-                      key={citedChunkId || listKey}
-                      items={
-                        citedChunkId
-                          ? citedChunk
-                            ? [citedChunk]
-                            : []
-                          : chunkList
-                      }
-                      selectedChunkId={selectedChunkId}
-                      citedChunkId={citedChunkId}
-                      selectedChunkIds={selectedChunkIds}
+                      key={listKey}
+                      items={items}
+                      selectedChunkId={nav.selected}
+                      selectedChunkIds={checked}
                       textMode={textMode}
                       editChunk={showChunkUpdatingModal}
-                      handleCheckboxClick={handleSingleCheckboxClick}
-                      switchChunk={handleSwitchChunk}
-                      clickChunkCard={handleChunkCardClick}
-                      // Changes on every refetch, so a chunk whose image was
-                      // replaced in place re-fetches it instead of reusing the
-                      // cached bytes.
+                      handleCheckboxClick={citedId ? undefined : check}
+                      switchChunk={toggle}
+                      clickChunkCard={nav.selectRow}
                       imageCacheKey={dataUpdatedAt}
+                      focus={focused}
+                      json={json}
+                      pdf={pdf}
+                      offset={displayOffset}
+                      hover={nav.linked ? nav.hover : ''}
+                      onHover={nav.pdfProps.onHover}
+                      scrollTarget={nav.scrollTarget}
                     />
-
-                    {!citedChunkId && (
-                      <footer className="mt-5">
-                        <RAGFlowPagination
-                          pageSize={pagination.pageSize}
-                          current={pagination.current}
-                          total={total}
-                          onChange={pagination.onChange}
-                        />
-                      </footer>
-                    )}
                   </div>
-                </Spin>
+                )}
+                {!citedId && (
+                  <footer
+                    className="mt-auto shrink-0 border-t border-border-button flex h-12 px-2 items-center overflow-x-auto text-xs whitespace-nowrap [&>div]:ms-auto [&>div]:shrink-0 @max-[420px]:[&>div>span:first-child]:hidden [&_nav]:mx-1 [&_nav]:w-auto [&_button]:text-xs"
+                    onClickCapture={preventHash}
+                  >
+                    <RAGFlowPagination
+                      pageSize={size}
+                      current={current}
+                      total={total}
+                      onChange={pagination.onChange}
+                    />
+                  </footer>
+                )}
               </article>
             </ResizablePanel>
-          </ResizablePanelGroup>
-        </CardContent>
+          </PanelGroup>
+        </div>
       </Card>
-
+      <AlertDialog
+        open={Boolean(nav.confirmJump)}
+        onOpenChange={handleConfirmOpenChange}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('chunk.confirmJumpTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(confirmMessageKey)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={nav.cancelPendingJump}>
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={nav.confirmPendingJump}>
+              {t(confirmActionKey)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {chunkUpdatingVisible && (
         <CreatingModal
           doc_id={documentId}
@@ -446,24 +522,29 @@ function Chunk() {
           visible={chunkUpdatingVisible}
           loading={chunkUpdatingLoading}
           onOk={onChunkUpdatingOk}
-          parserId={documentInfo.parser_id}
+          parserId={file.parser_id}
         />
       )}
     </main>
   );
 }
-
 interface ChunkVirtualListProps {
   items: IChunk[];
   selectedChunkId?: string;
-  citedChunkId?: string;
+  focus: boolean;
+  json: boolean;
+  pdf: boolean;
+  offset: number;
+  hover: string;
+  onHover: (id: string) => void;
+  scrollTarget?: { id: string };
   selectedChunkIds: string[];
   textMode: ChunkTextMode;
   editChunk: (chunkId: string) => void;
-  handleCheckboxClick: (chunkId: string, checked: boolean) => void;
+  handleCheckboxClick?: (chunkId: string, checked: boolean) => void;
   switchChunk: (available?: number, chunkIds?: string[]) => void;
-  clickChunkCard: (chunkId: string) => void;
-  imageCacheKey?: string | number;
+  clickChunkCard: (chunkId: string, locate?: boolean) => void;
+  imageCacheKey?: number;
 }
 
 // Owned by a separate component so each result set can remount it (key from
@@ -473,7 +554,13 @@ interface ChunkVirtualListProps {
 function ChunkVirtualList({
   items,
   selectedChunkId,
-  citedChunkId,
+  focus,
+  json,
+  pdf,
+  offset,
+  hover,
+  onHover,
+  scrollTarget,
   selectedChunkIds,
   textMode,
   editChunk,
@@ -491,8 +578,18 @@ function ChunkVirtualList({
     getItemKey: (index) => items[index]?.chunk_id ?? index,
   });
 
+  const targetIndex = items.findIndex(
+    (item) => item.chunk_id === scrollTarget?.id,
+  );
+  useLayoutEffect(() => {
+    if (targetIndex >= 0)
+      virtualizer.scrollToIndex(targetIndex, { align: 'auto' });
+  }, [targetIndex, scrollTarget, virtualizer]);
   return (
-    <div ref={scrollContainerRef} className="flex-1 overflow-y-auto min-h-0">
+    <div
+      ref={scrollContainerRef}
+      className="flex-1 overflow-y-auto min-h-0 px-2 @[500px]:px-3 py-2"
+    >
       <div
         style={{
           height: `${virtualizer.getTotalSize()}px`,
@@ -514,7 +611,7 @@ function ChunkVirtualList({
                 width: '100%',
                 transform: `translateY(${virtualItem.start}px)`,
               }}
-              className="pb-4"
+              className={focus ? '' : 'pb-2'}
             >
               <ChunkCard
                 item={item}
@@ -524,9 +621,14 @@ function ChunkVirtualList({
                 switchChunk={switchChunk}
                 clickChunkCard={clickChunkCard}
                 selected={item.chunk_id === selectedChunkId}
-                cited={item.chunk_id === citedChunkId}
+                index={offset + virtualItem.index + 1}
+                json={json}
+                pdf={pdf}
+                focus={focus}
+                highlighted={hover === item.chunk_id}
+                onHover={onHover}
                 textMode={textMode}
-                t={imageCacheKey}
+                imageCacheKey={imageCacheKey}
               />
             </div>
           );
@@ -535,5 +637,3 @@ function ChunkVirtualList({
     </div>
   );
 }
-
-export default Chunk;

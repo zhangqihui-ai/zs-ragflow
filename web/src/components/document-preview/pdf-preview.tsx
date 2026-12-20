@@ -25,7 +25,6 @@ import {
 } from 'react-pdf-highlighter';
 
 import { Spin } from '@/components/ui/spin';
-// import FileError from '@/pages/document-viewer/file-error';
 import { Authorization } from '@/constants/authorization';
 import { cn } from '@/lib/utils';
 import FileError from '@/pages/document-viewer/file-error';
@@ -54,15 +53,38 @@ const HighlightPopup = ({
     </div>
   ) : null;
 
-// TODO: merge with DocumentPreviewer
+export function PdfDocument({
+  url,
+  error,
+  children,
+}: Pick<PdfLoaderProps, 'url' | 'children'> & { error?: string }) {
+  const httpHeaders = { [Authorization]: getAuthorization() };
+  return (
+    <Loader
+      url={url}
+      httpHeaders={httpHeaders}
+      beforeLoad={
+        <div className="absolute inset-0 flex items-center justify-center">
+          <Spin />
+        </div>
+      }
+      workerSrc="/pdfjs-dist/pdf.worker.min.js"
+      cMapUrl="/pdfjs-dist/cmaps/"
+      cMapPacked={true}
+      standardFontDataUrl="/pdfjs-dist/standard_fonts/"
+      errorMessage={<FileError>{error}</FileError>}
+    >
+      {children}
+    </Loader>
+  );
+}
+
 const PdfPreview = ({
   highlights: state,
   setWidthAndHeight,
   url,
   className,
 }: IProps) => {
-  // const url = useGetDocumentUrl();
-
   const ref = useRef<(highlight: IHighlight) => void>(() => {});
   const error = useCatchDocumentError(url);
 
@@ -80,10 +102,6 @@ const PdfPreview = ({
     };
   }, [state]);
 
-  const httpHeaders = {
-    [Authorization]: getAuthorization(),
-  };
-
   return (
     <div
       className={cn(
@@ -92,20 +110,7 @@ const PdfPreview = ({
         className,
       )}
     >
-      <Loader
-        url={url}
-        httpHeaders={httpHeaders}
-        beforeLoad={
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Spin />
-          </div>
-        }
-        workerSrc="/pdfjs-dist/pdf.worker.min.js"
-        cMapUrl="/pdfjs-dist/cmaps/"
-        cMapPacked={true}
-        standardFontDataUrl="/pdfjs-dist/standard_fonts/"
-        errorMessage={<FileError>{error}</FileError>}
-      >
+      <PdfDocument url={url} error={error}>
         {(pdfDocument) => {
           pdfDocument.getPage(1).then((page) => {
             const viewport = page.getViewport({ scale: 1 });
@@ -167,7 +172,7 @@ const PdfPreview = ({
             />
           );
         }}
-      </Loader>
+      </PdfDocument>
     </div>
   );
 };

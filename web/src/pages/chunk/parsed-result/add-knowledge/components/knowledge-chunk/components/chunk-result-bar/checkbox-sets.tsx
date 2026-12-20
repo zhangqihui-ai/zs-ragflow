@@ -2,86 +2,71 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { useDatasetEditButtonDisabled } from '@/ee/hooks/logic-hooks/use-permission';
-import { cn } from '@/lib/utils';
-import {
-  LucideToggleLeft,
-  LucideToggleRight,
-  LucideTrash2,
-} from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import type { CheckedState } from '@radix-ui/react-checkbox';
 import { useTranslation } from 'react-i18next';
 
-type ICheckboxSetProps = {
-  className?: string;
-  selectAllChunk: (e: any) => void;
-  removeChunk: (e?: any) => void;
+interface Props {
+  selectAllChunk: (checked: boolean) => void;
+  removeChunk: () => void;
   switchChunk: (available: number) => void;
-  checked: boolean;
-  selectedChunkIds: string[];
-};
+  allChecked: boolean;
+  count: number;
+}
 
-export default function CheckboxSets(props: ICheckboxSetProps) {
-  const datasetEditButtonDisabled = useDatasetEditButtonDisabled();
-  const {
-    className,
-    selectAllChunk,
-    removeChunk,
-    switchChunk,
-    checked,
-    selectedChunkIds,
-  } = props;
+export default function CheckboxSets({
+  selectAllChunk,
+  removeChunk,
+  switchChunk,
+  allChecked,
+  count,
+}: Props) {
+  const readOnly = useDatasetEditButtonDisabled();
   const { t } = useTranslation();
-  const handleSelectAllCheck = useCallback(
-    (e: any) => {
-      console.log('eee=', e);
-      selectAllChunk(e);
-    },
-    [selectAllChunk],
-  );
-
-  const handleDeleteClick = useCallback(() => {
-    removeChunk();
-  }, [removeChunk]);
-
-  const handleEnabledClick = useCallback(() => {
+  if (readOnly) return null;
+  function select(value: CheckedState) {
+    selectAllChunk(value === true);
+  }
+  function clear() {
+    selectAllChunk(false);
+  }
+  function enable() {
     switchChunk(1);
-  }, [switchChunk]);
-
-  const handleDisabledClick = useCallback(() => {
+  }
+  function disable() {
     switchChunk(0);
-  }, [switchChunk]);
-
-  const isSelected = useMemo(() => {
-    return selectedChunkIds?.length > 0;
-  }, [selectedChunkIds]);
-  if (datasetEditButtonDisabled) {
-    return null;
   }
   return (
-    <div className={cn('flex gap-4 text-sm text-text-secondary', className)}>
-      <Label className="flex items-center gap-2">
-        <Checkbox onCheckedChange={handleSelectAllCheck} checked={checked} />
-        <span>{t('chunk.selectAll')}</span>
+    <>
+      <Label className="flex items-center gap-2 text-xs text-text-secondary whitespace-nowrap">
+        <Checkbox
+          aria-label={t('chunk.selectAll')}
+          onCheckedChange={select}
+          checked={allChecked || (count > 0 && 'indeterminate')}
+        />
+        {count > 0 ? (
+          <span>
+            {t('common.selected')} {count}
+          </span>
+        ) : (
+          <span className="hidden @[530px]:inline">{t('chunk.selectAll')}</span>
+        )}
       </Label>
-
-      {isSelected && (
-        <>
-          <Button variant="outline" onClick={handleEnabledClick}>
-            <LucideToggleRight size={16} />
+      {count > 0 && (
+        <div className="ms-auto flex items-center gap-1">
+          <Button variant="outline" size="xs" onClick={enable}>
             {t('chunk.enable')}
           </Button>
-
-          <Button variant="outline" onClick={handleDisabledClick}>
-            <LucideToggleLeft size={16} />
-            <span className="block ml-1">{t('chunk.disable')}</span>
+          <Button variant="outline" size="xs" onClick={disable}>
+            {t('chunk.disable')}
           </Button>
-
-          <Button variant="danger" onClick={handleDeleteClick}>
-            <LucideTrash2 className="size-[1em]" />
+          <Button variant="danger" size="xs" onClick={removeChunk}>
             {t('chunk.delete')}
           </Button>
-        </>
+          <Button variant="ghost" size="xs" onClick={clear}>
+            {t('common.cancel')}
+          </Button>
+        </div>
       )}
-    </div>
+    </>
   );
 }

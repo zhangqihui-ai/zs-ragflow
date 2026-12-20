@@ -1336,6 +1336,12 @@ ul {
 .workspace-frame-container {
   background: var(--page);
 }
+.app-shell:has(.workspace-frame-container[data-chunk-focus="true"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-shell:has(.workspace-frame-container[data-chunk-focus="true"]) > .sidebar {
+  display: none;
+}
 .workspace-frame-status {
   position: absolute;
   inset: var(--toolbar-height) 0 auto;

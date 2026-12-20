@@ -28,9 +28,6 @@ function workspaceLoading(): Plugin {
   const artifactLoading = resolve(original, 'src/pages/dataset/compilation/loading-card.tsx');
   const wikiDetail = resolve(original, 'src/pages/dataset/compilation/wiki-detail-editor-panel.tsx');
   const documentTable = resolve(original, 'src/pages/dataset/dataset/dataset-table.tsx');
-  const documentChunks = resolve(original, 'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk/index.tsx');
-  const documentViewSwitch = resolve(original, 'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk/components/document-view-switch/index.tsx');
-  const documentArtifacts = resolve(root, 'src/settings/document-artifacts.tsx');
   const chunkRepresentation = resolve(original, 'src/pages/chunk/representation/index.tsx');
   return {
     name: 'workspace-loading',
@@ -46,20 +43,6 @@ function workspaceLoading(): Plugin {
         return source
           .replace('  documents,\n  pagination,', '  documents,\n  loading,\n  pagination,')
           .replace(') : (\n            <TableRow>', ') : !loading && (\n            <TableRow>');
-      }
-      if (id === documentChunks) {
-        return source
-          .replace("import { Spin } from '@/components/ui/spin';\n", '')
-          .replace('    loading,\n', '')
-          .replace('<Spin spinning={loading} className="flex-1 h-0" size="large">', '<div className="relative flex-1 h-0">')
-          .replace('</Spin>', '</div>');
-      }
-      if (id === documentViewSwitch) {
-        return `import { DocumentArtifactPanel } from ${JSON.stringify(documentArtifacts)};\n`
-          + source
-            .replace('  const handleNodeClick = useCallback(', '  const clearChunkFilter = useCallback(() => onChunkIdsChange?.([]), [onChunkIdsChange]);\n\n  const handleNodeClick = useCallback(')
-            .replace('        ) : (\n          <Representation', '        ) : (\n          <DocumentArtifactPanel onChangeKind={clearChunkFilter}>\n          <Representation')
-            .replace('            onEvidencePanelChange={onEvidencePanelChange}\n          />\n        )}', '            onEvidencePanelChange={onEvidencePanelChange}\n          />\n          </DocumentArtifactPanel>\n        )}');
       }
       if (id === chunkRepresentation) {
         return source

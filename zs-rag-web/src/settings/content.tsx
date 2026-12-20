@@ -1,3 +1,4 @@
+import { DocumentArtifactPanel } from './document-artifacts';
 import { WorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
 import { loadWorkspaces, teamsEndpoint } from "../workspace-api";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -153,6 +154,10 @@ const ChunkResult = lazy(() => import("@/pages/chunk/chunk-result"));
 const ResultView = lazy(() => import("@/pages/chunk/result-view"));
 const DocumentViewer = lazy(() => import("@/pages/document-viewer"));
 
+function onChunkFocusChange(focused: boolean) {
+  window.parent.postMessage({ type: "zs-chunk-focus", focused }, location.origin);
+}
+
 function ParsedChunksView() {
   const { knowledgeId, documentId } = useGetKnowledgeSearchParams();
   const {
@@ -163,7 +168,7 @@ function ParsedChunksView() {
   }, [id, name]);
   return (
     <div className="knowledge-parser">
-      <ParsedChunks key={knowledgeId + "/" + documentId} />
+      <ParsedChunks key={knowledgeId + "/" + documentId} artifactPanel={DocumentArtifactPanel} onFocusChange={onChunkFocusChange} />
     </div>
   );
 }

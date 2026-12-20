@@ -115,6 +115,8 @@ export const useSetPaginationParams = () => {
     setPaginationParams,
     page: Number(queryParameters.get('page')) || 1,
     size:
-      Number(queryParameters.get('size')) || getStoredPageSize(pathname) || 50,
+      Number(queryParameters.get('size')) ||
+      getStoredPageSize(pathname) ||
+      (pathname === `${Routes.ParsedResult}/chunks` ? 10 : 50),
   };
 };

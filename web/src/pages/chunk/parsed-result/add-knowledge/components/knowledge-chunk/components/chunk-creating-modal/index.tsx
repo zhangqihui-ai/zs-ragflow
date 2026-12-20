@@ -22,7 +22,6 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useFetchChunk } from '@/hooks/use-chunk-request';
 import { IModalProps } from '@/interfaces/common';
-import type { ChunkDocType } from '@/interfaces/database/dataset';
 import React, { useCallback, useEffect, useState } from 'react';
 import { FieldValues, FormProvider, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -154,9 +153,7 @@ const ChunkCreatingModal: React.FC<IModalProps<any> & kFProps> = ({
               name="doc_type_kwd"
               render={({ field }) => {
                 const chunkType =
-                  ((field.value &&
-                    String(field.value)?.toLowerCase()) as ChunkDocType) ||
-                  'text';
+                  String(field.value ?? '').toLowerCase() || 'other';
 
                 return (
                   <FormItem>
@@ -164,7 +161,9 @@ const ChunkCreatingModal: React.FC<IModalProps<any> & kFProps> = ({
                     <FormControl>
                       <Input
                         type="text"
-                        value={t(`chunk.docType.${chunkType}`)}
+                        value={t(`chunk.docType.${chunkType}`, {
+                          defaultValue: t('chunk.docType.other'),
+                        })}
                         readOnly
                       />
                     </FormControl>

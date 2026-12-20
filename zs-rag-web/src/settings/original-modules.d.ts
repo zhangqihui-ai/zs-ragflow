@@ -104,6 +104,13 @@ declare module '@/pages/dataset/setting' {
   const Component: import('react').ComponentType;
   export default Component;
 }
+declare module '@/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk' {
+  const Component: import('react').ComponentType<{
+    artifactPanel: import('react').ComponentType<{ onChangeKind: () => void; children: import('react').ReactNode }>;
+    onFocusChange: (focused: boolean) => void;
+  }>;
+  export default Component;
+}
 declare module '@/pages/chunk/*' {
   const Component: import('react').ComponentType;
   export default Component;

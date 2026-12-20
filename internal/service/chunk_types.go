@@ -125,20 +125,25 @@ func IndexName(uid string) string {
 
 // ListChunksRequest request for listing chunks
 type ListChunksRequest struct {
-	DatasetID    string   `json:"dataset_id,omitempty"`
-	DocID        string   `json:"doc_id" binding:"required"`
-	ChunkIDs     []string `json:"chunk_ids,omitempty"`
-	Page         *int     `json:"page,omitempty"`
-	Size         *int     `json:"size,omitempty"`
-	Keywords     string   `json:"keywords,omitempty"`
-	AvailableInt *int     `json:"available_int,omitempty"`
+	ChunkType         string   `json:"chunk_type,omitempty"`
+	LocationsOnly     bool     `json:"-"`
+	IncludeTypeCounts bool     `json:"-"`
+	PDFPages          []int    `json:"-"`
+	DatasetID         string   `json:"dataset_id,omitempty"`
+	DocID             string   `json:"doc_id" binding:"required"`
+	ChunkIDs          []string `json:"chunk_ids,omitempty"`
+	Page              *int     `json:"page,omitempty"`
+	Size              *int     `json:"size,omitempty"`
+	Keywords          string   `json:"keywords,omitempty"`
+	AvailableInt      *int     `json:"available_int,omitempty"`
 }
 
 // ListChunksResponse response for listing chunks
 type ListChunksResponse struct {
-	Chunks []map[string]interface{} `json:"chunks"`
-	Doc    map[string]interface{}   `json:"doc"`
-	Total  int64                    `json:"total"`
+	Chunks     []map[string]interface{} `json:"chunks"`
+	Doc        map[string]interface{}   `json:"doc"`
+	Total      int64                    `json:"total"`
+	TypeCounts map[string]int64         `json:"type_counts,omitempty"`
 }
 
 // UpdateChunkRequest request for updating a chunk

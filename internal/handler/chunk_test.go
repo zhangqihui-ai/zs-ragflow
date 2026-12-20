@@ -180,6 +180,12 @@ func TestChunkHandlerListChunksMapsPathAndQuery(t *testing.T) {
 		if req.Keywords != "AI" {
 			t.Fatalf("keywords = %q, want AI", req.Keywords)
 		}
+		if !req.LocationsOnly || req.ChunkType != "table" || !req.IncludeTypeCounts {
+			t.Fatalf("missing location projection, chunk type, or type counts flag: %+v", req)
+		}
+		if !reflect.DeepEqual(req.PDFPages, []int{1, 3}) {
+			t.Fatalf("pdf_pages = %#v, want [1 3]", req.PDFPages)
+		}
 		if !reflect.DeepEqual(req.ChunkIDs, []string{"chunk-1", "chunk-2", "chunk-3"}) {
 			t.Fatalf("chunk_ids = %#v, want %#v", req.ChunkIDs, []string{"chunk-1", "chunk-2", "chunk-3"})
 		}
@@ -195,7 +201,7 @@ func TestChunkHandlerListChunksMapsPathAndQuery(t *testing.T) {
 		}, nil
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?page=2&page_size=5&keywords=AI&available=true&chunk_ids=chunk-1&chunk_ids=chunk-2%2Cchunk-3&chunk_ids=chunk-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?page=2&page_size=5&keywords=AI&available=true&chunk_type=table&view=locations&include_type_counts=true&pdf_pages=1,3,1&chunk_ids=chunk-1&chunk_ids=chunk-2%2Cchunk-3&chunk_ids=chunk-1", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -208,6 +214,46 @@ func TestChunkHandlerListChunksMapsPathAndQuery(t *testing.T) {
 	}
 	if body["message"] != "success" {
 		t.Fatalf("message = %v, want success", body["message"])
+	}
+}
+
+func TestChunkHandlerListChunksRejectsUnknownType(t *testing.T) {
+	r, h := setupChunkHandlerWithUser("user-1", &mockChunkSvc{})
+	r.GET("/api/v1/datasets/:dataset_id/documents/:document_id/chunks", h.ListChunks)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?chunk_type=unknown", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
+	}
+}
+
+func TestChunkHandlerListChunksLocationsAllowsLargePageSizeAndRejectsBadPDFPages(t *testing.T) {
+	mock := &mockChunkSvc{}
+	r, h := setupChunkHandlerWithUser("user-1", mock)
+	r.GET("/api/v1/datasets/:dataset_id/documents/:document_id/chunks", h.ListChunks)
+
+	mock.listFn = func(_ context.Context, req *service.ListChunksRequest) (*service.ListChunksResponse, error) {
+		if req.Size == nil || *req.Size != 500 {
+			t.Fatalf("size = %v, want 500", req.Size)
+		}
+		return &service.ListChunksResponse{Chunks: []map[string]interface{}{}, Total: 0}, nil
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?view=locations&page_size=500", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("locations 500 status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	wBadSize := httptest.NewRecorder()
+	r.ServeHTTP(wBadSize, httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?page_size=500", nil))
+	if wBadSize.Code != http.StatusBadRequest {
+		t.Fatalf("normal 500 status = %d, want 400", wBadSize.Code)
+	}
+
+	wBadPages := httptest.NewRecorder()
+	r.ServeHTTP(wBadPages, httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?view=locations&pdf_pages=0,-1", nil))
+	if wBadPages.Code != http.StatusBadRequest {
+		t.Fatalf("bad pdf_pages status = %d, want 400", wBadPages.Code)
 	}
 }
 

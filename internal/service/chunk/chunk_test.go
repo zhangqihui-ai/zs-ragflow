@@ -306,6 +306,83 @@ func TestParseRejectsRunningDocument(t *testing.T) {
 	}
 }
 
+func TestListChunkLocations(t *testing.T) {
+	db := setupChunkTestDB(t)
+	pushChunkTestDB(t, db)
+	insertChunkTestUserTenant(t, "user", "tenant")
+	insertChunkTestKB(t, "kb", "tenant")
+	insertChunkTestDoc(t, "doc", "kb")
+	positions := [][]int{{2, 10, 20, 30, 40}}
+	engine := &listChunksSearchEngine{chunks: []map[string]interface{}{{
+		"id": "row", "position_int": positions, "doc_type_kwd": "table", "content_with_weight": "omitted",
+	}}}
+	svc := &ChunkService{docEngine: engine, kbDAO: dao.NewKnowledgebaseDAO(), documentDAO: dao.NewDocumentDAO()}
+	page, size := 2, 10
+	resp, err := svc.List(chunkTestContext(t, "user", "tenant"), &service.ListChunksRequest{
+		DatasetID: "kb", DocID: "doc", LocationsOnly: true, ChunkType: "table", Page: &page, Size: &size,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := engine.searchReq
+	if q.Filter["doc_type_kwd"] != "table" || q.Filter["doc_id"] != "doc" || q.Offset != 10 || q.OrderBy == nil {
+		t.Fatalf("unexpected location query: %+v", q)
+	}
+	want := []map[string]interface{}{{"chunk_id": "row", "positions": positions, "doc_type_kwd": "table"}}
+	if resp.Total != 1 || !reflect.DeepEqual(resp.Chunks, want) || resp.Doc != nil {
+		t.Fatalf("unexpected location response: %+v", resp)
+	}
+}
+
+func TestListChunksTypeCountsInMemorySinglePage(t *testing.T) {
+	db := setupChunkTestDB(t)
+	pushChunkTestDB(t, db)
+	insertChunkTestUserTenant(t, "user", "tenant")
+	insertChunkTestKB(t, "kb", "tenant")
+	insertChunkTestDoc(t, "doc", "kb")
+	engine := &listChunksSearchEngine{chunks: []map[string]interface{}{
+		{"id": "c1", "doc_type_kwd": "text", "content_with_weight": "a"},
+		{"id": "c2", "doc_type_kwd": "table", "content_with_weight": "b"},
+		{"id": "c3", "doc_type_kwd": "image", "content_with_weight": "c"},
+		{"id": "c4", "doc_type_kwd": "text", "content_with_weight": "d"},
+		{"id": "c5", "content_with_weight": "e"},
+	}}
+	svc := &ChunkService{docEngine: engine, kbDAO: dao.NewKnowledgebaseDAO(), documentDAO: dao.NewDocumentDAO()}
+	page, size := 1, 50
+	resp, err := svc.List(chunkTestContext(t, "user", "tenant"), &service.ListChunksRequest{
+		DatasetID: "kb", DocID: "doc", IncludeTypeCounts: true, Page: &page, Size: &size,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCounts := map[string]int64{"all": 5, "text": 2, "table": 1, "image": 1, "other": 1}
+	if !reflect.DeepEqual(resp.TypeCounts, wantCounts) {
+		t.Fatalf("TypeCounts = %#v, want %#v", resp.TypeCounts, wantCounts)
+	}
+}
+
+func TestListChunkLocationsFiltersPDFPages(t *testing.T) {
+	db := setupChunkTestDB(t)
+	pushChunkTestDB(t, db)
+	insertChunkTestUserTenant(t, "user", "tenant")
+	insertChunkTestKB(t, "kb", "tenant")
+	insertChunkTestDoc(t, "doc", "kb")
+	engine := &listChunksSearchEngine{chunks: []map[string]interface{}{
+		{"id": "c1", "position_int": [][]int{{2, 1, 5, 2, 6}}, "doc_type_kwd": "text"},
+	}}
+	svc := &ChunkService{docEngine: engine, kbDAO: dao.NewKnowledgebaseDAO(), documentDAO: dao.NewDocumentDAO()}
+	page, size := 1, 500
+	_, err := svc.List(chunkTestContext(t, "user", "tenant"), &service.ListChunksRequest{
+		DatasetID: "kb", DocID: "doc", LocationsOnly: true, PDFPages: []int{2, 3}, Page: &page, Size: &size,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(engine.searchReq.Filter["page_num_int"], []int{2, 3}) {
+		t.Fatalf("page_num_int filter = %#v, want [2 3]", engine.searchReq.Filter["page_num_int"])
+	}
+}
+
 func TestListSortsChunksByDocumentPosition(t *testing.T) {
 	db := setupChunkTestDB(t)
 	pushChunkTestDB(t, db)

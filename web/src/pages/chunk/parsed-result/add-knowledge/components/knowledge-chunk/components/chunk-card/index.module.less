@@ -1,55 +1,23 @@
-.image {
-  width: 100px !important;
-  object-fit: contain;
+.selected {
+  box-shadow: inset 0 0 0 1px var(--dashboard-blue);
+  background: color-mix(in srgb, var(--dashboard-blue) 8%, var(--bg-input));
 }
-
-.imagePreview {
-  width: 100%;
-  height: 100%;
-  max-width: 50vw;
-  max-height: 50vh;
-  object-fit: contain;
-}
-
 .content {
-  flex: 1;
-  .chunkText;
   overflow-x: auto;
-
+  overflow-wrap: anywhere;
   table {
     border-collapse: collapse;
-
+    width: 100%;
+    font-size: 13px;
     th,
     td {
       white-space: nowrap;
       padding: 4px 8px;
-      border: 1px solid @gray11;
+      border: 1px solid var(--border-button);
     }
-
     th {
       text-align: left;
+      background: var(--bg-card);
     }
   }
-}
-
-.contentEllipsis {
-  .multipleLineEllipsis(3);
-}
-
-.contentText {
-  word-break: break-word;
-  overflow-wrap: break-word;
-}
-
-.chunkCard {
-  width: 100%;
-  padding: 18px 10px;
-}
-
-.cardSelected {
-  background-color: @selectedBackgroundColor;
-}
-
-.cardSelectedDark {
-  background-color: #ffffff2f;
 }

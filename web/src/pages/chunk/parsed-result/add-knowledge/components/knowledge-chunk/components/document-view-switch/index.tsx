@@ -1,129 +1,166 @@
 import DocumentPreview from '@/components/document-preview';
-import DocumentHeader from '@/components/document-preview/document-header';
+import { Button } from '@/components/ui/button';
 import { Segmented, type SegmentedValue } from '@/components/ui/segmented';
+import { cn } from '@/lib/utils';
 import Representation, {
   type ClaimsPanelState,
   type ClickableNode,
   type EvidencePanelState,
 } from '@/pages/chunk/representation';
-import { File, LayoutList } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { ArrowLeft, FileText, Link2, Link2Off } from 'lucide-react';
+import {
+  useCallback,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
-import { IHighlight } from 'react-pdf-highlighter';
+import { ChunkPdf, type PdfControls } from './pdf';
 
-enum ViewMode {
-  Preview = 'preview',
-  Representations = 'representations',
-}
-
+export type ArtifactPanel = ComponentType<{
+  onChangeKind: () => void;
+  children: ReactNode;
+}>;
 interface DocumentViewSwitchProps {
-  documentInfo?: {
-    size: number;
-    name: string;
-    create_date: string;
-  };
+  artifactPanel?: ArtifactPanel;
   fileType: string;
-  highlights: IHighlight[];
-  setWidthAndHeight: (width: number, height: number) => void;
   url: string;
   positions?: number[][];
   selectedText?: string;
-  onChunkIdsChange?: (chunkIds: string[]) => void;
-  // The artifact tree publishes its claims / evidence panels upward so the page
-  // can render them as a resizable middle column instead of inside the tree.
-  onClaimsPanelChange?: (panel: ClaimsPanelState | null) => void;
-  onEvidencePanelChange?: (panel: EvidencePanelState | null) => void;
+  pdf: PdfControls;
+  onToggleLink: () => void;
+  onChunkIdsChange: (chunkIds: string[]) => void;
+  onClaimsPanelChange: (panel: ClaimsPanelState | null) => void;
+  onEvidencePanelChange: (panel: EvidencePanelState | null) => void;
 }
 
 export default function DocumentViewSwitch({
-  documentInfo,
+  artifactPanel: Panel,
   fileType,
-  highlights,
-  setWidthAndHeight,
   url,
   positions,
   selectedText,
+  pdf,
+  onToggleLink,
   onChunkIdsChange,
   onClaimsPanelChange,
   onEvidencePanelChange,
 }: DocumentViewSwitchProps) {
   const { t } = useTranslation();
-  const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.Preview);
-
+  const [artifact, setArtifact] = useState(false);
+  const [peekingSource, setPeekingSource] = useState(false);
+  const clear = useCallback(() => onChunkIdsChange([]), [onChunkIdsChange]);
   const handleNodeClick = useCallback(
-    (node: ClickableNode) => {
-      onChunkIdsChange?.(node.source_chunk_ids ?? []);
-    },
+    (node: ClickableNode) => onChunkIdsChange(node.source_chunk_ids ?? []),
     [onChunkIdsChange],
   );
-
-  const handleViewModeChange = useCallback(
-    (value: SegmentedValue) => {
-      setViewMode(value as ViewMode);
-      if (value === ViewMode.Preview && viewMode !== ViewMode.Preview) {
-        onChunkIdsChange?.([]);
-      }
-    },
-    [onChunkIdsChange, viewMode],
+  function change(value: SegmentedValue) {
+    if (value === 'preview' && artifact) {
+      clear();
+      onClaimsPanelChange(null);
+      onEvidencePanelChange(null);
+      setPeekingSource(false);
+    }
+    setArtifact(value === 'artifact');
+  }
+  function openSourcePreview() {
+    setPeekingSource(true);
+  }
+  function backToStructure() {
+    setPeekingSource(false);
+  }
+  const showingPreview = !artifact || peekingSource;
+  const representation = (
+    <Representation
+      onNodeClick={handleNodeClick}
+      onClaimsPanelChange={onClaimsPanelChange}
+      onEvidencePanelChange={onEvidencePanelChange}
+    />
   );
-
-  const options = [
-    {
-      value: ViewMode.Preview,
-      label: (
-        <div className="flex items-center gap-1">
-          <File className="h-4 w-4" />
-          <span>{t('common.preview')}</span>
-        </div>
-      ),
-    },
-    {
-      value: ViewMode.Representations,
-      label: (
-        <div className="flex items-center gap-1">
-          <LayoutList className="h-4 w-4" />
-          {/* Product term: kept as-is in every locale, like RAPTOR. */}
-          <span>Artifact</span>
-        </div>
-      ),
-    },
-  ];
-
   return (
-    <>
-      <DocumentHeader
-        className="flex-1 min-w-0"
-        wrapperClassName="flex items-center justify-between p-5 pb-0 gap-2"
-        size={documentInfo?.size ?? 0}
-        name={documentInfo?.name ?? ''}
-        create_date={documentInfo?.create_date ?? ''}
-      >
-        <Segmented
-          options={options}
-          value={viewMode}
-          onChange={handleViewModeChange}
-        />
-      </DocumentHeader>
-
-      <div className="flex-1 h-0 min-h-0 overflow-hidden p-5 pt-2.5 [&>section]:h-full [&>section]:min-h-0">
-        {viewMode === ViewMode.Preview ? (
-          <DocumentPreview
-            className="h-full min-h-0 overflow-auto [&_img]:max-w-full [&_img]:h-auto"
-            fileType={fileType}
-            highlights={highlights}
-            setWidthAndHeight={setWidthAndHeight}
-            url={url}
-            positions={positions}
-            selectedText={selectedText}
-          />
+    <article className="@container relative flex flex-col h-full min-h-0">
+      <div className="flex h-12 items-center justify-between px-3 gap-2 shrink-0">
+        {peekingSource ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1 px-2 text-xs"
+            onClick={backToStructure}
+          >
+            <ArrowLeft className="size-3.5" />
+            <span>{t('chunk.backToStructure')}</span>
+          </Button>
         ) : (
-          <Representation
-            onNodeClick={handleNodeClick}
-            onClaimsPanelChange={onClaimsPanelChange}
-            onEvidencePanelChange={onEvidencePanelChange}
+          <Segmented
+            buttonSize="xs"
+            className="gap-0"
+            options={[
+              { label: t('common.preview'), value: 'preview' },
+              { label: 'Artifact', value: 'artifact' },
+            ]}
+            value={artifact ? 'artifact' : 'preview'}
+            onChange={change}
           />
         )}
+        <div className="flex items-center gap-1.5">
+          {artifact && !peekingSource && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1 px-2 text-xs"
+              onClick={openSourcePreview}
+              title={t('chunk.viewOriginal')}
+            >
+              <FileText className="size-3.5" />
+              <span className="hidden @[270px]:inline">
+                {t('chunk.viewOriginal')}
+              </span>
+            </Button>
+          )}
+          {showingPreview && fileType === 'pdf' && (
+            <Button
+              variant={pdf.linked ? 'secondary' : 'outline'}
+              size="sm"
+              className="gap-1 px-2 text-xs aria-pressed:text-[var(--dashboard-blue)] aria-pressed:border-[var(--dashboard-blue)] aria-pressed:bg-[color-mix(in_srgb,var(--dashboard-blue)_8%,transparent)]"
+              onClick={onToggleLink}
+              aria-pressed={pdf.linked}
+              title={t('chunk.sync')}
+              aria-label={t('chunk.sync')}
+            >
+              {pdf.linked ? <Link2 /> : <Link2Off />}
+              <span className="hidden @[290px]:inline">{t('chunk.sync')}</span>
+            </Button>
+          )}
+        </div>
       </div>
-    </>
+      {artifact && (
+        <div
+          className={cn(
+            'flex-1 min-h-0 overflow-hidden px-3 pb-3 [&>section]:h-full',
+            peekingSource && 'hidden',
+          )}
+        >
+          {Panel ? (
+            <Panel onChangeKind={clear}>{representation}</Panel>
+          ) : (
+            representation
+          )}
+        </div>
+      )}
+      {showingPreview &&
+        (fileType === 'pdf' ? (
+          <ChunkPdf url={url} {...pdf} />
+        ) : (
+          <div className="flex-1 overflow-hidden p-3 [&>section]:h-full">
+            <DocumentPreview
+              className="h-full min-h-0 overflow-auto [&_img]:max-w-full [&_img]:h-auto"
+              fileType={fileType}
+              url={url}
+              positions={positions}
+              selectedText={selectedText}
+            />
+          </div>
+        ))}
+    </article>
   );
 }

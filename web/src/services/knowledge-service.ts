@@ -140,6 +140,7 @@ const toLegacyMetadataFilter = (condition?: Record<string, any>) => {
 const mapDocumentToLegacy = (doc: Record<string, any>) => ({
   ...doc,
   chunk_num: doc.chunk_num ?? doc.chunk_count,
+  token_num: doc.token_num ?? doc.token_count,
   kb_id: doc.kb_id || doc.dataset_id,
   parser_id: doc.parser_id || doc.chunk_method,
 });
@@ -221,15 +222,20 @@ const chunkService = {
     const datasetId = getDatasetId(params);
     const documentId = getDocumentId(params);
     const response = await request.get(api.chunkList(datasetId, documentId), {
+      signal: params.signal,
       params: {
         page: params.page,
         page_size: params.page_size || params.size,
+        chunk_type: params.chunk_type,
+        view: params.view,
+        include_type_counts: params.include_type_counts,
         keywords: params.keywords,
         available: getAvailableParam(params.available_int),
         chunk_ids: params.chunk_ids,
       },
     });
 
+    if (params.view === 'locations') return response;
     if (response.data?.code === 0) {
       response.data.data = {
         ...response.data.data,

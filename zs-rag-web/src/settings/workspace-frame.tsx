@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { isDatasetContentRoute } from '../dataset-routes';
+import { isDatasetContentRoute, parsedChunksPath } from '../dataset-routes';
 import { libraryPage } from '../library-routes';
 import { isSettingsRoute } from './routes';
 
@@ -17,6 +17,7 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
   const frame = useRef<HTMLIFrameElement>(null);
   const readyObserver = useRef<MutationObserver>();
   const [source, setSource] = useState({ path: initial, revision: 0 });
+  const [focused, setFocused] = useState(false);
   const [ready, setReady] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
 
@@ -32,6 +33,7 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
 
   function loadFrame(path: string) {
     readyObserver.current?.disconnect();
+    setFocused(false);
     setReady(false);
     setTimedOut(false);
     setSource((previous) => ({ path, revision: previous.revision + 1 }));
@@ -41,6 +43,10 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
     function onRoute(event: MessageEvent) {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
       const { type, path, id, name } = event.data ?? {};
+      if (type === 'zs-chunk-focus') {
+        setFocused(location.pathname === parsedChunksPath && event.data.focused === true);
+        return;
+      }
       if (type === 'zs-dataset-title' && typeof id === 'string' && typeof name === 'string') {
         onDatasetTitle?.({ id, name });
         return;
@@ -52,6 +58,7 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
       if (type !== 'zs-workspace-route' || typeof path !== 'string') return;
       const pathname = path.split('?')[0];
       if (!isWorkspaceRoute(pathname)) return;
+      if (pathname !== parsedChunksPath) setFocused(false);
       if (location.pathname + location.search !== path) history.pushState(null, '', path);
       onNavigate?.(path);
     }
@@ -108,7 +115,7 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
           页面加载超时。 <button type="button" className="button" onClick={() => loadFrame(location.pathname + location.search)}>重试</button>
         </p>
       )}
-      <main className="workspace-frame-container">{content}</main>
+      <main className="workspace-frame-container" data-chunk-focus={focused}>{content}</main>
     </>
   );
 }

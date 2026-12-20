@@ -21,8 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"ragflow/internal/common"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -130,19 +133,37 @@ func (h *ChunkHandler) ListChunks(c *gin.Context) {
 		return
 	}
 
-	page, size, err := common.ParsePagination(c.Request.URL.Query())
+	locationsOnly := c.Query("view") == "locations"
+	page, size, err := parseChunkListPagination(c.Request.URL.Query(), locationsOnly)
 	if err != nil {
 		common.Respond(c, http.StatusBadRequest, common.CodeArgumentError, nil, err.Error())
 		return
 	}
 
+	pdfPages, err := parsePositiveIntList(c, "pdf_pages")
+	if err != nil {
+		common.Respond(c, http.StatusBadRequest, common.CodeArgumentError, nil, err.Error())
+		return
+	}
+
+	chunkType := c.Query("chunk_type")
+	switch chunkType {
+	case "", "text", "table", "image":
+	default:
+		common.Respond(c, http.StatusBadRequest, common.CodeArgumentError, nil, "Invalid chunk_type")
+		return
+	}
 	req := service.ListChunksRequest{
-		DatasetID: datasetID,
-		DocID:     documentID,
-		ChunkIDs:  queryStringList(c, "chunk_ids"),
-		Page:      &page,
-		Size:      &size,
-		Keywords:  c.Query("keywords"),
+		ChunkType:         chunkType,
+		LocationsOnly:     locationsOnly,
+		IncludeTypeCounts: c.Query("include_type_counts") == "true" || c.Query("include_type_counts") == "1",
+		PDFPages:          pdfPages,
+		DatasetID:         datasetID,
+		DocID:             documentID,
+		ChunkIDs:          queryStringList(c, "chunk_ids"),
+		Page:              &page,
+		Size:              &size,
+		Keywords:          c.Query("keywords"),
 	}
 	if ids := queryStringList(c, "id"); len(ids) > 0 {
 		req.ChunkIDs = ids
@@ -187,6 +208,61 @@ func queryStringList(c *gin.Context, name string) []string {
 		}
 	}
 	return ids
+}
+
+const maxLocationsPageSize = 500
+
+func parseChunkListPagination(query url.Values, locationsOnly bool) (int, int, error) {
+	if !locationsOnly {
+		return common.ParsePagination(query)
+	}
+	page := common.DefaultPage
+	if values, ok := query["page"]; ok {
+		if len(values) != 1 {
+			return 0, 0, fmt.Errorf("page must be provided once")
+		}
+		parsed, err := strconv.Atoi(strings.TrimSpace(values[0]))
+		if err != nil || parsed < 1 {
+			return 0, 0, fmt.Errorf("page must be a positive integer")
+		}
+		page = parsed
+	}
+	size := common.DefaultPageSize
+	if values, ok := query["page_size"]; ok {
+		if len(values) != 1 {
+			return 0, 0, fmt.Errorf("page_size must be provided once")
+		}
+		parsed, err := strconv.Atoi(strings.TrimSpace(values[0]))
+		if err != nil || parsed < 1 || parsed > maxLocationsPageSize {
+			return 0, 0, fmt.Errorf("page_size must be between 1 and %d", maxLocationsPageSize)
+		}
+		size = parsed
+	}
+	if page > math.MaxInt/size {
+		return 0, 0, fmt.Errorf("pagination offset is too large")
+	}
+	return page, size, nil
+}
+
+func parsePositiveIntList(c *gin.Context, name string) ([]int, error) {
+	rawItems := queryStringList(c, name)
+	if len(rawItems) == 0 {
+		return nil, nil
+	}
+	out := make([]int, 0, len(rawItems))
+	seen := make(map[int]struct{}, len(rawItems))
+	for _, item := range rawItems {
+		val, err := strconv.Atoi(item)
+		if err != nil || val < 1 {
+			return nil, fmt.Errorf("%s must contain positive integers", name)
+		}
+		if _, ok := seen[val]; ok {
+			continue
+		}
+		seen[val] = struct{}{}
+		out = append(out, val)
+	}
+	return out, nil
 }
 
 func parseAvailableQuery(raw string) (int, bool, error) {
