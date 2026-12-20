@@ -59,6 +59,8 @@ function ChunkCard({
   const readOnly = useDatasetEditButtonDisabled() || json;
   const id = item.chunk_id;
   const type = String(item.doc_type_kwd ?? '').toLowerCase() || 'other';
+  const labels =
+    item.layout_types_kwd?.map((label) => t('chunk.layouts.' + label)) ?? [];
   const typeName = t('chunk.docType.' + type, {
     defaultValue: t('chunk.docType.other'),
   });
@@ -104,6 +106,7 @@ function ChunkCard({
         {
           chunk_id: id,
           type,
+          layout_types_kwd: item.layout_types_kwd,
           content: item.content_with_weight,
           positions: item.positions,
           available: item.available_int === 1,
@@ -213,6 +216,26 @@ function ChunkCard({
             )}
           </div>
         </div>
+        {!json && !!labels.length && (
+          <div className="flex gap-1 mb-1.5 flex-wrap text-xs text-text-secondary">
+            {labels.slice(0, 2).map((label) => (
+              <span
+                key={label}
+                className="rounded border border-[var(--border)] px-1.5"
+              >
+                {label}
+              </span>
+            ))}
+            {labels.length > 2 && (
+              <Tooltip>
+                <TooltipTrigger className="px-1">
+                  +{labels.length - 2}
+                </TooltipTrigger>
+                <TooltipContent>{labels.slice(2).join(' · ')}</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        )}
         <div
           className={cn(styles.content, 'cursor-pointer text-sm leading-6')}
           tabIndex={0}

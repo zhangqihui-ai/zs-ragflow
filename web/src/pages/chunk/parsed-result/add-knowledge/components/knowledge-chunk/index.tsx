@@ -28,7 +28,11 @@ import {
   useFetchNextChunkList,
   useSwitchChunk,
 } from '@/hooks/use-chunk-request';
-import type { ChunkDocType, IChunk } from '@/interfaces/database/dataset';
+import type {
+  ChunkLayout,
+  ChunkDocType,
+  IChunk,
+} from '@/interfaces/database/dataset';
 import { cn } from '@/lib/utils';
 import {
   ClaimsPanel,
@@ -80,6 +84,8 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const [filterIds, setFilterIds] = useState<string[]>([]);
   const [checked, setChecked] = useState<string[]>([]);
   const [chunkType, setChunkType] = useState<ChunkDocType>();
+  const [layouts, setLayouts] = useState<ChunkLayout[]>([]);
+  const [loadLayouts, setLoadLayouts] = useState(false);
   const [claims, setClaims] = useState<ClaimsPanelState | null>(null);
   const [evidence, setEvidence] = useState<EvidencePanelState | null>(null);
   const detail = !!(claims || evidence);
@@ -107,6 +113,8 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const query = useFetchNextChunkList(true, {
     chunkIds: filterIds,
     focusChunkId: citedId,
+    layouts,
+    loadLayouts,
     chunkType,
     locations: true,
   });
@@ -126,6 +134,7 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const pdf = fileType === 'pdf';
   function clearType() {
     setChunkType(undefined);
+    setLayouts([]);
   }
   const nav = useSourceNavigation(
     query,
@@ -162,7 +171,7 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   ]);
   useLayoutEffect(() => {
     setChecked([]);
-  }, [listKey, current, size, available, searchString, chunkType]);
+  }, [listKey, current, size, available, searchString, chunkType, layouts]);
   useEffect(() => () => onFocusChange?.(false), [onFocusChange]);
   const handleIds = useMemoizedFn((ids: string[]) => {
     setFilterIds(ids);
@@ -224,6 +233,10 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   }
   function create() {
     void showChunkUpdatingModal();
+  }
+  function changeLayouts(next: ChunkLayout[]) {
+    setLayouts(next);
+    pagination.onChange?.(1, size);
   }
   function changeType(next?: ChunkDocType) {
     setChunkType(next);
@@ -422,6 +435,11 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                         searchString={searchString}
                         chunkType={chunkType}
                         typeCounts={typeCounts}
+                        layouts={layouts}
+                        onLayouts={changeLayouts}
+                        onFilterOpen={setLoadLayouts}
+                        layoutCounts={query.layoutCounts}
+                        layoutCountsError={query.layoutCountsError}
                         onType={changeType}
                       />
                     )}

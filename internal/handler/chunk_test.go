@@ -180,6 +180,9 @@ func TestChunkHandlerListChunksMapsPathAndQuery(t *testing.T) {
 		if req.Keywords != "AI" {
 			t.Fatalf("keywords = %q, want AI", req.Keywords)
 		}
+		if !reflect.DeepEqual(req.LayoutTypes, []string{"heading", "code"}) {
+			t.Fatalf("unexpected labels: %v", req.LayoutTypes)
+		}
 		if !req.LocationsOnly || req.ChunkType != "table" || !req.IncludeTypeCounts {
 			t.Fatalf("missing location projection, chunk type, or type counts flag: %+v", req)
 		}
@@ -201,7 +204,7 @@ func TestChunkHandlerListChunksMapsPathAndQuery(t *testing.T) {
 		}, nil
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?page=2&page_size=5&keywords=AI&available=true&chunk_type=table&view=locations&include_type_counts=true&pdf_pages=1,3,1&chunk_ids=chunk-1&chunk_ids=chunk-2%2Cchunk-3&chunk_ids=chunk-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?page=2&page_size=5&keywords=AI&available=true&chunk_type=table&layout_types=heading,code,heading&view=locations&include_type_counts=true&pdf_pages=1,3,1&chunk_ids=chunk-1&chunk_ids=chunk-2%2Cchunk-3&chunk_ids=chunk-1", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -224,6 +227,16 @@ func TestChunkHandlerListChunksRejectsUnknownType(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb-1/documents/doc-1/chunks?chunk_type=unknown", nil))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", w.Code)
+	}
+}
+
+func TestChunkHandlerRejectsUnknownLayout(t *testing.T) {
+	r, h := setupChunkHandlerWithUser("user-1", &mockChunkSvc{})
+	r.GET("/api/v1/datasets/:dataset_id/documents/:document_id/chunks", h.ListChunks)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/datasets/kb/documents/doc/chunks?layout_types=code,unknown", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", w.Code)
 	}
 }
 

@@ -112,6 +112,7 @@ type ChunkDoc struct {
 	Mom           string          `json:"mom,omitempty"`
 	ImgID         string          `json:"img_id,omitempty"`
 	ID            string          `json:"id,omitempty"`
+	LayoutTypes   []string        `json:"layout_types_kwd,omitempty"`
 	Layout        string          `json:"layout,omitempty"`
 	LayoutType    string          `json:"layout_type,omitempty"`
 	LayoutNo      string          `json:"layoutno,omitempty"`
@@ -166,7 +167,7 @@ func (d *ChunkDoc) UnmarshalJSON(data []byte) error {
 	// so no chunk carries tag_kwd. Deleted rather than left in raw so it
 	// cannot fall through to Extra and be re-emitted by MarshalJSON.
 	for _, key := range []string{
-		"text", "doc_type_kwd", "mom", "img_id",
+		"text", "doc_type_kwd", "layout_types_kwd", "mom", "img_id",
 		"tk_nums", "layout", "layout_type", "layoutno", "image", "media_ref",
 		"context_above", "context_below", "questions", "keywords", "summary",
 		"chunk_order_int", "title_tks", "title_sm_tks", "content_ltks",

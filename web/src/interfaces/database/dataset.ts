@@ -172,6 +172,15 @@ export interface ITenantInfo {
   tenant_id: string;
 }
 
+export const chunkLayouts = [
+  'heading',
+  'equation',
+  'list',
+  'code',
+  'quote',
+  'figure',
+] as const;
+export type ChunkLayout = (typeof chunkLayouts)[number];
 export type ChunkDocType = 'image' | 'table' | 'text';
 
 export interface IChunk {
@@ -181,6 +190,7 @@ export interface IChunk {
   doc_id: string;
   doc_name: string;
   doc_type_kwd?: ChunkDocType;
+  layout_types_kwd?: ChunkLayout[];
   document_url?: string;
   image_id: string;
   important_kwd?: string[];

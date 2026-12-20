@@ -359,6 +359,13 @@ func buildChunksFromRecordGroups(groups [][]lineRecord, prefixes []string, p *ti
 			chunk["_preserve_order"] = true
 		}
 		if !plain {
+			var labels []string
+			for _, record := range g {
+				labels = common.MergeChunkLayouts(labels, record.layoutTypes)
+			}
+			if len(labels) > 0 {
+				chunk["layout_types_kwd"] = labels
+			}
 			first := g[0]
 			if first.docType != "" {
 				chunk["doc_type_kwd"] = first.docType
@@ -713,6 +720,7 @@ func recordsFromStructured(items []schema.ChunkDoc) []lineRecord {
 				image:         image,
 				mediaRef:      it.MediaRef,
 				layout:        it.Layout,
+				layoutTypes:   chunkLayouts(it),
 				pdfPositions:  it.PDFPositions,
 				positions:     it.Positions,
 				preserveOrder: it.PreserveOrder,

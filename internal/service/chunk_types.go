@@ -125,6 +125,8 @@ func IndexName(uid string) string {
 
 // ListChunksRequest request for listing chunks
 type ListChunksRequest struct {
+	LayoutTypes       []string `json:"layout_types,omitempty"`
+	LayoutCountsOnly  bool     `json:"-"`
 	ChunkType         string   `json:"chunk_type,omitempty"`
 	LocationsOnly     bool     `json:"-"`
 	IncludeTypeCounts bool     `json:"-"`
@@ -140,10 +142,11 @@ type ListChunksRequest struct {
 
 // ListChunksResponse response for listing chunks
 type ListChunksResponse struct {
-	Chunks     []map[string]interface{} `json:"chunks"`
-	Doc        map[string]interface{}   `json:"doc"`
-	Total      int64                    `json:"total"`
-	TypeCounts map[string]int64         `json:"type_counts,omitempty"`
+	Chunks       []map[string]interface{} `json:"chunks"`
+	Doc          map[string]interface{}   `json:"doc"`
+	Total        int64                    `json:"total"`
+	LayoutCounts map[string]int64         `json:"layout_counts,omitempty"`
+	TypeCounts   map[string]int64         `json:"type_counts,omitempty"`
 }
 
 // UpdateChunkRequest request for updating a chunk

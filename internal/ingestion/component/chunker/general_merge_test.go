@@ -503,3 +503,30 @@ func outputTexts(t *testing.T, out map[string]any) []string {
 	}
 	return texts
 }
+
+func TestLayoutLabelsSurviveChunking(t *testing.T) {
+	units := []schema.ChunkDoc{
+		{Text: "Heading", Layout: "heading", DocType: "text"},
+		{Text: "- alpha", Layout: "list", DocType: "text"},
+		{Text: "- beta", Layout: "list", DocType: "text"},
+		{Text: "return", Layout: "code", DocType: "text"},
+	}
+	for name, merged := range map[string][]schema.ChunkDoc{
+		"general": mergeGeneralUnits(units, 512, 0, "\n"),
+		"token":   mergeUnits(units, 512, 0, "\n"),
+	} {
+		docs, _, err := schema.ChunkDocsFromAny(chunkOutputs(merged)["chunks"])
+		if err != nil || len(docs) != 1 || docs[0].Layout != "" || docs[0].DocType != "text" || !reflect.DeepEqual(docs[0].LayoutTypes, []string{"heading", "list", "code"}) {
+			t.Fatalf("%s merged docs: %+v, err %v", name, docs, err)
+		}
+	}
+	pieces := splitOversizedText(schema.ChunkDoc{Text: strings.Repeat("alpha beta ", 20), DocType: "text", Layout: "code"}, 5)
+	if len(pieces) < 2 {
+		t.Fatal("expected split")
+	}
+	for _, piece := range pieces {
+		if !reflect.DeepEqual(piece.LayoutTypes, []string{"code"}) {
+			t.Fatalf("split labels: %v", piece.LayoutTypes)
+		}
+	}
+}

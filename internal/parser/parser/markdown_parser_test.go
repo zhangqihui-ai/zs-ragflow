@@ -59,6 +59,9 @@ func TestMarkdownParser_BlockquoteKeepsItsBlocksApart(t *testing.T) {
 		if len(res.JSON) != 1 {
 			t.Fatalf("ParseWithResult(%q) returned %d items, want 1", tc.md, len(res.JSON))
 		}
+		if got := res.JSON[0].ToMap()["layout"]; got != "quote" {
+			t.Fatalf("quote layout = %v", got)
+		}
 		if got, _ := res.JSON[0].ToMap()["text"].(string); got != tc.want {
 			t.Fatalf("ParseWithResult(%q) text = %q, want %q", tc.md, got, tc.want)
 		}

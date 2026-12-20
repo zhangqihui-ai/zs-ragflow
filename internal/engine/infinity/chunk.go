@@ -416,6 +416,22 @@ func (e *Engine) InsertChunks(ctx context.Context, chunks []map[string]interface
 		}
 	}
 
+	if !columns["layout_types_kwd"] {
+		for _, row := range chunks {
+			if row["layout_types_kwd"] == nil {
+				continue
+			}
+			if _, err := table.AddColumns(infinity.TableSchema{&infinity.ColumnDefinition{Name: "layout_types_kwd", DataType: "varchar", Default: ""}}); err != nil {
+				return nil, fmt.Errorf("add layout column: %w", err)
+			}
+			if _, err := table.CreateIndex(fulltextIndexName("layout_types_kwd", "whitespace-#"), infinity.NewIndexInfo("layout_types_kwd", infinity.IndexTypeFullText, map[string]string{"ANALYZER": "whitespace-#"}), infinity.ConflictTypeIgnore, ""); err != nil {
+				return nil, fmt.Errorf("index layout column: %w", err)
+			}
+			columns["layout_types_kwd"] = true
+			break
+		}
+	}
+
 	// Reconcile the parser column here too: an existing table is opened through
 	// GetTable and never reaches createChunkStoreWithDB. Best effort, like Python's
 	// ensure_columns — a column that stays missing surfaces on the insert below.
@@ -1188,7 +1204,7 @@ func (e *Engine) Search(ctx context.Context, req *types.SearchRequest) (*types.S
 				Type    string
 				Default interface{}
 			}
-			if wildcardSelect || (len(filterCopy) > 0 && hasJSONListFilter(filterCopy)) {
+			if wildcardSelect || slices.Contains(outputColumns, "layout_types_kwd") || filterCopy["layout_types_kwd"] != nil || (len(filterCopy) > 0 && hasJSONListFilter(filterCopy)) {
 				tableColumns, err = loadTableColumns(tbl)
 				if err != nil {
 					common.Warn("Failed to load Infinity columns for search",
@@ -1200,6 +1216,14 @@ func (e *Engine) Search(ctx context.Context, req *types.SearchRequest) (*types.S
 				}
 			}
 			tableOutputColumns := outputColumns
+			if _, exists := tableColumns["layout_types_kwd"]; tableColumns != nil && !exists {
+				if filterCopy["layout_types_kwd"] != nil {
+					continue
+				}
+				if idx := slices.Index(tableOutputColumns, "layout_types_kwd"); idx >= 0 {
+					tableOutputColumns = slices.Delete(slices.Clone(outputColumns), idx, idx+1)
+				}
+			}
 			if mergeMemoryOrder {
 				tableOutputColumns = unionSortColumns(tableOutputColumns, orderBy)
 			}
@@ -2144,7 +2168,7 @@ func applyFieldMappings(chunks []map[string]interface{}) {
 		arrayFields := []string{
 			"important_kwd", "important_tks", "question_tks",
 			"question_kwd", "authors_tks", "authors_sm_tks", "title_tks",
-			"title_sm_tks", "content_ltks", "content_sm_ltks", "tag_kwd",
+			"title_sm_tks", "content_ltks", "content_sm_ltks", "tag_kwd", "layout_types_kwd",
 		}
 		for _, colName := range arrayFields {
 			val, ok := chunk[colName]
@@ -3044,6 +3068,7 @@ func convertMatchingField(fieldWeightStr string) string {
 		"content_sm_ltks":     "content@ft_content_rag_fine",
 		"authors_tks":         "authors@ft_authors_rag_coarse",
 		"authors_sm_tks":      "authors@ft_authors_rag_fine",
+		"layout_types_kwd":    "layout_types_kwd@ft_layout_types_kwd_whitespace__",
 		"tag_kwd":             "tag_kwd@ft_tag_kwd_whitespace__",
 		"toc_kwd":             "toc_kwd@ft_toc_kwd_whitespace__",
 		// Skill index fields
@@ -3945,8 +3970,8 @@ func transformChunkFields(chunk map[string]interface{}, embeddingCols [][2]inter
 			}
 		case "question_kwd":
 			d["questions"] = strings.Join(utility.ConvertToStringSlice(v), "\n")
-		case "tag_kwd":
-			d["tag_kwd"] = strings.Join(utility.ConvertToStringSlice(v), "###")
+		case "tag_kwd", "layout_types_kwd":
+			d[k] = strings.Join(utility.ConvertToStringSlice(v), "###")
 		case "message_type":
 			d["message_type_kwd"] = v
 		case "status":

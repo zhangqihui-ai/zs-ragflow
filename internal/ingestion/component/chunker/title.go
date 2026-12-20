@@ -699,6 +699,7 @@ type lineRecord struct {
 	imgID         *string
 	image         string
 	mediaRef      *entity.MediaRef
+	layoutTypes   []string
 	layout        string
 	pdfPositions  json.RawMessage
 	positions     json.RawMessage

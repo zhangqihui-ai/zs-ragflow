@@ -227,6 +227,7 @@ const chunkService = {
         page: params.page,
         page_size: params.page_size || params.size,
         chunk_type: params.chunk_type,
+        layout_types: params.layout_types,
         view: params.view,
         include_type_counts: params.include_type_counts,
         keywords: params.keywords,
@@ -235,7 +236,8 @@ const chunkService = {
       },
     });
 
-    if (params.view === 'locations') return response;
+    if (params.view === 'locations' || params.view === 'layout_counts')
+      return response;
     if (response.data?.code === 0) {
       response.data.data = {
         ...response.data.data,

@@ -1342,6 +1342,7 @@ func mergeGeneralChunk(dst *schema.ChunkDoc, src schema.ChunkDoc, joinSep string
 }
 
 func mergeGeneralMetadata(dst *schema.ChunkDoc, src schema.ChunkDoc) {
+	dst.LayoutTypes = common.MergeChunkLayouts(chunkLayouts(*dst), chunkLayouts(src))
 	if dst.Image == "" {
 		dst.Image = src.Image
 	}

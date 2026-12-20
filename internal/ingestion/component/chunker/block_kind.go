@@ -14,7 +14,10 @@
 
 package chunker
 
-import "ragflow/internal/ingestion/component/schema"
+import (
+	"ragflow/internal/common"
+	"ragflow/internal/ingestion/component/schema"
+)
 
 // structuralLayouts are the non-media block kinds a parser asserts on the
 // layout channel. They gate heading detection and line splitting; they never
@@ -36,10 +39,15 @@ func isStructuralLayout(layout string) bool {
 	return structuralLayouts[layout]
 }
 
+func chunkLayouts(ck schema.ChunkDoc) []string {
+	return common.MergeChunkLayouts(ck.LayoutTypes, []string{ck.Layout, ck.LayoutType})
+}
+
 // clearStructuralLayout drops the block-kind marker after a chunker has
 // merged or split the block into plain body text. PDF model layouts
 // (title/figure/equation/...) pass through unchanged.
 func clearStructuralLayout(ck *schema.ChunkDoc) {
+	ck.LayoutTypes = chunkLayouts(*ck)
 	if isStructuralLayout(ck.Layout) {
 		ck.Layout = ""
 	}

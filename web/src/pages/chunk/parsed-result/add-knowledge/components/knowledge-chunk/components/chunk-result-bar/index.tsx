@@ -15,7 +15,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useDatasetEditButtonDisabled } from '@/ee/hooks/logic-hooks/use-permission';
-import type { ChunkDocType } from '@/interfaces/database/dataset';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  chunkLayouts,
+  type ChunkLayout,
+  type ChunkDocType,
+} from '@/interfaces/database/dataset';
 import { cn } from '@/lib/utils';
 import { ListFilter } from 'lucide-react';
 import type { MouseEvent } from 'react';
@@ -42,6 +47,11 @@ interface ChunkResultBarProps {
   searchString?: string;
   chunkType?: ChunkDocType;
   typeCounts?: Record<string, number>;
+  layouts: ChunkLayout[];
+  onLayouts: (layouts: ChunkLayout[]) => void;
+  onFilterOpen: (open: boolean) => void;
+  layoutCounts?: Partial<Record<ChunkLayout, number>>;
+  layoutCountsError?: boolean;
   onType: (type?: ChunkDocType) => void;
   json: boolean;
 }
@@ -56,6 +66,11 @@ export default function ChunkResultBar({
   searchString,
   chunkType,
   typeCounts,
+  layouts,
+  onLayouts,
+  onFilterOpen,
+  layoutCounts,
+  layoutCountsError,
   onType,
   json,
 }: ChunkResultBarProps) {
@@ -66,6 +81,23 @@ export default function ChunkResultBar({
       ? ChunkTextMode.Ellipse
       : ChunkTextMode.Full;
   const activeType = chunkType ?? 'all';
+  const types = TypeFilterOptions.filter(
+    ({ value }) =>
+      value === 'all' || value === activeType || typeCounts?.[value] !== 0,
+  );
+  const labels = chunkLayouts.filter(
+    (label) => layouts.includes(label) || !!layoutCounts?.[label],
+  );
+  function toggleLayout(label: ChunkLayout) {
+    onLayouts(
+      layouts.includes(label)
+        ? layouts.filter((item) => item !== label)
+        : [...layouts, label],
+    );
+  }
+  function clearLayouts() {
+    onLayouts([]);
+  }
   function toggle() {
     changeChunkTextMode(nextMode);
   }
@@ -98,7 +130,7 @@ export default function ChunkResultBar({
         aria-label={t('chunk.type')}
         className="hidden @[620px]:flex items-center gap-1 shrink-0"
       >
-        {TypeFilterOptions.map(({ value, dotClass }) => {
+        {types.map(({ value, dotClass }) => {
           const active = activeType === value;
           const count = typeCounts?.[value];
           return (
@@ -138,7 +170,7 @@ export default function ChunkResultBar({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {TypeFilterOptions.map(({ value }) => {
+            {types.map(({ value }) => {
               const count = typeCounts?.[value];
               const label =
                 value === 'all'
@@ -153,18 +185,31 @@ export default function ChunkResultBar({
           </SelectContent>
         </Select>
       </div>
-      <Popover>
+      <Popover onOpenChange={onFilterOpen}>
         <PopoverTrigger asChild>
           <Button
             size="icon"
-            variant={available === undefined ? 'outline' : 'secondary'}
+            className="relative shrink-0"
+            variant={
+              available === undefined && !layouts.length
+                ? 'outline'
+                : 'secondary'
+            }
             title={t('chunk.statusFilter')}
             aria-label={t('chunk.statusFilter')}
           >
             <ListFilter />
+            {!!layouts.length && (
+              <span className="absolute -top-1 -end-1 rounded-full bg-[var(--creation-primary)] text-[var(--surface)] text-[10px] size-4 leading-4">
+                {layouts.length}
+              </span>
+            )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-auto">
+        <PopoverContent align="end" className="w-52 max-h-[70vh] overflow-auto">
+          <div className="mb-2 text-xs text-text-secondary">
+            {t('chunk.layoutStatus')}
+          </div>
           <Radio.Group onChange={setStatus} value={available ?? -1}>
             <div className="flex flex-col gap-2">
               <Radio value={-1}>{t('chunk.all')}</Radio>
@@ -172,6 +217,50 @@ export default function ChunkResultBar({
               <Radio value={0}>{t('chunk.disabled')}</Radio>
             </div>
           </Radio.Group>
+          {layoutCountsError && (
+            <p role="alert" className="mt-2 text-xs">
+              {t('chunk.layoutError')}
+            </p>
+          )}
+          {!layoutCounts && !layoutCountsError && (
+            <div role="status" className="mt-2 text-xs">
+              {t('chunk.layoutLoading')}
+            </div>
+          )}
+          {!!labels.length && (
+            <div className="mt-3 border-t border-[var(--border)] pt-2">
+              <div className="mb-1 flex items-center justify-between text-xs text-text-secondary">
+                {t('chunk.layoutFilter')}
+                {!!layouts.length && (
+                  <Button
+                    variant="static"
+                    size="auto"
+                    className="text-xs"
+                    onClick={clearLayouts}
+                  >
+                    {t('chunk.layoutClear')}
+                  </Button>
+                )}
+              </div>
+              {labels.map((label) => (
+                <label
+                  key={label}
+                  className="flex items-center gap-2 py-1.5 text-sm cursor-pointer"
+                >
+                  <Checkbox
+                    checked={layouts.includes(label)}
+                    onCheckedChange={() => toggleLayout(label)}
+                  />
+                  {t('chunk.layouts.' + label)}
+                  {layoutCounts && (
+                    <span className="ms-auto text-xs text-text-secondary">
+                      {layoutCounts[label] ?? 0}
+                    </span>
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
         </PopoverContent>
       </Popover>
       <SearchInput

@@ -915,3 +915,17 @@ func TestProcessChunksForPipeline_StripsPipelineOnlyBookkeepingFields(t *testing
 		t.Fatalf("merged metadata = %#v, want highest_degree=硕士 and work_experience_years=6.0", meta)
 	}
 }
+
+func TestLayoutLabelsAtIndexBoundary(t *testing.T) {
+	rows := []map[string]any{
+		{"text": "x", "layout": "title", "layout_type": "formula", "layout_types_kwd": []any{"heading", "code", "unknown"}},
+		{"text": "x", "layout": "paragraph"},
+		{"text": "image", "doc_type_kwd": "image", "layout": "figure"},
+	}
+	if _, err := ProcessChunksForPipeline(rows, "doc", "example", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rows[0]["layout_types_kwd"], []string{"heading", "code", "equation"}) || rows[0]["layout"] != nil || rows[0]["layout_type"] != nil || rows[0]["id"] != rows[1]["id"] || rows[1]["layout_types_kwd"] != nil || !reflect.DeepEqual(rows[2]["layout_types_kwd"], []string{"figure"}) {
+		t.Fatalf("unexpected indexed rows: %+v", rows)
+	}
+}

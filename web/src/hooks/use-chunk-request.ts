@@ -20,6 +20,7 @@ import { PaginationProps } from '@/interfaces/antd-compat';
 import { ResponseGetType, ResponseType } from '@/interfaces/database/base';
 import {
   ChunkDocType,
+  ChunkLayout,
   IArtifactGraphRelation,
   IChunk,
   IKnowledgeFile,
@@ -47,6 +48,8 @@ export interface IChunkListResult {
   setPagination?: (pagination: { page: number; pageSize?: number }) => void;
   available: number | undefined;
   handleSetAvailable: (available: number | undefined) => void;
+  layoutCounts?: Partial<Record<ChunkLayout, number>>;
+  layoutCountsError?: boolean;
   locations?: IChunkLocation[];
   documentLocations?: IChunkLocation[];
   clearFilters: () => void;
@@ -206,6 +209,8 @@ export const useFetchNextChunkList = (
     chunkIds?: string[];
     focusChunkId?: string;
     chunkType?: ChunkDocType;
+    layouts?: ChunkLayout[];
+    loadLayouts?: boolean;
     locations?: boolean;
   },
 ): ResponseGetType<{
@@ -237,6 +242,9 @@ export const useFetchNextChunkList = (
     available_int: focusChunkId ? undefined : available,
     chunk_ids: chunkIds?.join(',') || undefined,
     chunk_type: focusChunkId ? undefined : options?.chunkType,
+    layout_types: focusChunkId
+      ? undefined
+      : options?.layouts?.join(',') || undefined,
   };
   const {
     data = {
@@ -278,6 +286,28 @@ export const useFetchNextChunkList = (
     },
   });
 
+  const countFilters = { ...filters, layout_types: undefined };
+  const layoutQuery = useQuery<Partial<Record<ChunkLayout, number>>>({
+    queryKey: [...ChunkKeys.lists(), countFilters, 'layout_counts'],
+    enabled: Boolean(
+      enabled &&
+      options?.loadLayouts &&
+      !focusChunkId &&
+      knowledgeId &&
+      documentId,
+    ),
+    staleTime: 60000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await kbService.chunkList({
+        ...countFilters,
+        view: 'layout_counts',
+        signal,
+      });
+      if (data.code !== 0) throw new Error(data.message);
+      return data.data.layout_counts ?? {};
+    },
+  });
   const canLocate = Boolean(
     enabled &&
     options?.locations &&
@@ -294,7 +324,12 @@ export const useFetchNextChunkList = (
   const filtered =
     canLocate &&
     !filters.chunk_ids &&
-    !!(keywords || filters.chunk_type || available !== undefined);
+    !!(
+      keywords ||
+      filters.chunk_type ||
+      filters.layout_types ||
+      available !== undefined
+    );
   const documentLocations = useChunkLocations(
     { kb_id: knowledgeId, doc_id: documentId },
     filtered && !isPlaceholderData,
@@ -322,6 +357,8 @@ export const useFetchNextChunkList = (
     isPlaceholderData,
     listError,
     clearFilters,
+    layoutCounts: layoutQuery.data,
+    layoutCountsError: layoutQuery.isError,
     locations: needsIndex ? locations.data : undefined,
     documentLocations:
       filtered && (!needsIndex || locations.data)

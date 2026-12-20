@@ -643,6 +643,7 @@ func walkMarkdownBlocksWithImages(ctx context.Context, doc ast.Node, out *[]map[
 				unresolvedImages += walkMarkdownBlocksWithImages(ctx, n, out, flatten, fetchRemoteImages, htmlState)
 				continue
 			}
+			layout = "quote"
 			txt = leafText(n)
 			docTypeKwd = "text"
 		case *ast.CodeBlock:

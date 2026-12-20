@@ -1001,6 +1001,7 @@ func buildChunkDoc(it schema.ChunkDoc, ckType, text, ctxAbove, ctxBelow string) 
 		Mom:          it.Mom,
 		ImgID:        it.ImgID,
 		Layout:       it.Layout,
+		LayoutTypes:  chunkLayouts(it),
 		PDFPositions: it.PDFPositions,
 		Positions:    it.Positions,
 		Image:        it.Image,
@@ -1161,6 +1162,7 @@ func collectContext(chunks []schema.ChunkDoc, i, ctxTokens int, above bool) stri
 // range back to the exact boxes that belong to it, so the overlap prefix
 // carries only the previous chunk's tail coordinates (#18148).
 type mergeItem struct {
+	LayoutTypes  []string
 	Text         string
 	PDFPositions json.RawMessage
 	Positions    json.RawMessage
@@ -1235,7 +1237,7 @@ func overlapTailItems(prevItems []mergeItem, overlapStart int, joinSep string) [
 			}
 			runes := []rune(visible[i])
 			slice := string(runes[lo-start : hi-start])
-			out = append(out, mergeItem{Text: slice, PDFPositions: it.PDFPositions, Positions: it.Positions})
+			out = append(out, mergeItem{LayoutTypes: it.LayoutTypes, Text: slice, PDFPositions: it.PDFPositions, Positions: it.Positions})
 		}
 	}
 	return out
@@ -1274,7 +1276,7 @@ func mergeUnits(units []schema.ChunkDoc, target int, overlapPct float64, joinSep
 		if tk <= 0 {
 			tk = tokenizeStr(ck.Text)
 		}
-		cur := mergeItem{Text: ck.Text, PDFPositions: ck.PDFPositions, Positions: ck.Positions}
+		cur := mergeItem{LayoutTypes: chunkLayouts(ck), Text: ck.Text, PDFPositions: ck.PDFPositions, Positions: ck.Positions}
 		if prevIdx < 0 {
 			// First text chunk (or first after a non-text chunk): no prior
 			// text to overlap with.
@@ -1323,6 +1325,7 @@ func mergeUnits(units []schema.ChunkDoc, target int, overlapPct float64, joinSep
 				tailItems := overlapTailItems(mergedItems[prevIdx], overlapCut(prev.Text, overlapPct)+trimRunes, joinSep)
 				var pdfTail, posTail json.RawMessage
 				for _, it := range tailItems {
+					cp.LayoutTypes = common.MergeChunkLayouts(cp.LayoutTypes, it.LayoutTypes)
 					pdfTail = extendRawJSONArray(pdfTail, it.PDFPositions)
 					posTail = extendRawJSONArray(posTail, it.Positions)
 				}
@@ -1347,6 +1350,7 @@ func mergeUnits(units []schema.ChunkDoc, target int, overlapPct float64, joinSep
 		} else {
 			prev.Text = prev.Text + ck.Text
 		}
+		prev.LayoutTypes = common.MergeChunkLayouts(chunkLayouts(*prev), cur.LayoutTypes)
 		prev.TKNums = intPtr(intValue(prev.TKNums) + tk)
 		prev.PDFPositions = extendRawJSONArray(prev.PDFPositions, ck.PDFPositions)
 		prev.Positions = extendRawJSONArray(prev.Positions, ck.Positions)
@@ -1996,7 +2000,7 @@ func applyChildrenDelimText(docs []schema.ChunkDoc, pattern *regexp.Regexp, keep
 				text = leading + text
 				leading = ""
 			}
-			child := schema.ChunkDoc{DocType: d.DocType, Layout: d.Layout, Mom: mom}
+			child := schema.ChunkDoc{DocType: d.DocType, Layout: d.Layout, LayoutTypes: chunkLayouts(d), Mom: mom}
 			setChunkText(&child, text)
 			out = append(out, child)
 		}

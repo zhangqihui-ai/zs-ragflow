@@ -897,6 +897,7 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 			"to_entity_kwd",
 			"toc_kwd",
 			"doc_type_kwd",
+			"layout_types_kwd",
 		},
 		Filter: map[string]interface{}{
 			"doc_id":   req.DocID,
@@ -921,6 +922,13 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 	// Add available_int filter if specified
 	if req.AvailableInt != nil {
 		searchReq.Filter["available_int"] = *req.AvailableInt
+	}
+
+	if req.LayoutCountsOnly {
+		return s.listLayoutCounts(ctx, searchReq)
+	}
+	if len(req.LayoutTypes) > 0 {
+		searchReq.Filter["layout_types_kwd"] = req.LayoutTypes
 	}
 
 	// Execute search through unified engine interface
@@ -959,6 +967,10 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 				continue
 			}
 			switch k {
+			case "layout_types_kwd":
+				if labels := chunkLayoutLabels(v); len(labels) > 0 {
+					result[k] = labels
+				}
 			case "img_id":
 				if strVal, ok := v.(string); ok {
 					result["image_id"] = strVal
@@ -1075,6 +1087,42 @@ func (s *ChunkService) List(ctx context.Context, req *service.ListChunksRequest)
 		Doc:        docInfo,
 		TypeCounts: typeCounts,
 	}, nil
+}
+
+func chunkLayoutLabels(v any) []string {
+	return common.MergeChunkLayouts(utility.ConvertToStringSlice(v))
+}
+
+// listLayoutCounts ignores the label selection so users can add another label.
+// Read a bounded projection for small documents and use exact totals for larger ones.
+func (s *ChunkService) listLayoutCounts(ctx context.Context, req *types.SearchRequest) (*service.ListChunksResponse, error) {
+	req.Offset, req.Limit = 0, 500
+	req.OrderBy = nil
+	req.SelectFields = []string{"id", "layout_types_kwd"}
+	rows, err := s.docEngine.Search(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int64)
+	if int64(len(rows.Chunks)) == rows.Total {
+		for _, row := range rows.Chunks {
+			for _, label := range chunkLayoutLabels(row["layout_types_kwd"]) {
+				counts[label]++
+			}
+		}
+	} else {
+		req.Limit = 1
+		req.SelectFields = []string{"id"}
+		for _, label := range common.ChunkLayouts() {
+			req.Filter["layout_types_kwd"] = label
+			hits, err := s.docEngine.Search(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			counts[label] = hits.Total
+		}
+	}
+	return &service.ListChunksResponse{Total: rows.Total, LayoutCounts: counts}, nil
 }
 
 func (s *ChunkService) resolveChunkTypeCounts(

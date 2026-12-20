@@ -2920,3 +2920,36 @@ func TestStopParsing_DoesNotDeleteChunksOrResetCountersAfterCancel(t *testing.T)
 		t.Fatalf("DeleteChunks called %d times, want 0", engine.deleteChunksCalls)
 	}
 }
+
+func TestListLayoutFiltersAndCounts(t *testing.T) {
+	db := setupChunkTestDB(t)
+	pushChunkTestDB(t, db)
+	insertChunkTestUserTenant(t, "user", "tenant")
+	insertChunkTestKB(t, "kb", "tenant")
+	insertChunkTestDoc(t, "doc", "kb")
+	engine := &listChunksSearchEngine{chunks: []map[string]interface{}{
+		{"id": "a", "layout_types_kwd": []any{"heading", "heading", "list"}, "doc_type_kwd": "text"},
+		{"id": "b", "layout_types_kwd": "list", "doc_type_kwd": "text"},
+		{"id": "c", "doc_type_kwd": "text"},
+	}}
+	svc := &ChunkService{docEngine: engine, kbDAO: dao.NewKnowledgebaseDAO(), documentDAO: dao.NewDocumentDAO()}
+	ctx := chunkTestContext(t, "user", "tenant")
+	page, size, available := 2, 1, 1
+	req := &service.ListChunksRequest{DatasetID: "kb", DocID: "doc", Page: &page, Size: &size, ChunkType: "text", AvailableInt: &available, LayoutTypes: []string{"list", "heading"}}
+	resp, err := svc.List(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(resp.Chunks[0]["layout_types_kwd"], []string{"heading", "list"}) || !reflect.DeepEqual(engine.searchReq.Filter["layout_types_kwd"], req.LayoutTypes) || engine.searchReq.Offset != 1 {
+		t.Fatalf("invalid list %+v, %+v", resp, engine.searchReq)
+	}
+	req.LayoutCountsOnly = true
+	resp, err = svc.List(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filters := engine.searchReq.Filter
+	if !reflect.DeepEqual(resp.LayoutCounts, map[string]int64{"list": 2, "heading": 1}) || filters["layout_types_kwd"] != nil || filters["doc_type_kwd"] != "text" || filters["available_int"] != 1 || engine.searchReq.Offset != 0 {
+		t.Fatalf("invalid counts %+v, %+v", resp, engine.searchReq)
+	}
+}

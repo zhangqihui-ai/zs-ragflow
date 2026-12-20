@@ -97,6 +97,13 @@ func ProcessChunksForPipeline(
 		// The spreadsheet identity is keyed off fields the strip is about to
 		// remove, so it must be read before it.
 		spreadsheet := isSpreadsheetChunk(ck)
+		layout, _ := ck["layout"].(string)
+		layoutType, _ := ck["layout_type"].(string)
+		if labels := common.MergeChunkLayouts(utility.ConvertToStringSlice(ck["layout_types_kwd"]), []string{layout, layoutType}); len(labels) > 0 {
+			ck["layout_types_kwd"] = labels
+		} else {
+			delete(ck, "layout_types_kwd")
+		}
 		stripPipelineOnlyFields(ck)
 		metadata = mergeChunkMetadata(metadata, ck)
 		RenameTextToContentWithWeight(ck)

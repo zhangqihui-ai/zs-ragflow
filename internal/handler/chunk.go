@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"ragflow/internal/common"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -153,7 +154,16 @@ func (h *ChunkHandler) ListChunks(c *gin.Context) {
 		common.Respond(c, http.StatusBadRequest, common.CodeArgumentError, nil, "Invalid chunk_type")
 		return
 	}
+	layouts := queryStringList(c, "layout_types")
+	for _, layout := range layouts {
+		if !slices.Contains(common.ChunkLayouts(), layout) {
+			common.Respond(c, http.StatusBadRequest, common.CodeArgumentError, nil, "Invalid layout_types")
+			return
+		}
+	}
 	req := service.ListChunksRequest{
+		LayoutTypes:       layouts,
+		LayoutCountsOnly:  c.Query("view") == "layout_counts",
 		ChunkType:         chunkType,
 		LocationsOnly:     locationsOnly,
 		IncludeTypeCounts: c.Query("include_type_counts") == "true" || c.Query("include_type_counts") == "1",
