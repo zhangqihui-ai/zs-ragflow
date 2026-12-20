@@ -303,7 +303,9 @@ func (c *GeneralChunkerComponent) chunkPDF(ctx context.Context, db *gorm.DB, ups
 	if engine != nil {
 		defer engine.Close()
 		chunks = cropImageChunks(ctx, engine, chunks)
+		attachGeneralMediaContext(chunks, 0, c.param.ImageContextSize, primaryPattern)
 	}
+	ensureImageChunkText(chunks, upstream.Name)
 	chunks = finalizeGeneralChunks(chunks, nil)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("GeneralChunker: %w", err)
@@ -472,6 +474,7 @@ func (c *GeneralChunkerComponent) chunkDOCX(ctx context.Context, upstream schema
 		overlapSep = "\n"
 	}
 	units = applyGeneralOverlap(units, c.param.OverlappedPercent, overlapSep)
+	ensureImageChunkText(units, upstream.Name)
 	units = finalizeGeneralChunks(units, childrenPattern)
 	if len(units) == 0 {
 		return emptyOutputs(), nil
@@ -605,7 +608,7 @@ func mergeDOCXUnits(units []schema.ChunkDoc, target int) []schema.ChunkDoc {
 // attachGeneralMediaContext selects complete configured delimiter units or
 // sentences from the neighboring source blocks.
 func attachGeneralMediaContext(units []schema.ChunkDoc, tableTokens, imageTokens int, primaryPattern *regexp.Regexp) {
-	if tableTokens <= 0 && imageTokens <= 0 {
+	if tableTokens <= 0 && imageTokens <= 0 && !hasTextlessImage(units, imageTokens) {
 		return
 	}
 	pattern := contextSentencePattern
@@ -618,8 +621,12 @@ func attachGeneralMediaContext(units []schema.ChunkDoc, tableTokens, imageTokens
 			continue
 		}
 		budget := imageTokens
+		fallbackImage := false
 		if docType == "table" {
 			budget = tableTokens
+		} else if needsFallbackImageContext(units[i], imageTokens) {
+			budget = defaultTextlessImageContextSize
+			fallbackImage = true
 		}
 		if budget <= 0 {
 			continue
@@ -632,14 +639,24 @@ func attachGeneralMediaContext(units []schema.ChunkDoc, tableTokens, imageTokens
 					units[i].ContextAbove = snippet + "\n"
 				}
 			}
-			continue
+			if units[i].ContextAbove != "" || !fallbackImage {
+				continue
+			}
 		}
-		units[i].ContextAbove = collectGeneralMediaContext(units, i, budget, true, pattern)
-		units[i].ContextBelow = collectGeneralMediaContext(units, i, budget, false, pattern)
+		units[i].ContextAbove = collectGeneralMediaContextBounded(units, i, budget, true, pattern, fallbackImage)
+		units[i].ContextBelow = collectGeneralMediaContextBounded(units, i, budget, false, pattern, fallbackImage)
+		if fallbackImage && units[i].ContextAbove != "" && units[i].ContextBelow != "" &&
+			!strings.HasSuffix(units[i].ContextAbove, "\n") && !strings.HasPrefix(units[i].ContextBelow, "\n") {
+			units[i].ContextAbove += "\n"
+		}
 	}
 }
 
 func collectGeneralMediaContext(units []schema.ChunkDoc, index, budget int, above bool, pattern *regexp.Regexp) string {
+	return collectGeneralMediaContextBounded(units, index, budget, above, pattern, false)
+}
+
+func collectGeneralMediaContextBounded(units []schema.ChunkDoc, index, budget int, above bool, pattern *regexp.Regexp, stopAtHeading bool) string {
 	var parts []string
 	remaining := budget
 	step := -1
@@ -648,6 +665,10 @@ func collectGeneralMediaContext(units []schema.ChunkDoc, index, budget int, abov
 	}
 	for cursor := index + step; cursor >= 0 && cursor < len(units) && remaining > 0; cursor += step {
 		if generalMediaContextCrossesSpreadsheetBoundary(units[index], units[cursor]) {
+			break
+		}
+		heading := stopAtHeading && isHeadingChunkDoc(units[cursor])
+		if heading && !above {
 			break
 		}
 		text, ok := generalContextSourceText(units[cursor])
@@ -669,6 +690,9 @@ func collectGeneralMediaContext(units []schema.ChunkDoc, index, budget int, abov
 			parts = append([]string{text}, parts...)
 		} else {
 			parts = append(parts, text)
+		}
+		if heading {
+			break
 		}
 		remaining -= tokens
 	}
@@ -783,6 +807,7 @@ func (c *GeneralChunkerComponent) chunkMarkdown(ctx context.Context, upstream sc
 		attachGeneralMediaContext(parts.chunks, c.param.TableContextSize, c.param.ImageContextSize, primaryPattern)
 	}
 	units = mergeMarkdownUnits(parts, c.param.ChunkTokenSize, c.param.OverlappedPercent)
+	ensureImageChunkText(units, upstream.Name)
 	units = finalizeGeneralChunks(units, childrenPattern)
 	if len(units) == 0 {
 		return emptyOutputs(), nil
@@ -1112,6 +1137,7 @@ func (c *GeneralChunkerComponent) chunkSpreadsheet(ctx context.Context, upstream
 		chunks = append(chunks, cloneChunkDoc(unit))
 	}
 	childrenPattern := compileDelimPattern(c.param.ChildrenDelimiters)
+	ensureImageChunkText(chunks, upstream.Name)
 	chunks = finalizeGeneralChunks(chunks, childrenPattern)
 	if len(chunks) == 0 {
 		return emptyOutputs(), nil
@@ -1223,6 +1249,7 @@ func (c *GeneralChunkerComponent) chunkGeneral(ctx context.Context, upstream sch
 	} else {
 		units = mergeGeneralUnits(units, c.param.ChunkTokenSize, c.param.OverlappedPercent, "")
 	}
+	ensureImageChunkText(units, upstream.Name)
 	units = finalizeGeneralChunks(units, childrenPattern)
 	if len(units) == 0 {
 		return emptyOutputs(), nil

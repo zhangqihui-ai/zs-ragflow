@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -468,6 +469,78 @@ func mediaChunkIdentity(image, imgID string, ref *entity.MediaRef) string {
 //
 // Only media chunks carry context (attachMediaContext and
 // attachGeneralMediaContext write it), so text chunks pass through untouched.
+// defaultTextlessImageContextSize is the fallback surrounding-text token budget
+// used for embedded image chunks that carry no text of their own (for example
+// when VLM vision enhancement is off and image_context_size is 0). Kept compact
+// (32 tokens per side, stopping at heading boundaries) so images stay concise
+// and retrievable without pulling in unrelated sections.
+const defaultTextlessImageContextSize = 32
+
+func isHeadingChunkDoc(doc schema.ChunkDoc) bool {
+	if isHeadingLayout(doc.Layout) ||
+		strings.EqualFold(strings.TrimSpace(doc.Layout), "title") ||
+		strings.EqualFold(strings.TrimSpace(doc.LayoutType), "title") {
+		return true
+	}
+	for _, label := range doc.LayoutTypes {
+		if label == "heading" {
+			return true
+		}
+	}
+	return false
+}
+
+func needsFallbackImageContext(ck schema.ChunkDoc, configuredBudget int) bool {
+	return configuredBudget <= 0 &&
+		itemDocType(ck) == "image" &&
+		hasMediaPayload(ck) &&
+		strings.TrimSpace(removeTag(ck.Text)) == "" &&
+		strings.TrimSpace(ck.ContextAbove) == "" &&
+		strings.TrimSpace(ck.ContextBelow) == ""
+}
+
+func hasTextlessImage(chunks []schema.ChunkDoc, configuredBudget int) bool {
+	if configuredBudget > 0 {
+		return false
+	}
+	for _, ck := range chunks {
+		if needsFallbackImageContext(ck, configuredBudget) {
+			return true
+		}
+	}
+	return false
+}
+
+func fallbackImageLabel(sourceName string) string {
+	base := strings.TrimSpace(filepath.Base(strings.TrimSpace(sourceName)))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "image"
+	}
+	stem := strings.TrimSpace(strings.TrimSuffix(base, filepath.Ext(base)))
+	if stem != "" {
+		return stem
+	}
+	return base
+}
+
+// ensureImageChunkText guarantees that real embedded image chunks still carry
+// retrievable text even in pure-image documents with no neighboring paragraphs.
+func ensureImageChunkText(chunks []schema.ChunkDoc, sourceName string) {
+	var label string
+	for i := range chunks {
+		if itemDocType(chunks[i]) != "image" || !hasMediaPayload(chunks[i]) {
+			continue
+		}
+		if strings.TrimSpace(removeTag(schema.ContextualText(chunks[i]))) != "" {
+			continue
+		}
+		if label == "" {
+			label = fallbackImageLabel(sourceName)
+		}
+		chunks[i].ContextAbove = label
+	}
+}
+
 func materializeMediaContext(ck schema.ChunkDoc) schema.ChunkDoc {
 	if ck.ContextAbove == "" && ck.ContextBelow == "" {
 		return ck

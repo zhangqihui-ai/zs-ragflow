@@ -15,6 +15,8 @@
 package chunker
 
 import (
+	"strings"
+
 	"go.uber.org/zap"
 
 	"ragflow/internal/common"
@@ -42,15 +44,21 @@ func attachTitleMediaContext(records []lineRecord, tableTokens, imageTokens int)
 			zap.Int("enabled_media_without_context", withoutContext),
 		)
 	}()
-	if tableTokens <= 0 && imageTokens <= 0 {
-		return
-	}
 	units := make([]schema.ChunkDoc, len(records))
 	for i, rec := range records {
+		imgID := ""
+		if rec.imgID != nil {
+			imgID = *rec.imgID
+		}
 		units[i] = schema.ChunkDoc{
 			Text: removeTag(rec.text), DocType: rec.docType,
+			Layout: rec.layout, LayoutTypes: rec.layoutTypes,
+			Image: rec.image, ImgID: imgID, MediaRef: rec.mediaRef,
 			Sheet: rec.sheet, SheetIndex: rec.sheetIndex,
 		}
+	}
+	if tableTokens <= 0 && imageTokens <= 0 && !hasTextlessImage(units, imageTokens) {
+		return
 	}
 	attachGeneralMediaContext(units, tableTokens, imageTokens, nil)
 	for i, unit := range units {
@@ -66,10 +74,10 @@ func attachTitleMediaContext(records []lineRecord, tableTokens, imageTokens int)
 		// Keep an explicit boundary between prose and the atomic media body,
 		// including captionless images; do not glue words or HTML to prose.
 		if unit.ContextAbove != "" {
-			records[i].contextAbove = unit.ContextAbove + "\n"
+			records[i].contextAbove = strings.TrimRight(unit.ContextAbove, "\n") + "\n"
 		}
 		if unit.ContextBelow != "" {
-			records[i].contextBelow = "\n" + unit.ContextBelow
+			records[i].contextBelow = "\n" + strings.TrimLeft(unit.ContextBelow, "\n")
 		}
 	}
 }

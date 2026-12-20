@@ -18,6 +18,7 @@ package chunker
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -1727,5 +1728,111 @@ func TestDOCXImageChunkUsesCellContext(t *testing.T) {
 		if _, ok := chunks[1]["docx_cell_context"]; ok {
 			t.Error("raw context leaked into final chunk")
 		}
+	}
+}
+
+func TestDOCXTextlessImageGetsFallbackContextWhenWindowZero(t *testing.T) {
+	c, err := NewGeneralChunker(map[string]any{"image_context_size": 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Invoke(t.Context(), nil, map[string]any{
+		"file_type":     "docx",
+		"name":          "upgrade_plan.docx",
+		"output_format": "json",
+		"json": []map[string]any{
+			{"doc_type_kwd": "text", "layout": "heading", "text": "需求汇总"},
+			{"doc_type_kwd": "text", "text": "各部门详细需求见附表一。"},
+			{"doc_type_kwd": "text", "layout": "heading", "text": "部署区域调整"},
+			{"doc_type_kwd": "image", "text": "", "image": "data:image/png;base64," + pngBase64},
+			{"doc_type_kwd": "text", "text": "对当前开发测试环境部署区域进行两处调整。"},
+			{"doc_type_kwd": "text", "layout": "heading", "text": "AI算力服务器"},
+			{"doc_type_kwd": "text", "text": "AI 算力建设分为算力基础设施和员工 Token 服务两部分。"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := outputChunks(t, out)
+	var imageChunks []map[string]any
+	for _, ck := range chunks {
+		if ck["doc_type_kwd"] == "image" {
+			imageChunks = append(imageChunks, ck)
+		}
+	}
+	if len(imageChunks) != 1 {
+		t.Fatalf("expected 1 image chunk, got %d: %#v", len(imageChunks), chunks)
+	}
+	gotText, _ := imageChunks[0]["text"].(string)
+	wantText := "部署区域调整\n对当前开发测试环境部署区域进行两处调整。"
+	if gotText != wantText {
+		t.Fatalf("fallback image context = %q, want %q", gotText, wantText)
+	}
+}
+
+func TestDOCXPureImageDocumentFallsBackToFilename(t *testing.T) {
+	c, err := NewGeneralChunker(map[string]any{"image_context_size": 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Invoke(t.Context(), nil, map[string]any{
+		"file_type":     "docx",
+		"name":          "架构图合集.docx",
+		"output_format": "json",
+		"json": []map[string]any{
+			{"doc_type_kwd": "image", "text": "", "image": "data:image/png;base64," + pngBase64},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := outputChunks(t, out)
+	if len(chunks) != 1 || chunks[0]["doc_type_kwd"] != "image" || chunks[0]["text"] != "架构图合集" {
+		t.Fatalf("pure image fallback chunks = %#v", chunks)
+	}
+}
+
+func TestDOCXAdjacentTextlessImagesDoNotCollideIDs(t *testing.T) {
+	prev := ChunkImageUploader
+	uploaded := make(map[string]int)
+	ChunkImageUploader = func(_ context.Context, kbID, chunkID string, _ []byte) (string, error) {
+		uploaded[chunkID]++
+		return kbID + "-" + chunkID, nil
+	}
+	t.Cleanup(func() { ChunkImageUploader = prev })
+
+	inner, err := NewGeneralChunker(map[string]any{"image_context_size": 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decorated := &imageUploadDecorator{inner: inner}
+	out, err := decorated.Invoke(t.Context(), nil, map[string]any{
+		"file_type":     "docx",
+		"name":          "two_diagrams.docx",
+		"kb_id":         testKBID,
+		"doc_id":        "doc-two-diagrams",
+		"output_format": "json",
+		"json": []map[string]any{
+			{"doc_type_kwd": "text", "text": "系统架构说明"},
+			{"doc_type_kwd": "image", "text": "", "image": "data:image/png;base64," + pngBase64},
+			{"doc_type_kwd": "image", "text": "", "image": "data:image/png;base64," + pngBase64Red},
+			{"doc_type_kwd": "text", "text": "以上为部署拓扑图。"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := outputChunks(t, out)
+	var imageChunks []map[string]any
+	for _, ck := range chunks {
+		if ck["doc_type_kwd"] == "image" {
+			imageChunks = append(imageChunks, ck)
+		}
+	}
+	if len(imageChunks) != 2 {
+		t.Fatalf("expected 2 image chunks, got %d: %#v", len(imageChunks), chunks)
+	}
+	if imageChunks[0]["id"] == imageChunks[1]["id"] || len(uploaded) != 2 {
+		t.Fatalf("adjacent image IDs collided: %#v; uploaded=%v", imageChunks, uploaded)
 	}
 }

@@ -88,7 +88,7 @@ func TestTitleMediaContext(t *testing.T) {
 				if windows["table_context_size"] == 1 {
 					tableText = "Alpha explains the table.\n" + tableText + "\nBeta explains both media."
 				}
-				imageText := ""
+				imageText := "Alpha explains the table.\nBeta explains both media.\n\nGamma follows the image."
 				if windows["image_context_size"] == 1 {
 					imageText = "Beta explains both media.\n\nGamma follows the image."
 				}
@@ -246,10 +246,7 @@ func TestTitleMediaContextPreservesReadingOrder(t *testing.T) {
 					{"text": "", "doc_type_kwd": "image", "img_id": "figure", "_preserve_order": true, "_pdf_positions": [][]float64{{1, 10, 100, 20, 25}}},
 					{"text": "Source after.", "doc_type_kwd": "text", "_preserve_order": true, "_pdf_positions": [][]float64{{1, 10, 100, 10, 15}}},
 				})
-				want := ""
-				if budget > 0 {
-					want = "Source before.\n\nSource after."
-				}
+				want := "Source before.\n\nSource after."
 				if len(chunks) != 3 || chunks[1]["text"] != want || chunks[0]["text"] != "Source before.\n" || chunks[2]["text"] != "Source after.\n" {
 					t.Fatalf("source reading order or context lost: %#v", chunks)
 				}

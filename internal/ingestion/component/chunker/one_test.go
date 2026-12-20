@@ -179,8 +179,9 @@ func TestOneChunkerPreservesLayoutTypes(t *testing.T) {
 			{"text": "Figure 1", "doc_type_kwd": "image", "layout": "figure"},
 		},
 	})
-	if len(single) != 1 || !reflect.DeepEqual(single[0]["layout_types_kwd"], []string{"figure"}) {
-		t.Fatalf("single layout_types_kwd = %#v", single)
+	singleDocs, _, err := schema.ChunkDocsFromAny(single)
+	if err != nil || len(singleDocs) != 1 || !reflect.DeepEqual(singleDocs[0].LayoutTypes, []string{"figure"}) {
+		t.Fatalf("single layout_types_kwd = %+v, err=%v", singleDocs, err)
 	}
 
 	merged := oneChunksOf(t, map[string]any{
@@ -192,7 +193,8 @@ func TestOneChunkerPreservesLayoutTypes(t *testing.T) {
 			{"text": "body", "doc_type_kwd": "text", "layout": "text"},
 		},
 	})
-	if len(merged) != 1 || !reflect.DeepEqual(merged[0]["layout_types_kwd"], []string{"heading", "equation"}) {
-		t.Fatalf("merged layout_types_kwd = %#v", merged)
+	mergedDocs, _, err := schema.ChunkDocsFromAny(merged)
+	if err != nil || len(mergedDocs) != 1 || !reflect.DeepEqual(mergedDocs[0].LayoutTypes, []string{"heading", "equation"}) {
+		t.Fatalf("merged layout_types_kwd = %+v, err=%v", mergedDocs, err)
 	}
 }

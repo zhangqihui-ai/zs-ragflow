@@ -238,7 +238,7 @@ func (c *TokenChunkerComponent) invoke(ctx context.Context, db *gorm.DB, inputs 
 		if engine != nil {
 			defer engine.Close()
 		}
-		return c.invokeJSONPayload(ctx, items, delimPattern, childrenPattern, engine, upstream.FileType), nil
+		return c.invokeJSONPayload(ctx, items, delimPattern, childrenPattern, engine, upstream.FileType, upstream.Name), nil
 	}
 }
 
@@ -580,7 +580,7 @@ func (c *TokenChunkerComponent) mergeByTokenSize(text string, delimPattern, chil
 
 // invokeJSONPayload handles structured upstream input. Items fan
 // across 4 goroutines; merge is by input index.
-func (c *TokenChunkerComponent) invokeJSONPayload(ctx context.Context, items []schema.ChunkDoc, delimPattern, childrenPattern *regexp.Regexp, engine deepdoctype.PDFEngine, fileType string) map[string]any {
+func (c *TokenChunkerComponent) invokeJSONPayload(ctx context.Context, items []schema.ChunkDoc, delimPattern, childrenPattern *regexp.Regexp, engine deepdoctype.PDFEngine, fileType, sourceName string) map[string]any {
 	if len(items) == 0 {
 		return emptyOutputs()
 	}
@@ -684,6 +684,8 @@ func (c *TokenChunkerComponent) invokeJSONPayload(ctx context.Context, items []s
 
 	// Crop image/table chunks on demand when a PDF engine is available.
 	flat = cropImageChunks(ctx, engine, flat)
+	flat = attachMediaContext(flat, 0, c.param.ImageContextSize)
+	ensureImageChunkText(flat, sourceName)
 
 	// Fuse the keep-filter and the media-context materialisation into a single
 	// pass. The previous code built `out` (a full []ChunkDoc copy of the kept
@@ -1057,7 +1059,7 @@ func partition(n, parts int) []lane {
 // which runs on the flat chunk list as well: a media block collects the text
 // units around it, up to the token budget, across upstream item boundaries.
 func attachMediaContext(chunks []schema.ChunkDoc, tableCtx, imageCtx int) []schema.ChunkDoc {
-	if tableCtx <= 0 && imageCtx <= 0 {
+	if tableCtx <= 0 && imageCtx <= 0 && !hasTextlessImage(chunks, imageCtx) {
 		return chunks
 	}
 	for i, ck := range chunks {
@@ -1066,14 +1068,22 @@ func attachMediaContext(chunks []schema.ChunkDoc, tableCtx, imageCtx int) []sche
 			continue
 		}
 		ctx := imageCtx
+		fallbackImage := false
 		if docType == "table" {
 			ctx = tableCtx
+		} else if needsFallbackImageContext(ck, imageCtx) {
+			ctx = defaultTextlessImageContextSize
+			fallbackImage = true
 		}
 		if ctx <= 0 {
 			continue
 		}
-		chunks[i].ContextAbove = collectContext(chunks, i, ctx, true)
-		chunks[i].ContextBelow = collectContext(chunks, i, ctx, false)
+		chunks[i].ContextAbove = collectContext(chunks, i, ctx, true, fallbackImage)
+		chunks[i].ContextBelow = collectContext(chunks, i, ctx, false, fallbackImage)
+		if fallbackImage && chunks[i].ContextAbove != "" && chunks[i].ContextBelow != "" &&
+			!strings.HasSuffix(chunks[i].ContextAbove, "\n") && !strings.HasPrefix(chunks[i].ContextBelow, "\n") {
+			chunks[i].ContextAbove += "\n"
+		}
 	}
 	return chunks
 }
@@ -1083,7 +1093,7 @@ func attachMediaContext(chunks []schema.ChunkDoc, tableCtx, imageCtx int) []sche
 // stays positive. Matches token_chunker.py:_attach_context_to_media_chunks.
 // A neighbour that does not fit is truncated on a sentence boundary
 // (takeContextSentences), not at an arbitrary rune.
-func collectContext(chunks []schema.ChunkDoc, i, ctxTokens int, above bool) string {
+func collectContext(chunks []schema.ChunkDoc, i, ctxTokens int, above, stopAtHeading bool) string {
 	var parts []string
 	remain := ctxTokens
 	var pos int
@@ -1091,6 +1101,7 @@ func collectContext(chunks []schema.ChunkDoc, i, ctxTokens int, above bool) stri
 		pos = i - 1
 		for pos >= 0 && remain > 0 {
 			if itemDocType(chunks[pos]) == "text" {
+				heading := stopAtHeading && isHeadingChunkDoc(chunks[pos])
 				tk := intValue(chunks[pos].TKNums)
 				txt := chunks[pos].Text
 				if tk >= remain {
@@ -1100,6 +1111,9 @@ func collectContext(chunks []schema.ChunkDoc, i, ctxTokens int, above bool) stri
 				}
 				parts = append([]string{txt}, parts...)
 				remain -= tk
+				if heading {
+					break
+				}
 			}
 			pos--
 		}
@@ -1107,6 +1121,9 @@ func collectContext(chunks []schema.ChunkDoc, i, ctxTokens int, above bool) stri
 		pos = i + 1
 		for pos < len(chunks) && remain > 0 {
 			if itemDocType(chunks[pos]) == "text" {
+				if stopAtHeading && isHeadingChunkDoc(chunks[pos]) {
+					break
+				}
 				tk := intValue(chunks[pos].TKNums)
 				txt := chunks[pos].Text
 				if tk >= remain {

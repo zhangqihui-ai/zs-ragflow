@@ -122,31 +122,46 @@ func (d *imageUploadDecorator) Invoke(ctx context.Context, db *gorm.DB, inputs m
 
 	// Keep IDs assigned by streamed crop uploads or title-family processing.
 	// Assign the rest before upload so the index and object storage use the same ID.
+	seenIDs := make(map[string]int, len(chunks))
 	for _, ck := range chunks {
-		if id, ok := ck["id"]; ok && id != "" {
+		if id, ok := ck["id"].(string); ok && id != "" {
+			seenIDs[id]++
 			continue
 		}
 		text, err := requireChunkText(ck)
 		if err != nil {
 			return nil, err
 		}
+		docType, _ := ck["doc_type_kwd"].(string)
+		matrix := chunkPositionMatrix(ck)
+		image, _ := ck["image"].(string)
+		imgID, _ := ck["img_id"].(string)
+		mediaRef := entity.MediaRefFromAny(ck["media_ref"])
 		if occurrence := docxTableImageIdentity(ck); occurrence != "" {
 			text = occurrence
 		} else if text == "" {
-			docType, _ := ck["doc_type_kwd"].(string)
-			matrix := chunkPositionMatrix(ck)
 			if isMediaDocType(docType) && len(matrix) > 0 {
 				text = mediaTextIdentity("", true, matrix)
 			} else {
-				image, _ := ck["image"].(string)
-				imgID, _ := ck["img_id"].(string)
-				text = mediaChunkIdentity(image, imgID, entity.MediaRefFromAny(ck["media_ref"]))
+				text = mediaChunkIdentity(image, imgID, mediaRef)
 			}
 		} else {
-			docType, _ := ck["doc_type_kwd"].(string)
-			text = mediaTextIdentity(text, isMediaDocType(docType), chunkPositionMatrix(ck))
+			text = mediaTextIdentity(text, isMediaDocType(docType), matrix)
 		}
-		ck["id"] = common.ChunkID(docID, text)
+		id := common.ChunkID(docID, text)
+		// Adjacent captionless images without coordinates (e.g. consecutive
+		// inline DOCX pictures) can share the same fallback surrounding text.
+		// Disambiguate colliding media IDs by image payload so MinIO uploads
+		// and ES documents never overwrite each other.
+		if seenIDs[id] > 0 && isMediaDocType(docType) {
+			mediaKey := mediaChunkIdentity(image, imgID, mediaRef)
+			id = common.ChunkID(docID, text+"\x00"+mediaKey)
+			if count := seenIDs[id]; count > 0 {
+				id = common.ChunkID(docID, text+"\x00"+mediaKey+"#"+strconv.Itoa(count+1))
+			}
+		}
+		seenIDs[id]++
+		ck["id"] = id
 	}
 
 	// kb_id is empty only in canvas debug (dry-run) mode; production ingestion

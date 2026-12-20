@@ -318,7 +318,16 @@ func isPlainTextFormat(upstream schema.ChunkerFromUpstream) bool {
 func buildChunksFromRecordGroups(groups [][]lineRecord, prefixes []string, p *titleChunkerParam, plain bool, docID string) ([]map[string]any, []string) {
 	chunks := make([]map[string]any, 0, len(groups))
 	var mediaIdentities []string
-	if p.TableContextSize > 0 || p.ImageContextSize > 0 {
+	trackMediaIdentities := p.TableContextSize > 0 || p.ImageContextSize > 0
+	if !trackMediaIdentities {
+		for _, g := range groups {
+			if len(g) > 0 && !g[0].isText() && (g[0].contextAbove != "" || g[0].contextBelow != "") {
+				trackMediaIdentities = true
+				break
+			}
+		}
+	}
+	if trackMediaIdentities {
 		mediaIdentities = make([]string, 0, len(groups))
 	}
 	var outPrefixes []string
