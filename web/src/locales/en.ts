@@ -1145,7 +1145,6 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       focus: 'Focus',
       exitFocus: 'Exit focus',
       sync: 'Sync selection',
-      boxes: 'Show regions',
       pdfPage: 'PDF page',
       prevPage: 'Previous page',
       nextPage: 'Next page',
@@ -1164,7 +1163,7 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       positionChanged: 'The chunk position changed. Select it again.',
       changePageConfirm:
         'Jumping to a different page clears the current selection. Continue?',
-      indexFailed: 'Only this list page is marked',
+      indexFailed: 'Only chunks on this list page can be located',
       clearFiltersConfirm:
         'This chunk is outside the current results. Clear filters and locate it?',
       clearCheckedConfirm:
@@ -1177,7 +1176,7 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       helpEditTip:
         'Click a card to locate its source. Double-click the text or click the edit icon to edit.',
       helpLinkTip:
-        'Sync selection links both panes; Show regions toggles all source boxes on the PDF.',
+        'With Sync selection on, click the PDF or a chunk to highlight the corresponding content.',
       viewOriginal: 'View source',
       backToStructure: 'Back to structure',
       rotateLeft: 'Rotate left 90°',

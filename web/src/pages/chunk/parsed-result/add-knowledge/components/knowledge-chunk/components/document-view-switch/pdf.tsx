@@ -12,7 +12,6 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
-  Scan,
   X,
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -46,12 +45,10 @@ export interface PdfControls {
   previews: Record<string, string>;
   active?: SourceBox;
   hover: string;
-  showBoxes: boolean;
   linked: boolean;
   onHover: (id: string) => void;
   onSelect: (box: SourceBox) => void;
   onTurn: (page: number) => void;
-  onToggle: () => void;
   onLoad: (total: number) => void;
   pending: boolean;
   failed: boolean;
@@ -78,11 +75,9 @@ function PdfReader({
   boxes,
   previews,
   hover,
-  showBoxes,
   linked,
   onSelect,
   onHover,
-  onToggle,
   onTurn,
   onLoad,
   pending,
@@ -119,7 +114,7 @@ function PdfReader({
   }, [current]);
   useEffect(() => {
     setCandidateMenu(null);
-  }, [current, boxes, showBoxes, active, rotation]);
+  }, [current, boxes, linked, active, rotation]);
   useEffect(() => {
     if (!candidateMenu) return;
     function onKeyDown(e: globalThis.KeyboardEvent) {
@@ -258,7 +253,7 @@ function PdfReader({
   }
   function hits(e: MouseEvent<HTMLDivElement>) {
     if (
-      !showBoxes ||
+      !linked ||
       viewport?.page !== current ||
       !window.getSelection()?.isCollapsed
     )
@@ -306,7 +301,7 @@ function PdfReader({
     if (box) onSelect(box);
   }
   function handleMove(e: MouseEvent<HTMLDivElement>) {
-    if (linked && showBoxes) onHover(hits(e)[0]?.id ?? '');
+    if (linked) onHover(hits(e)[0]?.id ?? '');
   }
   function leave() {
     onHover('');
@@ -403,19 +398,6 @@ function PdfReader({
         >
           <RotateCw className="size-3.5" />
         </Button>
-        <Button
-          size="sm"
-          variant={showBoxes ? 'secondary' : 'outline'}
-          className="gap-1 px-2 text-xs aria-pressed:text-[var(--dashboard-blue)] aria-pressed:border-[var(--dashboard-blue)]"
-          disabled={!boxes.length && !pending}
-          onClick={onToggle}
-          aria-pressed={showBoxes}
-          aria-label={t('chunk.boxes')}
-          title={t('chunk.boxes')}
-        >
-          <Scan />
-          <span className="hidden @[410px]:inline">{t('chunk.boxes')}</span>
-        </Button>
       </div>
       <div
         className="flex-1 min-h-0 overflow-auto bg-bg-card py-3"
@@ -442,8 +424,7 @@ function PdfReader({
             pageBoxes.map((b) => {
               const selected = b.id === active?.id;
               const focused = selected && b.part === active?.part;
-              const highlight = selected || b.id === hover;
-              if (!showBoxes && !highlight) return null;
+              if (!selected && b.id !== hover) return null;
               const projected = projectBox(
                 b,
                 viewport.width,
@@ -456,13 +437,12 @@ function PdfReader({
                   ref={focused ? target : undefined}
                   aria-hidden
                   className={cn(
-                    'pointer-events-none absolute z-[3] border border-[var(--dashboard-blue)] scroll-m-6',
-                    b.type === 'table' && 'border-state-success',
-                    b.type === 'image' && 'border-state-warning',
-                    b.excluded && !highlight && 'border-dashed opacity-60',
-                    highlight &&
-                      'bg-[color-mix(in_srgb,var(--dashboard-blue)_16%,transparent)] border-[var(--dashboard-blue)]',
-                    focused && 'border-2',
+                    'pointer-events-none absolute z-[3] scroll-m-6 bg-[var(--dashboard-blue)]',
+                    focused
+                      ? 'opacity-25'
+                      : selected
+                        ? 'opacity-15'
+                        : 'opacity-10',
                   )}
                   style={{
                     left: projected.left + '%',

@@ -13,7 +13,6 @@ export type PendingJumpConfirm = {
 export function useSourceNavigation(
   query: ReturnType<typeof useFetchNextChunkList>,
   pdf: boolean,
-  focus: boolean,
   citedId: string,
   checked: boolean,
   clearType: () => void,
@@ -32,8 +31,6 @@ export function useSourceNavigation(
   const size = pagination.pageSize ?? 50;
   const offset = (current - 1) * size;
   const [linked, setLinked] = useState(true);
-  const [explicitBoxes, setExplicitBoxes] = useState<boolean>();
-  const showBoxes = explicitBoxes ?? focus;
   const [pages, setPages] = useState(0);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState('');
@@ -200,13 +197,8 @@ export function useSourceNavigation(
   function toggleLink() {
     pendingPage.current = undefined;
     setConfirmJump(null);
-    if (linked && !showBoxes) setSource(undefined);
+    if (linked) setSource(undefined);
     setLinked((v) => !v);
-    setHover('');
-  }
-  function toggleBoxes() {
-    if (showBoxes && !linked) setSource(undefined);
-    setExplicitBoxes(!showBoxes);
     setHover('');
   }
   return {
@@ -234,8 +226,6 @@ export function useSourceNavigation(
       onSelect: selectBox,
       onTurn: turn,
       onLoad: setPages,
-      onToggle: toggleBoxes,
-      showBoxes,
       linked,
       pending: !!locationsLoading,
       failed: !!locationsError,

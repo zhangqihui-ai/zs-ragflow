@@ -130,7 +130,6 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const nav = useSourceNavigation(
     query,
     pdf,
-    focused,
     citedId,
     !!checked.length,
     clearType,
