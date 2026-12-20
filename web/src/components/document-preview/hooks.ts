@@ -25,6 +25,13 @@ import axios from 'axios';
 import JSZip from 'jszip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
+import {
+  cellText,
+  chunkTableRows,
+  matchTableRows,
+  rowKey,
+  type SourceRow,
+} from './table-source-locate';
 
 // ZIP file header bytes "PK"
 const ZIP_HEADER_0 = 0x50;
@@ -219,6 +226,12 @@ async function sanitizeSheetNames(data: ArrayBuffer): Promise<ArrayBuffer> {
 type XsData = {
   styles: Record<string, unknown>[];
   rows: {
+    each?: (
+      visit: (
+        index: string,
+        row: { cells: Record<string, { text?: unknown }> },
+      ) => void,
+    ) => void;
     setCell: (
       ri: number,
       ci: number,
@@ -229,7 +242,7 @@ type XsData = {
     getHeight?: (ri: number) => number;
     len?: number;
   };
-  cols?: { len?: number };
+  cols?: { len?: number; getWidth?: (column: number) => number };
   scroll?: { x: number; y: number };
 };
 
@@ -254,10 +267,96 @@ type XsInstance = {
   };
 };
 
+type ExcelRange = {
+  sheetIdx: number;
+  data: XsData;
+  r1: number;
+  r2: number;
+  c1: number;
+  c2: number;
+};
+
+// Older chunks can lack row positions. Only recover unambiguous table rows
+// from the imported workbook, without allocating empty cells while searching.
+function excelTextPositions(
+  sheets: XsData[],
+  text: string,
+  positions: ExcelRange[],
+) {
+  const coveredRows = positions.reduce((sum, p) => sum + p.r2 - p.r1 + 1, 0);
+  const coveredCells = positions.reduce(
+    (sum, p) => sum + (p.r2 - p.r1 + 1) * (p.c2 - p.c1 + 1),
+    0,
+  );
+  if (
+    coveredRows >= (text.match(/<tr\b/gi)?.length ?? 0) &&
+    coveredCells >= (text.match(/<t[dh]\b/gi)?.length ?? 0)
+  )
+    return [];
+  const wanted = chunkTableRows(text);
+  if (!wanted.length) return [];
+  const targets = new Map(wanted.map((row) => [rowKey(row), row]));
+  const tables = sheets.map((data, sheet) => {
+    const rows: SourceRow<ExcelRange>[] = [];
+    if (positions.length && !positions.some((p) => p.sheetIdx === sheet))
+      return rows;
+    data.rows.each?.((index, row) => {
+      const columns = Object.keys(row.cells ?? {})
+        .map(Number)
+        .filter((c) => cellText(row.cells[c].text));
+      if (!columns.length) return;
+      const key = rowKey(columns.map((c) => cellText(row.cells[c].text)));
+      const target = targets.get(key);
+      if (!target) return;
+      const start = columns[0] - target.findIndex(Boolean);
+      const end = start + target.length;
+      if (
+        start < 0 ||
+        end > (data.cols?.len ?? Infinity) ||
+        columns[columns.length - 1] >= end
+      )
+        return;
+      const r = Number(index);
+      rows.push({
+        key,
+        value: { sheetIdx: sheet, data, r1: r, r2: r, c1: start, c2: end - 1 },
+      });
+    });
+    return rows;
+  });
+  const hits = matchTableRows(wanted, tables);
+  if (
+    positions.length &&
+    !hits.some((hit) =>
+      positions.some(
+        (p) =>
+          p.sheetIdx === hit.sheetIdx &&
+          p.r1 <= hit.r1 &&
+          p.r2 >= hit.r1 &&
+          p.c1 <= hit.c2 &&
+          p.c2 >= hit.c1,
+      ),
+    )
+  )
+    return [];
+  return hits.filter(
+    (hit) =>
+      !positions.some(
+        (p) =>
+          p.sheetIdx === hit.sheetIdx &&
+          p.r1 <= hit.r1 &&
+          p.r2 >= hit.r1 &&
+          p.c1 <= hit.c1 &&
+          p.c2 >= hit.c2,
+      ),
+  );
+}
+
 /** Locate inside @js-preview/excel: switch sheet, paint range via Data API, scroll. */
 export function applyExcelSourceLocate(
   previewer: ReturnType<typeof jsPreviewExcel.init>,
   positions: number[][],
+  selectedText?: string,
 ) {
   const xs = (previewer as { xs?: XsInstance }).xs;
   if (!xs?.datas?.length) return;
@@ -278,14 +377,21 @@ export function applyExcelSourceLocate(
     if (r2 < r1 || c2 < c1) return [];
     return [{ sheetIdx, data, r1, r2, c1, c2 }];
   });
+  if (selectedText)
+    ranges.push(...excelTextPositions(xs.datas, selectedText, ranges));
   const first = ranges[0];
   if (!first) return;
-  const { sheetIdx, data, r1 } = first;
+  const { sheetIdx, data, r1, c1 } = first;
 
-  // The spreadsheet canvas is always rendered on a light sheet background
-  // regardless of app theme, so the locate highlight must use fixed light
-  // colors rather than theme tokens (which resolve to near-white text in dark
-  // mode and become invisible). Matches the yellow used by the PDF highlighter.
+  // The canvas paints opaque cells on white. Composite the same 25% blue as PDF.
+  const blue = getComputedStyle(document.documentElement)
+    .getPropertyValue('--dashboard-blue')
+    .trim();
+  const background = /^#[0-9a-f]{6}$/i.test(blue)
+    ? blue.replace(/[0-9a-f]{2}/gi, (hex) =>
+        Math.round(parseInt(hex, 16) * 0.25 + 255 * 0.75).toString(16),
+      )
+    : '#ccddfd';
   const stylesBySheet = new Map<XsData, Map<string, number>>();
   for (const range of ranges) {
     let styles = stylesBySheet.get(range.data);
@@ -297,9 +403,13 @@ export function applyExcelSourceLocate(
       for (let c = range.c1; c <= range.c2; c++) {
         const cell = range.data.rows.getCellOrNew(r, c);
         const original = range.data.styles[cell.style ?? -1] ?? {};
-        if (original.bgcolor === '#ffe58f' && original.color === '#1a1a1a')
+        if (original.bgcolor === background && original.color === '#1a1a1a')
           continue;
-        const highlight = { ...original, bgcolor: '#ffe58f', color: '#1a1a1a' };
+        const highlight = {
+          ...original,
+          bgcolor: background,
+          color: '#1a1a1a',
+        };
         const key = JSON.stringify(highlight);
         let styleIdx = styles.get(key);
         if (styleIdx === undefined) {
@@ -323,6 +433,8 @@ export function applyExcelSourceLocate(
 
   const rowHeight =
     data.rows.getHeight?.(0) || xs.sheet.data?.row?.height || 24;
+  let x = 0;
+  for (let c = 0; c < c1; c++) x += data.cols?.getWidth?.(c) ?? 0;
   let y = 0;
   for (let r = 0; r < r1; r++) {
     y += data.rows.getHeight?.(r) ?? rowHeight;
@@ -335,16 +447,16 @@ export function applyExcelSourceLocate(
   // data.scroll and re-renders the table, keeping both in sync.
   const vScrollbar = xs.sheet.verticalScrollbar;
   if (vScrollbar?.move) {
-    xs.sheet.horizontalScrollbar?.move?.({ left: 0 });
+    xs.sheet.horizontalScrollbar?.move?.({ left: Math.max(0, x - 1) });
     vScrollbar.move({ top: y > 0 ? y - 1 : 0 });
     return;
   }
 
-  data.scroll = { ...(data.scroll || { x: 0, y: 0 }), x: 0, y };
+  data.scroll = { ...(data.scroll || { x: 0, y: 0 }), x, y };
   if (xs.sheet.data && xs.sheet.data !== data) {
     xs.sheet.data.scroll = {
       ...(xs.sheet.data.scroll || { x: 0, y: 0 }),
-      x: 0,
+      x,
       y,
     };
   }
@@ -353,7 +465,11 @@ export function applyExcelSourceLocate(
   xs.sheet.reload?.();
 }
 
-export const useFetchExcel = (filePath: string, positions?: number[][]) => {
+export const useFetchExcel = (
+  filePath: string,
+  positions?: number[][],
+  selectedText?: string,
+) => {
   const [status, setStatus] = useState(true);
   const { fetchDocument } = useFetchDocument();
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
@@ -365,8 +481,8 @@ export const useFetchExcel = (filePath: string, positions?: number[][]) => {
   // Cache the fetched ArrayBuffer so we don't re-fetch on every resize.
   const dataRef = useRef<ArrayBuffer | null>(null);
   const [dataReady, setDataReady] = useState(false);
-  const positionsRef = useRef(positions);
-  positionsRef.current = positions;
+  const positionsRef = useRef({ positions, selectedText });
+  positionsRef.current = { positions, selectedText };
   const locateKey = JSON.stringify(positions ?? []);
   const locateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -390,12 +506,18 @@ export const useFetchExcel = (filePath: string, positions?: number[][]) => {
 
     try {
       await previewer.preview(dataRef.current);
-      const currentPositions = positionsRef.current;
-      if (currentPositions?.length) {
+      if (previewerRef.current !== previewer) return;
+      const { positions: currentPositions, selectedText: currentText } =
+        positionsRef.current;
+      if (currentPositions?.length || currentText) {
         // bottombar tabs are created during loadData; apply after paint.
         const run = () => {
           if (previewerRef.current !== previewer) return;
-          applyExcelSourceLocate(previewer, currentPositions);
+          applyExcelSourceLocate(
+            previewer,
+            currentPositions ?? [],
+            currentText,
+          );
         };
         requestAnimationFrame(() => {
           run();
@@ -406,6 +528,7 @@ export const useFetchExcel = (filePath: string, positions?: number[][]) => {
     } catch (e) {
       // oxlint-disable-next-line no-console
       console.warn('failed', e);
+      if (previewerRef.current !== previewer) return;
       // Defer destroy() so the library's pending setTimeout(0) callback
       // (scheduled by xs.loadData during its error handling) can access
       // workbookDataSource before we null it out. Destroying immediately
@@ -478,6 +601,7 @@ export const useFetchExcel = (filePath: string, positions?: number[][]) => {
     containerEl,
     size?.width,
     size?.height,
+    selectedText,
     locateKey,
     debouncedRender,
   ]);

@@ -281,30 +281,33 @@ export const DocPreviewer: React.FC<DocPreviewerProps> = ({
 
     const highlights = globalThis.CSS?.highlights;
     let frame = 0;
-    let located: Range | undefined;
+    let cells: HTMLTableCellElement[] = [];
+    let scrolled = false;
     let highlight: Highlight | undefined;
     const clearHighlight = () => {
+      for (const cell of cells) cell.removeAttribute('data-docx-source-cell');
       if (highlight && highlights?.get(SourceHighlight) === highlight) {
         highlights.delete(SourceHighlight);
       }
     };
     const locate = () => {
+      clearHighlight();
+      const match = locateDocxSource(container, selectedText);
+      cells = match.cells;
+      for (const cell of cells) cell.setAttribute('data-docx-source-cell', '');
       if (
-        located &&
-        !located.collapsed &&
-        container.contains(located.commonAncestorContainer)
+        match.ranges.length &&
+        typeof Highlight !== 'undefined' &&
+        highlights
       ) {
-        return;
-      }
-      const range = locateDocxSource(container, selectedText);
-      if (!range) return;
-      const rect = range.getBoundingClientRect();
-      if (!rect.width && !rect.height) return;
-      located = range;
-      if (typeof Highlight !== 'undefined' && highlights) {
-        highlight = new Highlight(range);
+        highlight = new Highlight(...match.ranges);
         highlights.set(SourceHighlight, highlight);
       }
+      const first = cells[0] ?? match.ranges[0];
+      if (!first || scrolled) return;
+      const rect = first.getBoundingClientRect();
+      if (!rect.width && !rect.height) return;
+      scrolled = true;
       container.scrollTop +=
         rect.top -
         container.getBoundingClientRect().top -

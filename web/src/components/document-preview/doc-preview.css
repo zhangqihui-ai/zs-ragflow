@@ -1,4 +1,8 @@
 ::highlight(ragflow-docx-source) {
-  background-color: var(--nav-active-bg);
-  color: var(--nav-active-text);
+  background-color: color-mix(in srgb, var(--dashboard-blue) 25%, transparent);
+}
+
+[data-docx-source-cell] {
+  box-shadow: inset 0 0 0 100vmax
+    color-mix(in srgb, var(--dashboard-blue) 25%, transparent);
 }

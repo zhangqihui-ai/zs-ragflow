@@ -20,6 +20,7 @@ import { useFetchExcel } from './hooks';
 interface ExcelCsvPreviewerProps {
   className?: string;
   url: string;
+  selectedText?: string;
   /** [sheetIndex(1-based), rowStart, rowEnd, colStart, colEnd] */
   positions?: number[][];
 }
@@ -27,9 +28,10 @@ interface ExcelCsvPreviewerProps {
 export const ExcelCsvPreviewer: React.FC<ExcelCsvPreviewerProps> = ({
   className,
   url,
+  selectedText,
   positions,
 }) => {
-  const { containerRef } = useFetchExcel(url, positions);
+  const { containerRef } = useFetchExcel(url, positions, selectedText);
 
   return (
     <div

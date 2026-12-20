@@ -101,8 +101,10 @@ it('locates the source table even when the chunk includes a generated caption', 
       '<tr><td>DeepSeek API</td><td>200万 Token</td></tr></table>',
   );
 
-  expect(match?.startContainer.parentElement?.closest('table')).not.toBeNull();
-  expect(match?.toString()).toBe('DeepSeek API200 万 Token');
+  expect(match.cells.map((cell) => cell.textContent)).toEqual([
+    'DeepSeek API',
+    '200 万 Token',
+  ]);
 });
 
 afterAll(() => {
@@ -175,4 +177,52 @@ describe('DocPreviewer', () => {
       Range.prototype.getBoundingClientRect = originalBounds;
     }
   });
+});
+
+it('matches the selected rows across Word pages, including empty cells, without adjacent rows', () => {
+  const viewer = document.createElement('div');
+  viewer.innerHTML = ['标题', '申请日期', '备注', '签字', '其他']
+    .map(
+      (text, i) =>
+        '<table><tr data-docx-table-index="1" data-docx-row-index="' +
+        i +
+        '"><td>' +
+        text +
+        '：</td><td></td></tr></table>',
+    )
+    .join('');
+  const selected = locateDocxSource(
+    viewer,
+    '<table><tr><td>申请日期:</td><td></td></tr><tr><td>备注:</td><td></td></tr><tr><td>签字:</td><td></td></tr></table>',
+  );
+  expect(selected.cells.map((cell) => cell.textContent)).toEqual([
+    '申请日期：',
+    '',
+    '备注：',
+    '',
+    '签字：',
+    '',
+  ]);
+});
+
+it('matches all unique Word passages when a generated heading interrupts the text', () => {
+  const viewer = document.createElement('div');
+  viewer.innerHTML =
+    '<p data-docx-paragraph-host="true">甲方要求</p><p data-docx-paragraph-host="true">其他条件</p><p data-docx-paragraph-host="true">乙方承诺</p>';
+  expect(
+    locateDocxSource(viewer, '## 自动标题\n甲方要求\n乙方承诺').ranges.map(
+      (range) => range.toString(),
+    ),
+  ).toEqual(['甲方要求', '乙方承诺']);
+});
+
+it('keeps a Word form row with different checkbox glyphs between matching fields', () => {
+  const viewer = document.createElement('div');
+  viewer.innerHTML =
+    '<table><tr><td>服务</td><td>SSH</td></tr><tr><td>动作</td><td>☐阻断 ☑允许</td></tr><tr><td>原因</td><td>测试</td></tr></table>';
+  const selected = locateDocxSource(
+    viewer,
+    viewer.innerHTML.replace('☐阻断 ☑允许', '£阻断 R允许'),
+  );
+  expect(selected.cells).toHaveLength(6);
 });

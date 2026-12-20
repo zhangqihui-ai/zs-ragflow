@@ -88,7 +88,7 @@ it('highlights and scrolls to imported cells beyond the default grid', async () 
     ]) {
       const cell = sheet.rows.getCell(row, col);
       expect(cell).not.toBeNull();
-      expect(sheet.styles[cell!.style].bgcolor).toBe('#ffe58f');
+      expect(sheet.styles[cell!.style].bgcolor).toBe('#ccddfd');
     }
     expect(scroll).toHaveBeenCalledWith({ top: expect.any(Number) });
     expect(scroll.mock.calls[0][0].top).toBeGreaterThan(0);

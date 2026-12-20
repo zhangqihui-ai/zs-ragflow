@@ -117,20 +117,23 @@ export default function DocumentViewSwitch({
               </span>
             </Button>
           )}
-          {showingPreview && fileType === 'pdf' && (
-            <Button
-              variant={pdf.linked ? 'secondary' : 'outline'}
-              size="sm"
-              className="gap-1 px-2 text-xs aria-pressed:text-[var(--dashboard-blue)] aria-pressed:border-[var(--dashboard-blue)] aria-pressed:bg-[color-mix(in_srgb,var(--dashboard-blue)_8%,transparent)]"
-              onClick={onToggleLink}
-              aria-pressed={pdf.linked}
-              title={t('chunk.sync')}
-              aria-label={t('chunk.sync')}
-            >
-              {pdf.linked ? <Link2 /> : <Link2Off />}
-              <span className="hidden @[290px]:inline">{t('chunk.sync')}</span>
-            </Button>
-          )}
+          {showingPreview &&
+            ['pdf', 'docx', 'xls', 'xlsx'].includes(fileType) && (
+              <Button
+                variant={pdf.linked ? 'secondary' : 'outline'}
+                size="sm"
+                className="gap-1 px-2 text-xs aria-pressed:text-[var(--dashboard-blue)] aria-pressed:border-[var(--dashboard-blue)] aria-pressed:bg-[color-mix(in_srgb,var(--dashboard-blue)_8%,transparent)]"
+                onClick={onToggleLink}
+                aria-pressed={pdf.linked}
+                title={t('chunk.sync')}
+                aria-label={t('chunk.sync')}
+              >
+                {pdf.linked ? <Link2 /> : <Link2Off />}
+                <span className="hidden @[290px]:inline">
+                  {t('chunk.sync')}
+                </span>
+              </Button>
+            )}
         </div>
       </div>
       {artifact && (
@@ -156,8 +159,8 @@ export default function DocumentViewSwitch({
               className="h-full min-h-0 overflow-auto [&_img]:max-w-full [&_img]:h-auto"
               fileType={fileType}
               url={url}
-              positions={positions}
-              selectedText={selectedText}
+              positions={pdf.linked ? positions : undefined}
+              selectedText={pdf.linked ? selectedText : undefined}
             />
           </div>
         ))}

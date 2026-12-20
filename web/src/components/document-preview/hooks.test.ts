@@ -126,7 +126,7 @@ describe('applyExcelSourceLocate', () => {
       previewer.xs.bottombar.items[1],
     );
     expect(previewer.xs.datas[1].styles[0]).toEqual({
-      bgcolor: '#ffe58f',
+      bgcolor: '#ccddfd',
       color: '#1a1a1a',
     });
     expect(previewer.xs.sheet.horizontalScrollbar.move).toHaveBeenCalledWith({
@@ -190,7 +190,7 @@ describe('applyExcelSourceLocate', () => {
     expect(styles).toHaveLength(3);
     expect(styles[2]).toEqual({
       ...original,
-      bgcolor: '#ffe58f',
+      bgcolor: '#ccddfd',
       color: '#1a1a1a',
     });
     expect(sheet.rows.setCell).toHaveBeenCalledWith(
@@ -232,7 +232,7 @@ describe('applyExcelSourceLocate', () => {
     expect(sheet.styles).toHaveLength(2);
     expect(sheet.styles[1]).toEqual({
       font: { bold: true },
-      bgcolor: '#ffe58f',
+      bgcolor: '#ccddfd',
       color: '#1a1a1a',
     });
   });
@@ -311,4 +311,64 @@ describe('useFetchExcel', () => {
     unmount();
     raf.mockRestore();
   });
+});
+
+it('recovers missing Excel rows and blank cells without painting the gap or a different sheet', () => {
+  const previewer = mockPreviewer();
+  const sheet = previewer.xs.datas[1];
+  const each = (visit: (index: string, row: unknown) => void) => {
+    visit('1', { cells: { 2: { text: '姓名' }, 3: { text: '金额' } } });
+    visit('2', { cells: { 2: { text: '其他' } } });
+    visit('3', { cells: { 2: { text: '张三' } } });
+  };
+  Object.assign(sheet.rows, { each });
+  Object.assign(sheet.cols, { getWidth: () => 90 });
+  Object.assign(previewer.xs.datas[0].rows, { each });
+  applyExcelSourceLocate(
+    previewer as never,
+    [[2, 2, 2, 3, 4]],
+    '<table><tr><td>姓名</td><td>金额</td></tr><tr><td>张三</td><td></td></tr></table>',
+  );
+  expect(sheet.rows.setCell.mock.calls.map(([row, col]) => [row, col])).toEqual(
+    [
+      [1, 2],
+      [1, 3],
+      [3, 2],
+      [3, 3],
+    ],
+  );
+  expect(previewer.xs.datas[0].rows.setCell).not.toHaveBeenCalled();
+  expect(previewer.xs.sheet.horizontalScrollbar.move).toHaveBeenCalledWith({
+    left: 179,
+  });
+});
+
+it('does not guess the sheet when the selected Excel row occurs twice', () => {
+  const previewer = mockPreviewer();
+  for (const sheet of previewer.xs.datas)
+    Object.assign(sheet.rows, {
+      each: (visit: (index: string, row: unknown) => void) =>
+        visit('0', { cells: { 0: { text: '重复' } } }),
+    });
+  applyExcelSourceLocate(
+    previewer as never,
+    [],
+    '<table><tr><td>重复</td></tr></table>',
+  );
+  expect(previewer.xs.bottombar.clickSwap2).not.toHaveBeenCalled();
+});
+
+it('recovers an omitted column from the selected Excel row', () => {
+  const previewer = mockPreviewer(1);
+  const sheet = previewer.xs.datas[0];
+  Object.assign(sheet.rows, {
+    each: (visit: (index: string, row: unknown) => void) =>
+      visit('1', { cells: { 0: { text: 'A' }, 1: { text: 'B' } } }),
+  });
+  applyExcelSourceLocate(
+    previewer as never,
+    [[1, 2, 2, 1, 1]],
+    '<table><tr><td>A</td><td>B</td></tr></table>',
+  );
+  expect(sheet.rows.setCell).toHaveBeenCalledWith(1, 1, { style: 0 }, 'format');
 });
