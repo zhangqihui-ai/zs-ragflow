@@ -240,6 +240,18 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   }
   function changeType(next?: ChunkDocType) {
     setChunkType(next);
+    if (next === 'table') {
+      setLayouts([]);
+    } else if (next === 'image') {
+      setLayouts((prev) => prev.filter((item) => item === 'figure'));
+    } else if (next === 'text') {
+      setLayouts((prev) => prev.filter((item) => item !== 'figure'));
+    }
+    pagination.onChange?.(1, size);
+  }
+  function clearAllFilters() {
+    query.clearFilters();
+    clearType();
     pagination.onChange?.(1, size);
   }
   function changeView(value: SegmentedValue) {
@@ -452,16 +464,32 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                   />
                 )}
                 {!items.length && !loading && (
-                  <p
+                  <div
                     role="status"
-                    className="flex-1 p-5 text-sm text-text-secondary"
+                    className="flex flex-1 flex-col items-start gap-2 p-5 text-sm text-text-secondary"
                   >
-                    {query.listError
-                      ? t('chunk.loadError')
-                      : citedId
-                        ? t('chunk.citedChunkUnavailable')
-                        : t('chunk.noResults')}
-                  </p>
+                    <p>
+                      {query.listError
+                        ? t('chunk.loadError')
+                        : citedId
+                          ? t('chunk.citedChunkUnavailable')
+                          : t('chunk.noResults')}
+                    </p>
+                    {!query.listError &&
+                      !citedId &&
+                      (Boolean(searchString) ||
+                        available !== undefined ||
+                        Boolean(chunkType) ||
+                        layouts.length > 0) && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={clearAllFilters}
+                        >
+                          {t('chunk.clearAllFilters')}
+                        </Button>
+                      )}
+                  </div>
                 )}
                 {!!items.length && (
                   <div

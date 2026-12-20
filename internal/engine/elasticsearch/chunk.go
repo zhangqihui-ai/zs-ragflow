@@ -2347,6 +2347,10 @@ func buildBoolQueryFromConditionRaw(filter map[string]interface{}, kbIDs []strin
 			filterClauses = append(filterClauses, map[string]interface{}{
 				"terms": map[string]interface{}{k: strListVal},
 			})
+		} else if intListVal, ok := v.([]int); ok {
+			filterClauses = append(filterClauses, map[string]interface{}{
+				"terms": map[string]interface{}{k: intListVal},
+			})
 		} else if strVal, ok := v.(string); ok && strVal != "" {
 			filterClauses = append(filterClauses, map[string]interface{}{
 				"term": map[string]interface{}{k: strVal},

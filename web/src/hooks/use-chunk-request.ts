@@ -71,6 +71,8 @@ const ChunkKeys = {
     [...ChunkKeys.lists(), filters, page, size] as const,
   locations: (filters: object) =>
     [...ChunkKeys.lists(), filters, 'locations'] as const,
+  layoutCounts: (filters: object) =>
+    [...ChunkKeys.lists(), filters, 'layout_counts'] as const,
 };
 
 export const useDeleteChunk = () => {
@@ -288,7 +290,7 @@ export const useFetchNextChunkList = (
 
   const countFilters = { ...filters, layout_types: undefined };
   const layoutQuery = useQuery<Partial<Record<ChunkLayout, number>>>({
-    queryKey: [...ChunkKeys.lists(), countFilters, 'layout_counts'],
+    queryKey: ChunkKeys.layoutCounts(countFilters),
     enabled: Boolean(
       enabled &&
       options?.loadLayouts &&

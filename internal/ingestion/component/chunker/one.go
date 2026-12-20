@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	"ragflow/internal/agent/runtime"
+	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/ingestion/component/schema"
 
@@ -143,6 +144,7 @@ func emitOneFromItems(items, chunks []schema.ChunkDoc) map[string]any {
 			// Strip parser coordinate tags (see emitOne).
 			Text:         removeTag(text),
 			DocType:      docType,
+			LayoutTypes:  chunkLayouts(it),
 			Image:        it.Image,
 			ImgID:        it.ImgID,
 			MediaRef:     it.MediaRef,
@@ -157,7 +159,9 @@ func emitOneFromItems(items, chunks []schema.ChunkDoc) map[string]any {
 	var parts []string
 	var img string
 	var mediaRef *entity.MediaRef
+	var labels []string
 	for _, it := range src {
+		labels = common.MergeChunkLayouts(labels, chunkLayouts(it))
 		if t := itemTextOrFallback(it); t != "" {
 			// Strip parser coordinate tags before joining (see emitOne).
 			parts = append(parts, removeTag(t))
@@ -173,7 +177,7 @@ func emitOneFromItems(items, chunks []schema.ChunkDoc) map[string]any {
 	if strings.TrimSpace(merged) == "" && img == "" && mediaRef == nil {
 		return emptyOutputs()
 	}
-	out := schema.ChunkDoc{Text: merged, DocType: "text"}
+	out := schema.ChunkDoc{Text: merged, DocType: "text", LayoutTypes: labels}
 	// Multi-item merge produces a single text-only chunk mirroring Python
 	// one.py:166-168. Per-item Positions/PDFPositions are intentionally
 	// not carried — merging coordinates from different source items would

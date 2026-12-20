@@ -243,21 +243,14 @@ export default function ChunkResultBar({
                 )}
               </div>
               {labels.map((label) => (
-                <label
+                <LayoutFilterOption
                   key={label}
-                  className="flex items-center gap-2 py-1.5 text-sm cursor-pointer"
-                >
-                  <Checkbox
-                    checked={layouts.includes(label)}
-                    onCheckedChange={() => toggleLayout(label)}
-                  />
-                  {t('chunk.layouts.' + label)}
-                  {layoutCounts && (
-                    <span className="ms-auto text-xs text-text-secondary">
-                      {layoutCounts[label] ?? 0}
-                    </span>
-                  )}
-                </label>
+                  label={label}
+                  checked={layouts.includes(label)}
+                  count={layoutCounts ? (layoutCounts[label] ?? 0) : undefined}
+                  text={t('chunk.layouts.' + label)}
+                  onToggle={toggleLayout}
+                />
               ))}
             </div>
           )}
@@ -279,5 +272,32 @@ export default function ChunkResultBar({
         />
       )}
     </div>
+  );
+}
+
+function LayoutFilterOption({
+  label,
+  text,
+  checked,
+  count,
+  onToggle,
+}: {
+  label: ChunkLayout;
+  text: string;
+  checked: boolean;
+  count?: number;
+  onToggle: (label: ChunkLayout) => void;
+}) {
+  function handleCheckedChange() {
+    onToggle(label);
+  }
+  return (
+    <label className="flex items-center gap-2 py-1.5 text-sm cursor-pointer">
+      <Checkbox checked={checked} onCheckedChange={handleCheckedChange} />
+      {text}
+      {count != null && (
+        <span className="ms-auto text-xs text-text-secondary">{count}</span>
+      )}
+    </label>
   );
 }

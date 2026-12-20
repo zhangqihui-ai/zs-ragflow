@@ -1078,6 +1078,7 @@ NER：使用 spaCy NER 和基于规则的关键词提取来抽取 Entities 和 R
       layoutStatus: '启用状态',
       layoutFilter: '内容标签（任一匹配）',
       layoutClear: '清空',
+      clearAllFilters: '清除筛选',
       layoutLoading: '正在加载标签…',
       layoutError: '标签加载失败，请重新打开筛选',
       layouts: {

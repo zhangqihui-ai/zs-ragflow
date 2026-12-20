@@ -1160,6 +1160,7 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       layoutStatus: 'Status',
       layoutFilter: 'Labels (match any)',
       layoutClear: 'Clear',
+      clearAllFilters: 'Clear filters',
       layoutLoading: 'Loading labels…',
       layoutError: 'Reopen filters to retry loading labels',
       layouts: {

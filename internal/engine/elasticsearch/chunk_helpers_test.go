@@ -1273,3 +1273,30 @@ func TestDeleteChunksRejectsEmptyIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildBoolQueryFromConditionSupportsIntSliceTerms(t *testing.T) {
+	query := buildBoolQueryFromCondition(map[string]interface{}{
+		"doc_id":       "doc-1",
+		"page_num_int": []int{1, 3},
+	}, []string{"kb-1"}, false, false)
+
+	boolClause, ok := query["bool"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("query bool missing: %#v", query)
+	}
+	filters, ok := boolClause["filter"].([]interface{})
+	if !ok {
+		t.Fatalf("filter clauses missing: %#v", boolClause)
+	}
+	found := false
+	for _, clause := range filters {
+		m, _ := clause.(map[string]interface{})
+		terms, _ := m["terms"].(map[string]interface{})
+		if pages, ok := terms["page_num_int"].([]int); ok && reflect.DeepEqual(pages, []int{1, 3}) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected page_num_int terms filter in %#v", filters)
+	}
+}

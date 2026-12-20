@@ -19,6 +19,7 @@ package chunker
 import (
 	"context"
 	"ragflow/internal/ingestion/component/schema"
+	"reflect"
 	"testing"
 )
 
@@ -167,5 +168,31 @@ func TestOneChunkerKeepsImgIDForTextlessItem(t *testing.T) {
 	}
 	if chunks[0]["img_id"] != "kb-1-chunk-1" {
 		t.Fatalf("img_id = %v, want kb-1-chunk-1", chunks[0]["img_id"])
+	}
+}
+
+func TestOneChunkerPreservesLayoutTypes(t *testing.T) {
+	single := oneChunksOf(t, map[string]any{
+		"name":          "pic.png",
+		"output_format": "json",
+		"json": []map[string]any{
+			{"text": "Figure 1", "doc_type_kwd": "image", "layout": "figure"},
+		},
+	})
+	if len(single) != 1 || !reflect.DeepEqual(single[0]["layout_types_kwd"], []string{"figure"}) {
+		t.Fatalf("single layout_types_kwd = %#v", single)
+	}
+
+	merged := oneChunksOf(t, map[string]any{
+		"name":          "doc.md",
+		"output_format": "json",
+		"json": []map[string]any{
+			{"text": "# Title", "doc_type_kwd": "text", "layout": "title"},
+			{"text": "a = b + c", "doc_type_kwd": "text", "layout": "formula"},
+			{"text": "body", "doc_type_kwd": "text", "layout": "text"},
+		},
+	})
+	if len(merged) != 1 || !reflect.DeepEqual(merged[0]["layout_types_kwd"], []string{"heading", "equation"}) {
+		t.Fatalf("merged layout_types_kwd = %#v", merged)
 	}
 }
