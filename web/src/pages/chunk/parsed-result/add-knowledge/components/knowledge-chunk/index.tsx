@@ -19,19 +19,21 @@ import {
 } from '@/components/ui/popover';
 import { RAGFlowPagination } from '@/components/ui/ragflow-pagination';
 import { ResizableHandle, ResizablePanel } from '@/components/ui/resizable';
-import { Segmented, type SegmentedValue } from '@/components/ui/segmented';
+import message from '@/components/ui/message';
 import {
   QueryStringMap,
   useNavigatePage,
 } from '@/hooks/logic-hooks/navigate-hooks';
 import {
+  useFetchDocumentParsedMarkdown,
   useFetchNextChunkList,
   useSwitchChunk,
 } from '@/hooks/use-chunk-request';
 import type {
-  ChunkLayout,
   ChunkDocType,
+  ChunkLayout,
   IChunk,
+  IParsedMarkdownBlock,
 } from '@/interfaces/database/dataset';
 import { cn } from '@/lib/utils';
 import {
@@ -59,19 +61,46 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import ChunkCard from './components/chunk-card';
 import CreatingModal from './components/chunk-creating-modal';
-import ChunkResultBar from './components/chunk-result-bar';
+import ChunkResultBar, {
+  ParseResultViewBar,
+  type ParseResultViewMode,
+} from './components/chunk-result-bar';
 import CheckboxSets from './components/chunk-result-bar/checkbox-sets';
 import DocumentHeader from './components/document-header';
 import DocumentViewSwitch, {
   type ArtifactPanel,
 } from './components/document-view-switch';
+import ParsedMarkdownView from './components/parsed-markdown-view';
 import { ChunkTextMode } from './constant';
 import {
   useChangeChunkTextMode,
   useDeleteChunkByIds,
   useUpdateChunk,
 } from './hooks';
-import { useSourceNavigation } from './use-source-navigation';
+import {
+  markdownBlockBoxId,
+  parseMarkdownBlockBoxId,
+  useSourceNavigation,
+} from './use-source-navigation';
+
+function markdownBlockLocateText(block?: IParsedMarkdownBlock) {
+  if (!block?.markdown) return undefined;
+  const raw = block.markdown.trim();
+  if (!raw) return undefined;
+  if (block.type === 'table') return raw;
+  if (block.type === 'image') {
+    const caption = raw
+      .replace(/^>\s*\[图片\]\s*/u, '')
+      .replace(/^>\s*/gmu, '')
+      .trim();
+    return caption || undefined;
+  }
+  return raw
+    .replace(/^```[^\n]*\n?|\n?```$/g, '')
+    .replace(/^\$\$\n?|\n?\$\$$/g, '')
+    .replace(/^>\s?/gmu, '')
+    .trim();
+}
 
 type Props = {
   artifactPanel?: ArtifactPanel;
@@ -90,7 +119,16 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const [evidence, setEvidence] = useState<EvidencePanelState | null>(null);
   const detail = !!(claims || evidence);
   const [focused, setFocused] = useState(false);
-  const [json, setJson] = useState(false);
+  const [viewMode, setViewMode] = useState<ParseResultViewMode>('chunks');
+  const [markdownSourceMode, setMarkdownSourceMode] = useState(false);
+  const [selectedMarkdownBlock, setSelectedMarkdownBlock] = useState<number>();
+  const [markdownScrollTarget, setMarkdownScrollTarget] = useState<{
+    index: number;
+    seq: number;
+  }>();
+  const markdownScrollSeqRef = useRef(0);
+  const json = viewMode === 'json';
+  const markdownMode = viewMode === 'markdown';
   const group = useRef<ImperativePanelGroupHandle>(null);
   const previousLayout = useRef<number[]>([]);
   const root = useRef<HTMLDivElement>(null);
@@ -127,21 +165,47 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
     handleSetAvailable,
     dataUpdatedAt,
   } = query;
+  const parsedMarkdownQuery = useFetchDocumentParsedMarkdown(
+    documentId,
+    markdownMode,
+  );
+  const parsedMarkdown = parsedMarkdownQuery.data;
   const fileType =
     file?.type === 'pdf'
       ? 'pdf'
       : getExtension(file?.name ?? '') || file?.type || '';
   const pdf = fileType === 'pdf';
+  const canLocateNonPdf = [
+    'docx',
+    'xls',
+    'xlsx',
+    'csv',
+    'txt',
+    'json',
+  ].includes(fileType);
+  const activeMarkdownBlock = parsedMarkdown?.blocks?.find(
+    (block) => block.index === selectedMarkdownBlock,
+  );
   function clearType() {
     setChunkType(undefined);
     setLayouts([]);
   }
+  const handleSelectMarkdownBlockFromPdf = useMemoizedFn((index: number) => {
+    setSelectedMarkdownBlock(index);
+    markdownScrollSeqRef.current += 1;
+    setMarkdownScrollTarget({ index, seq: markdownScrollSeqRef.current });
+  });
   const nav = useSourceNavigation(
     query,
     pdf,
     citedId,
     !!checked.length,
     clearType,
+    {
+      active: markdownMode,
+      blocks: parsedMarkdown?.blocks,
+      onSelectBlock: handleSelectMarkdownBlockFromPdf,
+    },
   );
   const selected = rows.find((r) => r.chunk_id === nav.selected);
   const items = citedId ? rows.filter((r) => r.chunk_id === citedId) : rows;
@@ -172,6 +236,11 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   useLayoutEffect(() => {
     setChecked([]);
   }, [listKey, current, size, available, searchString, chunkType, layouts]);
+  useEffect(() => {
+    setSelectedMarkdownBlock(undefined);
+    setMarkdownScrollTarget(undefined);
+    setMarkdownSourceMode(false);
+  }, [documentId]);
   useEffect(() => () => onFocusChange?.(false), [onFocusChange]);
   const handleIds = useMemoizedFn((ids: string[]) => {
     setFilterIds(ids);
@@ -254,9 +323,68 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
     clearType();
     pagination.onChange?.(1, size);
   }
-  function changeView(value: SegmentedValue) {
-    setJson(value === 'json');
+  function handleViewModeChange(next: ParseResultViewMode) {
+    setViewMode(next);
   }
+  function handleToggleMarkdownSource() {
+    setMarkdownSourceMode((prev) => !prev);
+  }
+  const handleCopyMarkdown = useMemoizedFn(async () => {
+    const content = parsedMarkdown?.markdown;
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      message.success(t('chunk.markdownCopied'));
+    } catch {
+      message.error(t('common.copyFailed'));
+    }
+  });
+  const handleExportMarkdown = useMemoizedFn(() => {
+    const content = parsedMarkdown?.markdown;
+    if (!content) return;
+    const rawName = (file?.name || 'document').replace(/\.[^.]+$/, '');
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${rawName}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  });
+  const handleCopyPageJson = useMemoizedFn(async () => {
+    if (!items.length) return;
+    const payload = items.map((item) => ({
+      chunk_id: item.chunk_id,
+      type: String(item.doc_type_kwd ?? '').toLowerCase() || 'other',
+      layout_types_kwd: item.layout_types_kwd,
+      content: item.content_with_weight,
+      positions: item.positions,
+      available: item.available_int === 1,
+    }));
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      message.success(t('chunk.jsonCopied'));
+    } catch {
+      message.error(t('common.copyFailed'));
+    }
+  });
+  const handleSelectMarkdownBlock = useMemoizedFn(
+    (block: IParsedMarkdownBlock) => {
+      setSelectedMarkdownBlock(block.index);
+      nav.locateMarkdownBlock(block);
+    },
+  );
+  const handleHoverMarkdownBlock = useMemoizedFn((index?: number) => {
+    nav.pdfProps.onHover(index !== undefined ? markdownBlockBoxId(index) : '');
+  });
+  const hoveredMarkdownBlock = nav.linked
+    ? parseMarkdownBlockBoxId(nav.hover)
+    : undefined;
+  const handleRetryMarkdown = useMemoizedFn(() => {
+    void parsedMarkdownQuery.refetch();
+  });
   const preventHash = useCallback((e: React.MouseEvent) => {
     if ((e.target as Element).closest('a[href="#"]')) e.preventDefault();
   }, []);
@@ -317,8 +445,16 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                 artifactPanel={artifactPanel}
                 fileType={fileType}
                 url={fileUrl}
-                positions={selected?.positions}
-                selectedText={selected?.content_with_weight}
+                positions={
+                  markdownMode
+                    ? activeMarkdownBlock?.positions
+                    : selected?.positions
+                }
+                selectedText={
+                  markdownMode
+                    ? markdownBlockLocateText(activeMarkdownBlock)
+                    : selected?.content_with_weight
+                }
                 pdf={nav.pdfProps}
                 onToggleLink={nav.toggleLink}
                 onChunkIdsChange={handleIds}
@@ -362,32 +498,44 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
               }
             >
               <article className="flex h-full min-h-0 flex-col @container">
-                <div className="flex items-center h-12 shrink-0 justify-between gap-2 px-3">
-                  <Segmented
-                    className="gap-0"
-                    buttonSize="xs"
-                    options={[
-                      { label: t('chunk.chunkResult'), value: 'chunks' },
-                      {
-                        label: 'JSON',
-                        value: 'json',
-                        title: t('chunk.chunkJson'),
-                      },
-                    ]}
-                    value={json ? 'json' : 'chunks'}
-                    onChange={changeView}
-                  />
+                <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-button bg-[var(--surface)] px-3">
+                  <div
+                    role="tablist"
+                    aria-label={t('chunk.parseResult')}
+                    className="flex h-full items-center gap-5"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected="true"
+                      className="inline-flex h-full items-center border-b-2 border-text-primary px-0.5 text-sm font-semibold text-text-primary"
+                    >
+                      {t('chunk.parseResult')}
+                    </button>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     {citedId ? (
                       <Button variant="outline" size="xs" onClick={showAll}>
                         {t('chunk.viewAllChunks')}
                       </Button>
+                    ) : markdownMode ? (
+                      parsedMarkdown?.available && (
+                        <span className="text-xs whitespace-nowrap text-text-secondary">
+                          {parsedMarkdown.page_count
+                            ? t('chunk.markdownSummary', {
+                                pages: parsedMarkdown.page_count,
+                              })
+                            : t('chunk.markdownChars', {
+                                count: parsedMarkdown.char_count ?? 0,
+                              })}
+                        </span>
+                      )
                     ) : (
                       total > 0 &&
                       rows.length > 0 && (
                         <span
                           className={cn(
-                            'text-text-secondary text-xs whitespace-nowrap',
+                            'text-xs whitespace-nowrap text-text-secondary',
                             query.isPlaceholderData && 'opacity-50',
                           )}
                         >
@@ -409,10 +557,10 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                       </PopoverTrigger>
                       <PopoverContent
                         align="end"
-                        className="w-72 text-xs leading-5 text-text-secondary space-y-1.5"
+                        className="w-72 space-y-1.5 text-xs leading-5 text-text-secondary"
                       >
                         <p className="font-medium text-text-primary">
-                          {t('chunk.chunkResult')}
+                          {t('chunk.parseResult')}
                         </p>
                         <p>{t('chunk.chunkResultTip')}</p>
                         <p>{t('chunk.helpEditTip')}</p>
@@ -421,10 +569,30 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                     </Popover>
                   </div>
                 </div>
-                {!citedId && (
+                <ParseResultViewBar
+                  viewMode={viewMode}
+                  onViewModeChange={handleViewModeChange}
+                  available={available}
+                  handleSetAvailable={handleSetAvailable}
+                  chunkType={chunkType}
+                  typeCounts={typeCounts}
+                  layouts={layouts}
+                  onLayouts={changeLayouts}
+                  onFilterOpen={setLoadLayouts}
+                  layoutCounts={query.layoutCounts}
+                  layoutCountsError={query.layoutCountsError}
+                  onType={changeType}
+                  citedMode={Boolean(citedId)}
+                  markdownAvailable={Boolean(parsedMarkdown?.available)}
+                  markdownSourceMode={markdownSourceMode}
+                  onToggleMarkdownSource={handleToggleMarkdownSource}
+                  onCopyMarkdown={handleCopyMarkdown}
+                  onExportMarkdown={handleExportMarkdown}
+                />
+                {!citedId && !markdownMode && (
                   <div
                     role="toolbar"
-                    className="flex shrink-0 min-h-11 items-center gap-2 border-b border-border-button px-2 @[500px]:px-3 pb-1"
+                    className="flex shrink-0 min-h-10 items-center justify-between gap-2 border-b border-border-button bg-bg-base px-2 @[500px]:px-3 py-1"
                   >
                     {!json && rows.length > 0 && !query.isPlaceholderData && (
                       <CheckboxSets
@@ -435,94 +603,112 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                         count={checked.length}
                       />
                     )}
+                    {json && (
+                      <span className="truncate text-xs text-text-secondary">
+                        {t('chunk.jsonFilteredSummary', {
+                          count: items.length,
+                        })}
+                      </span>
+                    )}
                     {(json || checked.length === 0) && (
                       <ChunkResultBar
                         json={json}
                         textMode={textMode}
                         changeChunkTextMode={changeChunkTextMode}
-                        available={available}
-                        handleSetAvailable={handleSetAvailable}
                         createChunk={create}
                         handleInputChange={query.handleInputChange}
                         searchString={searchString}
-                        chunkType={chunkType}
-                        typeCounts={typeCounts}
-                        layouts={layouts}
-                        onLayouts={changeLayouts}
-                        onFilterOpen={setLoadLayouts}
-                        layoutCounts={query.layoutCounts}
-                        layoutCountsError={query.layoutCountsError}
-                        onType={changeType}
+                        onCopyPageJson={handleCopyPageJson}
+                        canCopyJson={items.length > 0}
                       />
                     )}
                   </div>
                 )}
-                {loading && (
+                {(markdownMode ? parsedMarkdownQuery.isFetching : loading) && (
                   <div
                     role="progressbar"
-                    className="h-px bg-accent-primary animate-pulse"
+                    className="h-px animate-pulse bg-accent-primary"
                   />
                 )}
-                {!items.length && !loading && (
-                  <div
-                    role="status"
-                    className="flex flex-1 flex-col items-start gap-2 p-5 text-sm text-text-secondary"
-                  >
-                    <p>
-                      {query.listError
-                        ? t('chunk.loadError')
-                        : citedId
-                          ? t('chunk.citedChunkUnavailable')
-                          : t('chunk.noResults')}
-                    </p>
-                    {!query.listError &&
-                      !citedId &&
-                      (Boolean(searchString) ||
-                        available !== undefined ||
-                        Boolean(chunkType) ||
-                        layouts.length > 0) && (
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          onClick={clearAllFilters}
-                        >
-                          {t('chunk.clearAllFilters')}
-                        </Button>
-                      )}
-                  </div>
-                )}
-                {!!items.length && (
-                  <div
-                    className={cn(
-                      'flex flex-1 min-h-0 flex-col transition-opacity',
-                      query.isPlaceholderData &&
-                        'opacity-50 pointer-events-none',
+                {markdownMode ? (
+                  <ParsedMarkdownView
+                    data={parsedMarkdown}
+                    loading={parsedMarkdownQuery.isLoading}
+                    error={parsedMarkdownQuery.isError}
+                    sourceMode={markdownSourceMode}
+                    pdf={pdf}
+                    canLocateText={canLocateNonPdf}
+                    selectedBlockIndex={selectedMarkdownBlock}
+                    hoveredBlockIndex={hoveredMarkdownBlock}
+                    scrollTarget={markdownScrollTarget}
+                    onSelectBlock={handleSelectMarkdownBlock}
+                    onHoverBlock={handleHoverMarkdownBlock}
+                    onRetry={handleRetryMarkdown}
+                  />
+                ) : (
+                  <>
+                    {!items.length && !loading && (
+                      <div
+                        role="status"
+                        className="flex flex-1 flex-col items-start gap-2 p-5 text-sm text-text-secondary"
+                      >
+                        <p>
+                          {query.listError
+                            ? t('chunk.loadError')
+                            : citedId
+                              ? t('chunk.citedChunkUnavailable')
+                              : t('chunk.noResults')}
+                        </p>
+                        {!query.listError &&
+                          !citedId &&
+                          (Boolean(searchString) ||
+                            available !== undefined ||
+                            Boolean(chunkType) ||
+                            layouts.length > 0) && (
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={clearAllFilters}
+                            >
+                              {t('chunk.clearAllFilters')}
+                            </Button>
+                          )}
+                      </div>
                     )}
-                  >
-                    <ChunkVirtualList
-                      key={listKey}
-                      items={items}
-                      selectedChunkId={nav.selected}
-                      selectedChunkIds={checked}
-                      textMode={textMode}
-                      editChunk={showChunkUpdatingModal}
-                      handleCheckboxClick={citedId ? undefined : check}
-                      switchChunk={toggle}
-                      clickChunkCard={nav.selectRow}
-                      imageCacheKey={dataUpdatedAt}
-                      focus={focused}
-                      json={json}
-                      pdf={pdf}
-                      offset={displayOffset}
-                      hover={nav.linked ? nav.hover : ''}
-                      onHover={nav.pdfProps.onHover}
-                      scrollTarget={nav.scrollTarget}
-                    />
-                  </div>
+                    {!!items.length && (
+                      <div
+                        className={cn(
+                          'flex flex-1 min-h-0 flex-col transition-opacity',
+                          query.isPlaceholderData &&
+                            'opacity-50 pointer-events-none',
+                        )}
+                      >
+                        <ChunkVirtualList
+                          key={listKey}
+                          items={items}
+                          selectedChunkId={nav.selected}
+                          selectedChunkIds={checked}
+                          textMode={textMode}
+                          editChunk={showChunkUpdatingModal}
+                          handleCheckboxClick={citedId ? undefined : check}
+                          switchChunk={toggle}
+                          clickChunkCard={nav.selectRow}
+                          imageCacheKey={dataUpdatedAt}
+                          focus={focused}
+                          json={json}
+                          pdf={pdf}
+                          offset={displayOffset}
+                          hover={nav.linked ? nav.hover : ''}
+                          onHover={nav.pdfProps.onHover}
+                          scrollTarget={nav.scrollTarget}
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
-                {!citedId && (
+                {!citedId && !markdownMode && (
                   <footer
-                    className="mt-auto shrink-0 border-t border-border-button flex h-12 px-2 items-center overflow-x-auto text-xs whitespace-nowrap [&>div]:ms-auto [&>div]:shrink-0 @max-[420px]:[&>div>span:first-child]:hidden [&_nav]:mx-1 [&_nav]:w-auto [&_button]:text-xs"
+                    className="mt-auto flex h-12 shrink-0 items-center overflow-x-auto border-t border-border-button px-2 text-xs whitespace-nowrap [&>div]:ms-auto [&>div]:shrink-0 @max-[420px]:[&>div>span:first-child]:hidden [&_nav]:mx-1 [&_nav]:w-auto [&_button]:text-xs"
                     onClickCapture={preventHash}
                   >
                     <RAGFlowPagination
@@ -531,6 +717,22 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                       total={total}
                       onChange={pagination.onChange}
                     />
+                  </footer>
+                )}
+                {markdownMode && parsedMarkdown?.available && (
+                  <footer className="mt-auto flex h-10 shrink-0 items-center justify-between gap-2 border-t border-border-button bg-[var(--surface)] px-3 text-xs text-text-secondary">
+                    <span>
+                      {t('chunk.markdownChars', {
+                        count: parsedMarkdown.char_count ?? 0,
+                      })}
+                    </span>
+                    {pdf ? (
+                      <span>{t('chunk.markdownBlockLocateTip')}</span>
+                    ) : (
+                      canLocateNonPdf && (
+                        <span>{t('chunk.markdownDocxLocateTip')}</span>
+                      )
+                    )}
                   </footer>
                 )}
               </article>

@@ -107,6 +107,63 @@ it('locates the source table even when the chunk includes a generated caption', 
   ]);
 });
 
+it('locates GFM pipe tables from parsed Markdown in DOCX preview', () => {
+  const viewer = document.createElement('div');
+  viewer.innerHTML =
+    '<table><tbody>' +
+    '<tr><td>项目</td><td>说明</td></tr>' +
+    '<tr><td>DeepSeek API</td><td>200 万 Token</td></tr>' +
+    '</tbody></table>';
+
+  const match = locateDocxSource(
+    viewer,
+    '**建设方案**\n\n| 项目 | 说明 |\n| --- | --- |\n| DeepSeek API | 200万 Token |',
+  );
+
+  expect(match.cells.map((cell) => cell.textContent)).toEqual([
+    '项目',
+    '说明',
+    'DeepSeek API',
+    '200 万 Token',
+  ]);
+});
+
+it('bridges consecutive form-control rows with differing checkbox glyphs between matched anchors', () => {
+  const viewer = document.createElement('div');
+  viewer.innerHTML =
+    '<table><tbody>' +
+    '<tr><td>源IP地址:</td><td>172.80.21.126</td><td>目的IP地址:</td><td>any</td></tr>' +
+    '<tr><td>服务/端口:</td><td>32000-32010</td><td>协议:</td><td>TCP □UDP</td></tr>' +
+    '<tr><td>动作:</td><td colspan="3">阻断 允许</td></tr>' +
+    '<tr><td>变更详情:</td><td colspan="3">开放端口 32000 到 32010</td></tr>' +
+    '</tbody></table>';
+
+  const match = locateDocxSource(
+    viewer,
+    '<table>' +
+      '<tr><td>源IP地址:</td><td>172.80.21.126</td><td>目的IP地址:</td><td>any</td></tr>' +
+      '<tr><td>服务/端口:</td><td>32000-32010</td><td>协议:</td><td>RTCP □UDP</td></tr>' +
+      '<tr><td>动作:</td><td>£阻断 R允许</td></tr>' +
+      '<tr><td>变更详情:</td><td>开放端口 32000 到 32010</td></tr>' +
+      '</table>',
+  );
+
+  expect(match.cells.map((cell) => cell.textContent)).toEqual([
+    '源IP地址:',
+    '172.80.21.126',
+    '目的IP地址:',
+    'any',
+    '服务/端口:',
+    '32000-32010',
+    '协议:',
+    'TCP □UDP',
+    '动作:',
+    '阻断 允许',
+    '变更详情:',
+    '开放端口 32000 到 32010',
+  ]);
+});
+
 afterAll(() => {
   globalThis.ResizeObserver = OriginalResizeObserver;
 });

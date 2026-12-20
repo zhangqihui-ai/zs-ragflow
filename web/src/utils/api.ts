@@ -297,6 +297,8 @@ const apiEndpoints = {
     `${restAPIv1}/datasets/${datasetId}/documents/${documentId}`,
   documentThumbnails: `${restAPIv1}/thumbnails`,
   getDocumentFile: `${restAPIv1}/documents`,
+  documentParsedMarkdown: (documentId: string) =>
+    `${restAPIv1}/documents/${documentId}/parsed-markdown`,
   documentUpload: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/documents`,
   webCrawl: (datasetId: string) =>

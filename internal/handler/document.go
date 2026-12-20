@@ -72,6 +72,7 @@ type documentServiceIface interface {
 	GetDocumentMetadataByIDs(ctx context.Context, kbID string, docIDs []string) (map[string]map[string]interface{}, error)
 	GetDocumentArtifact(ctx context.Context, filename string) (*document.ArtifactResponse, error)
 	GetDocumentPreview(ctx context.Context, docID string) (*document.DocumentPreview, error)
+	GetDocumentParsedMarkdown(ctx context.Context, docID string) (*entity.ParsedMarkdownDocument, error)
 	UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string, error)
 	UploadWebDocument(ctx context.Context, kb *entity.Knowledgebase, name, url string) (map[string]interface{}, common.ErrorCode, error)
 	UploadEmptyDocument(ctx context.Context, kb *entity.Knowledgebase, name string) (map[string]interface{}, common.ErrorCode, error)
@@ -326,6 +327,32 @@ func (h *DocumentHandler) GetDocumentPreview(c *gin.Context) {
 	utility.SetPreviewFileResponseHeaders(c.Writer.Header(), preview.ContentType, ext, preview.FileName)
 
 	c.Data(http.StatusOK, preview.ContentType, preview.Data)
+}
+
+// GetDocumentParsedMarkdown returns the persisted parser-stage Markdown artifact
+// for a document, or {available: false} if the document has not been parsed
+// with Markdown persistence yet.
+func (h *DocumentHandler) GetDocumentParsedMarkdown(c *gin.Context) {
+	docID := c.Param("id")
+	if docID == "" {
+		common.RespondError(c, common.CodeParamError, "id is required")
+		return
+	}
+
+	ctx := c.Request.Context()
+	parsed, err := h.documentService.GetDocumentParsedMarkdown(ctx, docID)
+	if err != nil {
+		if errors.Is(err, document.ErrPreviewDocumentNotFound) {
+			common.RespondError(c, common.CodeDataError, "document not found")
+			return
+		}
+		common.Error("GetDocumentParsedMarkdown failed", err,
+			zap.String("doc_id", docID), zap.String("user_id", permission.UserIDFromContext(ctx)))
+		common.RespondError(c, common.CodeServerError, "Failed to load parsed markdown")
+		return
+	}
+
+	common.RespondSuccess(c, parsed, "success")
 }
 
 // UpdateDocument update document

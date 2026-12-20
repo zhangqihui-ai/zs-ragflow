@@ -141,7 +141,7 @@ export const TxtPreviewer = ({
                 {data.slice(0, selectedRange.start)}
                 <mark
                   ref={highlight}
-                  className="bg-nav-active-bg text-nav-active-text"
+                  className="rounded-[2px] bg-[color-mix(in_srgb,var(--dashboard-blue)_25%,transparent)] text-inherit"
                 >
                   {data.slice(selectedRange.start, selectedRange.end)}
                 </mark>

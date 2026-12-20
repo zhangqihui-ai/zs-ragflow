@@ -367,6 +367,25 @@ export interface IArtifactGraph {
   returned_relations?: number;
 }
 
+export interface IParsedMarkdownBlock {
+  index: number;
+  type: string;
+  layout?: string;
+  page?: number;
+  positions?: number[][];
+  markdown: string;
+}
+
+export interface IParsedMarkdownDocument {
+  available: boolean;
+  version?: number;
+  markdown?: string;
+  blocks?: IParsedMarkdownBlock[];
+  page_count?: number;
+  char_count?: number;
+  generated_at?: string;
+}
+
 // Permission types for dataset configuration
 export type DatasetTestingPermission = 'me' | 'team';
 export type DatasetParsingPermission = 'me' | 'team';

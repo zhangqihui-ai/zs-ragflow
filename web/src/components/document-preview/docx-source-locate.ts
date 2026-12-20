@@ -9,6 +9,43 @@ import { findTextSourceRange } from './text-source-locate';
 const ParagraphSelector = '[data-docx-paragraph-host="true"]';
 const NumberingSelector = '[data-docx-numbering-label]';
 
+function alignExactAnchors(
+  wantedKeys: string[],
+  source: Array<{ key: string; label?: string; value: HTMLTableRowElement[] }>,
+) {
+  const present = new Set(source.map((row) => row.key));
+  const wantedIndices: number[] = [];
+  for (let wi = 0; wi < wantedKeys.length; wi++) {
+    if (present.has(wantedKeys[wi])) wantedIndices.push(wi);
+  }
+  if (wantedIndices.length < 2) return [];
+
+  const forward: number[] = [];
+  let cursor = 0;
+  for (const wi of wantedIndices) {
+    while (cursor < source.length && source[cursor].key !== wantedKeys[wi]) {
+      cursor++;
+    }
+    if (cursor === source.length) return [];
+    forward.push(cursor++);
+  }
+
+  const anchors: Array<{ sourceIndex: number; wantedIndex: number }> = [];
+  cursor = source.length - 1;
+  for (let k = wantedIndices.length - 1; k >= 0; k--) {
+    const wi = wantedIndices[k];
+    while (cursor >= 0 && source[cursor].key !== wantedKeys[wi]) {
+      cursor--;
+    }
+    if (cursor === forward[k]) {
+      anchors.push({ sourceIndex: cursor, wantedIndex: wi });
+    }
+    cursor--;
+  }
+  anchors.reverse();
+  return anchors;
+}
+
 function locateTable(viewer: HTMLElement, wanted: string[][]) {
   // The renderer splits a single table across page trees. Its logical row
   // indices survive pagination, including rows sliced across a page break.
@@ -24,6 +61,7 @@ function locateTable(viewer: HTMLElement, wanted: string[][]) {
       rows.set(key, parts);
     }
   });
+  const keys = wanted.map(rowKey);
   const sources = Array.from(tables.values(), (rows) => {
     const source = Array.from(rows.values(), (parts) => {
       const cells = new Map<number, string>();
@@ -40,24 +78,32 @@ function locateTable(viewer: HTMLElement, wanted: string[][]) {
         value: parts,
       };
     });
-    // A form control (for example a checkbox in a symbol font) can render
-    // differently from its extracted value. Require both adjacent rows and
-    // the field label to agree before including that row.
-    const keys = wanted.map(rowKey);
-    const neighbors = new Map<string, number>();
-    for (let i = 1; i < wanted.length - 1; i++) {
-      const key = JSON.stringify([keys[i - 1], wanted[i][0], keys[i + 1]]);
-      neighbors.set(key, neighbors.has(key) ? -1 : i);
+    // Form controls (for example Wingdings/Symbol checkboxes) can render
+    // differently from extracted glyphs, sometimes across multiple consecutive
+    // rows. Bridge any gap between two unambiguous exact anchors when the row
+    // count and every intervening row's field label match.
+    const next = source.map((row) => ({ ...row }));
+    const anchors = alignExactAnchors(keys, next);
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const prev = anchors[i];
+      const after = anchors[i + 1];
+      const gap = after.sourceIndex - prev.sourceIndex;
+      if (gap <= 1 || gap !== after.wantedIndex - prev.wantedIndex) continue;
+      let allLabelsMatch = true;
+      for (let offset = 1; offset < gap; offset++) {
+        const sRow = next[prev.sourceIndex + offset];
+        const wRow = wanted[prev.wantedIndex + offset];
+        if (!sRow.label || wRow.length < 2 || sRow.label !== wRow[0]) {
+          allLabelsMatch = false;
+          break;
+        }
+      }
+      if (!allLabelsMatch) continue;
+      for (let offset = 1; offset < gap; offset++) {
+        next[prev.sourceIndex + offset].key = keys[prev.wantedIndex + offset];
+      }
     }
-    return source.map((row, i) => {
-      if (!row.label || !i || i === source.length - 1) return row;
-      const index = neighbors.get(
-        JSON.stringify([source[i - 1].key, row.label, source[i + 1].key]),
-      );
-      if (index === undefined || index < 0 || wanted[index].length < 2)
-        return row;
-      return { ...row, key: keys[index] };
-    });
+    return next;
   });
   return matchTableRows(wanted, sources).flatMap((parts) =>
     parts.flatMap((row) => Array.from(row.cells)),

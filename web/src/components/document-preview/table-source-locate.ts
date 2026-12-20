@@ -5,14 +5,57 @@ export function cellText(value: unknown) {
     .replace(/[\s\u200b\u00ad\uE000-\uF8FF☐☑□]/gu, '');
 }
 
+function splitMarkdownPipeRow(line: string) {
+  const inner = line.slice(1, -1);
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === '\\' && inner[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (inner[i] === '|') {
+      cells.push(current);
+      current = '';
+      continue;
+    }
+    current += inner[i];
+  }
+  cells.push(current);
+  return cells;
+}
+
+function parseMarkdownTableRows(chunk: string) {
+  const lines = chunk
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('|') && line.endsWith('|'));
+  if (lines.length < 2) return [];
+  const delimiterIndex = lines.findIndex((line) =>
+    /^\|(?:\s*:?-{3,}:?\s*\|)+$/.test(line),
+  );
+  if (delimiterIndex < 1) return [];
+  return lines
+    .filter((_, idx) => idx !== delimiterIndex)
+    .map((line) =>
+      splitMarkdownPipeRow(line).map((cell) =>
+        cellText(cell.replace(/<br\s*\/?>/gi, ' ')),
+      ),
+    )
+    .filter((row) => row.some(Boolean));
+}
+
 export function chunkTableRows(chunk: string) {
-  if (!/<table\b/i.test(chunk)) return [];
-  const template = document.createElement('template');
-  template.innerHTML = chunk;
-  return Array.from(
-    template.content.querySelectorAll<HTMLTableRowElement>('table tr'),
-    (row) => Array.from(row.cells, (cell) => cellText(cell.textContent)),
-  ).filter((row) => row.some(Boolean));
+  if (/<table\b/i.test(chunk)) {
+    const template = document.createElement('template');
+    template.innerHTML = chunk;
+    return Array.from(
+      template.content.querySelectorAll<HTMLTableRowElement>('table tr'),
+      (row) => Array.from(row.cells, (cell) => cellText(cell.textContent)),
+    ).filter((row) => row.some(Boolean));
+  }
+  return parseMarkdownTableRows(chunk);
 }
 
 // Merged cells can introduce empty placeholders. Keep nonempty cell boundaries

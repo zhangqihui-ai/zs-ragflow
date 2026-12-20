@@ -372,3 +372,27 @@ it('recovers an omitted column from the selected Excel row', () => {
   );
   expect(sheet.rows.setCell).toHaveBeenCalledWith(1, 1, { style: 0 }, 'format');
 });
+
+it('locates GFM pipe tables from parsed Markdown in Excel preview', () => {
+  const previewer = mockPreviewer(1);
+  const sheet = previewer.xs.datas[0];
+  Object.assign(sheet.rows, {
+    each: (visit: (index: string, row: unknown) => void) => {
+      visit('0', { cells: { 0: { text: '项目' }, 1: { text: '金额' } } });
+      visit('1', { cells: { 0: { text: '算力采购' }, 1: { text: '100万' } } });
+    },
+  });
+  applyExcelSourceLocate(
+    previewer as never,
+    [],
+    '### 预算明细\n\n| 项目 | 金额 |\n| --- | --- |\n| 算力采购 | 100万 |',
+  );
+  expect(sheet.rows.setCell.mock.calls.map(([row, col]) => [row, col])).toEqual(
+    [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+      [1, 1],
+    ],
+  );
+});

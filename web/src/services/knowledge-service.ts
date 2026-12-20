@@ -686,4 +686,7 @@ export function deletePipelineTask({
   return request.delete(api.unbindPipelineTask(kb_id, type, wipe));
 }
 
+export const getDocumentParsedMarkdown = (documentId: string) =>
+  request.get(api.documentParsedMarkdown(documentId));
+
 export default kbService;

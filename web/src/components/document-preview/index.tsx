@@ -69,7 +69,7 @@ const DocumentPreview = function ({
         </section>
       )}
       {['txt', 'json'].indexOf(fileType) > -1 && (
-        <section>
+        <section className="h-full min-h-0">
           <TxtPreviewer
             className={className}
             url={url}

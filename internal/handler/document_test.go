@@ -244,6 +244,28 @@ func (f *fakeDocumentService) GetDocumentPreview(ctx context.Context, docID stri
 		FileName:    "preview.txt",
 	}, nil
 }
+func (f *fakeDocumentService) GetDocumentParsedMarkdown(ctx context.Context, docID string) (*entity.ParsedMarkdownDocument, error) {
+	if docID == "not-found" {
+		return nil, document.ErrPreviewDocumentNotFound
+	}
+	if docID == "storage-error" {
+		return nil, fmt.Errorf("read parsed markdown b/k: connection refused")
+	}
+	if docID == "unavailable" {
+		return &entity.ParsedMarkdownDocument{Available: false}, nil
+	}
+	return &entity.ParsedMarkdownDocument{
+		Available: true,
+		Version:   1,
+		Markdown:  "# Title\n\nBody",
+		Blocks: []entity.ParsedMarkdownBlock{
+			{Index: 0, Type: "text", Layout: "heading", Page: 1, Markdown: "# Title"},
+			{Index: 1, Type: "text", Page: 1, Markdown: "Body"},
+		},
+		PageCount: 1,
+		CharCount: 13,
+	}, nil
+}
 func (f *fakeDocumentService) DownloadDocument(ctx context.Context, datasetID, docID string) (*document.DownloadDocumentResp, error) {
 	if f.downloadErr != nil {
 		return nil, f.downloadErr
@@ -2394,5 +2416,84 @@ func TestMapDocumentListItemIncludesPipelineVersionID(t *testing.T) {
 	}
 	if item["pipeline_id"] != pipelineID {
 		t.Fatalf("pipeline_id mapping regressed: %v", item["pipeline_id"])
+	}
+}
+
+func TestGetDocumentParsedMarkdown_Success(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &DocumentHandler{documentService: &fakeDocumentService{}}
+	c, w := setupGinContextWithUser("GET", "/api/v1/documents/doc-1/parsed-markdown", "")
+	c.Params = gin.Params{{Key: "id", Value: "doc-1"}}
+
+	h.GetDocumentParsedMarkdown(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var resp struct {
+		Code int                           `json:"code"`
+		Data entity.ParsedMarkdownDocument `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	if resp.Code != 0 || !resp.Data.Available || len(resp.Data.Blocks) != 2 {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+}
+
+func TestGetDocumentParsedMarkdown_Unavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &DocumentHandler{documentService: &fakeDocumentService{}}
+	c, w := setupGinContextWithUser("GET", "/api/v1/documents/unavailable/parsed-markdown", "")
+	c.Params = gin.Params{{Key: "id", Value: "unavailable"}}
+
+	h.GetDocumentParsedMarkdown(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var resp struct {
+		Code int                           `json:"code"`
+		Data entity.ParsedMarkdownDocument `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	if resp.Code != 0 || resp.Data.Available {
+		t.Fatalf("expected available=false with code=0, got %+v", resp)
+	}
+}
+
+func TestGetDocumentParsedMarkdown_NotFound(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &DocumentHandler{documentService: &fakeDocumentService{}}
+	c, w := setupGinContextWithUser("GET", "/api/v1/documents/not-found/parsed-markdown", "")
+	c.Params = gin.Params{{Key: "id", Value: "not-found"}}
+
+	h.GetDocumentParsedMarkdown(c)
+
+	var resp map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["code"] != float64(common.CodeDataError) {
+		t.Fatalf("expected code %d, got %v", common.CodeDataError, resp["code"])
+	}
+}
+
+func TestGetDocumentParsedMarkdown_StorageError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &DocumentHandler{documentService: &fakeDocumentService{}}
+	c, w := setupGinContextWithUser("GET", "/api/v1/documents/storage-error/parsed-markdown", "")
+	c.Params = gin.Params{{Key: "id", Value: "storage-error"}}
+
+	h.GetDocumentParsedMarkdown(c)
+
+	var resp map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["code"] != float64(common.CodeServerError) {
+		t.Fatalf("expected code %d, got %v", common.CodeServerError, resp["code"])
+	}
+	if resp["message"] != "Failed to load parsed markdown" {
+		t.Fatalf("expected generic error message, got %v", resp["message"])
 	}
 }

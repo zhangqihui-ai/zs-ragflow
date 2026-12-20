@@ -24,8 +24,11 @@ import {
   IArtifactGraphRelation,
   IChunk,
   IKnowledgeFile,
+  IParsedMarkdownDocument,
 } from '@/interfaces/database/dataset';
-import kbService from '@/services/knowledge-service';
+import kbService, {
+  getDocumentParsedMarkdown,
+} from '@/services/knowledge-service';
 import { isPdf } from '@/utils/document-util';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDebounce } from 'ahooks';
@@ -73,6 +76,8 @@ const ChunkKeys = {
     [...ChunkKeys.lists(), filters, 'locations'] as const,
   layoutCounts: (filters: object) =>
     [...ChunkKeys.lists(), filters, 'layout_counts'] as const,
+  parsedMarkdown: (docId: string) =>
+    ['fetchDocumentParsedMarkdown', docId] as const,
 };
 
 export const useDeleteChunk = () => {
@@ -459,4 +464,23 @@ export const useSwitchChunk = () => {
   });
 
   return { data, loading, switchChunk: mutateAsync };
+};
+
+export const useFetchDocumentParsedMarkdown = (
+  docId: string,
+  enabled: boolean,
+) => {
+  return useQuery<IParsedMarkdownDocument>({
+    queryKey: ChunkKeys.parsedMarkdown(docId),
+    enabled: Boolean(docId) && enabled,
+    staleTime: 60_000,
+    retry: 1,
+    queryFn: async () => {
+      const { data } = await getDocumentParsedMarkdown(docId);
+      if (data?.code !== 0) {
+        throw new Error(data?.message || 'Failed to load parsed markdown');
+      }
+      return (data.data ?? { available: false }) as IParsedMarkdownDocument;
+    },
+  });
 };

@@ -118,7 +118,9 @@ export default function DocumentViewSwitch({
             </Button>
           )}
           {showingPreview &&
-            ['pdf', 'docx', 'xls', 'xlsx'].includes(fileType) && (
+            ['pdf', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'json'].includes(
+              fileType,
+            ) && (
               <Button
                 variant={pdf.linked ? 'secondary' : 'outline'}
                 size="sm"

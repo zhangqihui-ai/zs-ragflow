@@ -37,6 +37,9 @@ it('scrolls the loaded preview to the cited passage and keeps the full source', 
     await waitFor(() => {
       expect(container.querySelector('mark')?.textContent).toBe(passage);
     });
+    expect(container.querySelector('mark')?.className).toContain(
+      'var(--dashboard-blue)',
+    );
     expect(container.querySelector('pre')?.textContent).toBe(source);
     expect(container.firstElementChild?.scrollTop).toBe(700);
 

@@ -288,13 +288,10 @@ function excelTextPositions(
     (sum, p) => sum + (p.r2 - p.r1 + 1) * (p.c2 - p.c1 + 1),
     0,
   );
-  if (
-    coveredRows >= (text.match(/<tr\b/gi)?.length ?? 0) &&
-    coveredCells >= (text.match(/<t[dh]\b/gi)?.length ?? 0)
-  )
-    return [];
   const wanted = chunkTableRows(text);
   if (!wanted.length) return [];
+  const wantedCells = wanted.reduce((sum, row) => sum + row.length, 0);
+  if (coveredRows >= wanted.length && coveredCells >= wantedCells) return [];
   const targets = new Map(wanted.map((row) => [rowKey(row), row]));
   const tables = sheets.map((data, sheet) => {
     const rows: SourceRow<ExcelRange>[] = [];

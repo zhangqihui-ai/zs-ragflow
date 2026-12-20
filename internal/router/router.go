@@ -298,6 +298,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 				documents.GET("", r.documentHandler.ListDocuments)
 				documents.GET("/artifact/:filename", r.documentHandler.GetDocumentArtifact)
 				documents.GET("/:id", r.documentHandler.GetDocumentByID)
+				documents.GET("/:id/parsed-markdown", r.documentHandler.GetDocumentParsedMarkdown)
 				documents.PUT("/:id", r.documentHandler.UpdateDocument)
 				documents.DELETE("/:id", r.documentHandler.DeleteDocument)
 				documents.POST("/ingest", r.documentHandler.Ingest)

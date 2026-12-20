@@ -629,6 +629,7 @@ func (c *ParserComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[st
 	// fields must live in Globals.
 	globals.PublishGlobals(ctx, out)
 	items, _ := out["json"].([]parser.DocItem)
+	persistParsedMarkdown(ctx, db, inputs, dispatched, items)
 	logParserOutput(dispatched, items)
 	pageSummary := ""
 	if pages := parserPageCount(dispatched.File); pages > 0 {
