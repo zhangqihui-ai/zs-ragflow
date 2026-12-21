@@ -297,6 +297,10 @@ const apiEndpoints = {
     `${restAPIv1}/datasets/${datasetId}/documents/${documentId}`,
   documentThumbnails: `${restAPIv1}/thumbnails`,
   getDocumentFile: `${restAPIv1}/documents`,
+  extractionTemplates: `${restAPIv1}/extraction/templates`,
+  extractionBatches: `${restAPIv1}/extraction/batches`,
+  documentExtract: (documentId: string) =>
+    `${restAPIv1}/documents/${documentId}/extract`,
   documentParsedMarkdown: (documentId: string) =>
     `${restAPIv1}/documents/${documentId}/parsed-markdown`,
   documentUpload: (datasetId: string) =>

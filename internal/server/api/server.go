@@ -110,6 +110,7 @@ func startServer(ctx context.Context, serverName string, arguments *bootstrap.Se
 	userService := service.NewUserService()
 	userTenantService := service.NewUserTenantService()
 	documentService := document.NewDocumentService()
+	go (document.ExtractionStore{DB: dao.DB}).Run(ctx, documentService)
 	datasetsService := dataset.NewDatasetService()
 	metadataService := service.NewMetadataService()
 	chunkService := chunk.NewChunkService()

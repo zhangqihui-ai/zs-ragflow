@@ -73,6 +73,7 @@ type documentServiceIface interface {
 	GetDocumentArtifact(ctx context.Context, filename string) (*document.ArtifactResponse, error)
 	GetDocumentPreview(ctx context.Context, docID string) (*document.DocumentPreview, error)
 	GetDocumentParsedMarkdown(ctx context.Context, docID string) (*entity.ParsedMarkdownDocument, error)
+	Extract(ctx context.Context, id string, req document.ExtractionRequest) (*document.ExtractionResult, error)
 	UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string, error)
 	UploadWebDocument(ctx context.Context, kb *entity.Knowledgebase, name, url string) (map[string]interface{}, common.ErrorCode, error)
 	UploadEmptyDocument(ctx context.Context, kb *entity.Knowledgebase, name string) (map[string]interface{}, common.ErrorCode, error)
@@ -2023,4 +2024,19 @@ func pythonJSONKindName(typeErr *json.UnmarshalTypeError) string {
 		return "dictionary"
 	}
 	return "value"
+}
+
+func (h *DocumentHandler) Extract(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
+	var req document.ExtractionRequest
+	if c.ShouldBindJSON(&req) != nil {
+		common.RespondError(c, common.CodeParamError, "抽取配置无效或过大")
+		return
+	}
+	result, err := h.documentService.Extract(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		common.RespondError(c, common.CodeDataError, err.Error())
+		return
+	}
+	common.RespondSuccess(c, result, "success")
 }

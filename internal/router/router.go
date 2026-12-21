@@ -292,6 +292,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 			}
 
 			// Document routes
+			handler.RegisterExtractionRoutes(v1)
 			documents := v1.Group("/documents")
 			{
 				documents.POST("/upload", r.documentHandler.UploadInfo)
@@ -299,6 +300,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 				documents.GET("/artifact/:filename", r.documentHandler.GetDocumentArtifact)
 				documents.GET("/:id", r.documentHandler.GetDocumentByID)
 				documents.GET("/:id/parsed-markdown", r.documentHandler.GetDocumentParsedMarkdown)
+				documents.POST("/:id/extract", r.documentHandler.Extract)
 				documents.PUT("/:id", r.documentHandler.UpdateDocument)
 				documents.DELETE("/:id", r.documentHandler.DeleteDocument)
 				documents.POST("/ingest", r.documentHandler.Ingest)

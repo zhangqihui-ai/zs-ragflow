@@ -690,3 +690,30 @@ export const getDocumentParsedMarkdown = (documentId: string) =>
   request.get(api.documentParsedMarkdown(documentId));
 
 export default kbService;
+
+export const extractDocument = (
+  id: string,
+  data: object,
+  signal: AbortSignal,
+) => request.post(api.documentExtract(id), { data, signal, timeout: 130000 });
+
+export const listExtractionTemplates = () =>
+  request.get(api.extractionTemplates);
+export const saveExtractionTemplate = (name: string, config: object) =>
+  request.post(api.extractionTemplates, { data: { name, config } });
+export const deleteExtractionTemplate = (id: string) =>
+  request.delete(api.extractionTemplates + '/' + encodeURIComponent(id));
+export const createExtractionBatch = (
+  kb_id: string,
+  doc_ids: string[],
+  config: object,
+) => request.post(api.extractionBatches, { data: { kb_id, doc_ids, config } });
+export const listExtractionBatches = (kb_id: string, page: number) =>
+  request.get(api.extractionBatches, { params: { kb_id, page } });
+export const getExtractionBatch = (id: string) =>
+  request.get(api.extractionBatches + '/' + encodeURIComponent(id));
+
+export const cancelExtractionBatch = (id: string) =>
+  request.post(
+    api.extractionBatches + '/' + encodeURIComponent(id) + '/cancel',
+  );

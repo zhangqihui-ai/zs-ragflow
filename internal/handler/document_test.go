@@ -2497,3 +2497,6 @@ func TestGetDocumentParsedMarkdown_StorageError(t *testing.T) {
 		t.Fatalf("expected generic error message, got %v", resp["message"])
 	}
 }
+func (f *fakeDocumentService) Extract(context.Context, string, document.ExtractionRequest) (*document.ExtractionResult, error) {
+	panic("unexpected extraction")
+}

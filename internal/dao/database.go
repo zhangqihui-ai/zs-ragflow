@@ -293,6 +293,9 @@ func autoMigrateModels() []interface{} {
 		&entity.TenantModel{},
 		&entity.TenantModelProvider{},
 		&entity.IngestionTask{},
+		&entity.ExtractionTemplate{},
+		&entity.ExtractionBatch{},
+		&entity.ExtractionItem{},
 		&entity.IngestionTaskLog{},
 		&entity.FileCommit{},
 		&entity.FileCommitItem{},
@@ -587,6 +590,9 @@ func isPostgresDuplicateObjectErr(err error) bool {
 func autoMigrateRuntimeModels(ctx context.Context, db *gorm.DB) error {
 	goRuntimeModels := []interface{}{
 		&entity.IngestionTask{},
+		&entity.ExtractionTemplate{},
+		&entity.ExtractionBatch{},
+		&entity.ExtractionItem{},
 		&entity.IngestionTaskLog{},
 		&entity.MemoryTask{},
 		&entity.KnowledgeCompileBacklog{},
