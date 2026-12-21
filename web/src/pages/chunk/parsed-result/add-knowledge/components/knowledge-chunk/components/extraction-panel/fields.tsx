@@ -30,6 +30,20 @@ export type Field = {
   children?: Field[];
 };
 export const emptyField = (): Field => ({ name: '', type: 'string' });
+// The editor starts with a few empty rows so the form is not sparse.
+export const DEFAULT_FIELD_ROWS = 3;
+export const defaultFields = (): Field[] =>
+  Array.from({ length: DEFAULT_FIELD_ROWS }, emptyField);
+// Untouched placeholder rows are ignored when extracting or saving.
+const blankField = (f: Field) =>
+  !f.name.trim() && !f.description?.trim() && !f.children?.length;
+export const filledFields = (rows: Field[]): Field[] =>
+  rows.filter((f) => !blankField(f));
+// Saved configs only hold filled rows, so pad them back up for display.
+export const padFields = (rows: Field[]): Field[] => [
+  ...rows,
+  ...Array.from({ length: Math.max(0, DEFAULT_FIELD_ROWS - rows.length) }, emptyField),
+];
 const complex = (type: Field['type']) => type === 'object' || type === 'array';
 
 // WeakMap preserves stable React keys across field edits without polluting
