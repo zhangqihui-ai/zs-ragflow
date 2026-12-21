@@ -226,6 +226,7 @@ type CheckpointStore interface {
 // interfaces so tests inject stubs; production wiring lives in
 // internal/ingestion/task (see PORT_PLAN.md §4 dependency injection seam).
 type Deps struct {
+	ResolvedChatID string
 	// Progress is the fraction budget allocated to this compilation template.
 	Progress      progress.Window
 	Chat          ChatInvoker

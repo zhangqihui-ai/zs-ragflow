@@ -37,10 +37,12 @@ export function ReparseConfirmDialog({
   visible,
   onOk,
   onCancel,
+  loading = false,
 }: {
   visible: boolean;
   onOk: () => void | Promise<void>;
   onCancel: () => void;
+  loading?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -50,6 +52,7 @@ export function ReparseConfirmDialog({
       content={{ title: t('knowledgeDetails.parserConfigReparseTip') }}
       okButtonText={t('common.yes')}
       cancelButtonText={t('common.no')}
+      loading={loading}
       onOk={onOk}
       onCancel={onCancel}
     ></ConfirmDeleteDialog>

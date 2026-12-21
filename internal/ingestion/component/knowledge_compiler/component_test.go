@@ -1556,3 +1556,43 @@ func TestMain(m *testing.M) {
 	common.SetGroupResolver(testGroupResolver)
 	os.Exit(m.Run())
 }
+
+type checkingChat struct {
+	t    *testing.T
+	want string
+}
+
+func (c checkingChat) Chat(ctx context.Context, req common.ChatRequest) (*common.ChatResponse, error) {
+	if req.LLMID != c.want {
+		c.t.Errorf("chat request used %q, want %q", req.LLMID, c.want)
+	}
+	return mockChat{}.Chat(ctx, req)
+}
+
+func TestCompilerFollowsDefaultAcrossRuns(t *testing.T) {
+	installVariantTemplateResolver(t, "structure")
+	node, err := NewKnowledgeCompilerComponent("Compiler", map[string]any{
+		"compilation_template_id": "tpl-structure", "llm_id": "__default__",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { common.SetDepsResolver(nil) })
+	for _, current := range []string{"model-A", "model-B"} {
+		resolved := false
+		common.SetDepsResolver(func(_ context.Context, tenantID, llmID, _ string) (common.Deps, error) {
+			if tenantID != "t1" || llmID != "" {
+				t.Fatalf("expected default lookup for t1, got %q, %q", tenantID, llmID)
+			}
+			resolved = true
+			return common.Deps{ResolvedChatID: current, Chat: checkingChat{t, current}, Embed: mockEmbedder{dim: 8}}, nil
+		})
+		_, err := node.Invoke(context.Background(), nil, map[string]any{
+			"chunks": []any{map[string]any{"id": "c1", "text": "Alpha is a Beta"}},
+			"doc_id": "d1", "tenant_id": "t1", "dataset_id": "ds1", "parser_config": graphParserConfig(),
+		})
+		if err != nil || !resolved {
+			t.Fatalf("run with %s: resolved=%v, err=%v", current, resolved, err)
+		}
+	}
+}

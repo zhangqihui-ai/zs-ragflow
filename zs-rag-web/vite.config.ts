@@ -1,4 +1,5 @@
 import { extractionWorkspace } from './extraction-plugin';
+import { pipelineModels } from './pipeline-model-plugin';
 import react from '@vitejs/plugin-react';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -831,6 +832,7 @@ export default defineConfig(({ mode }) => {
       workspaceLoading(),
       extractionWorkspace(root, original),
       datasetLanguageDefaults(),
+      pipelineModels(root, original),
       chatAssistantAvatar(),
       compilationWorkspace(),
       sharedFormControls(),

@@ -9,7 +9,6 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
-	"ragflow/internal/ingestion/knowledge_compile"
 	"ragflow/internal/permission"
 	permissionresponse "ragflow/internal/permission/response"
 	"ragflow/internal/service"
@@ -463,18 +462,11 @@ func (s *DocumentService) deleteDocEngineData(ctx context.Context, docID, tenant
 		}
 		return nil
 	}
-	// Notify the dataset-level post-processing consumer (§11) that this document's
-	// source + per-doc compiled chunks are gone. The consumer removes the
-	// dataset-scoped merged products and triggers incremental re-dedup. Best-
-	// effort, non-fatal: the synchronous deletion above already removed the
-	// source/per-doc chunks, so the consumer only owns merged-product cleanup.
-	// Bound the publish with a timeout so a stalled scheduler (MySQL/NATS) can
-	// never block the document delete, which already succeeded above.
-	pubCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	if err := knowledge_compile.PublishDeleted(pubCtx, tenantID, kbID, docID, variants, taskTypes); err != nil {
-		common.Warn(fmt.Sprintf("deleteDocEngineData: publish doc_deleted for %s failed: %v", docID, err))
-	}
+	// Notify the dataset-level post-processing consumer (§11) asynchronously
+	// that this document's source + per-doc compiled chunks are gone, so a busy
+	// consumer holding the per-dataset MySQL row lock cannot stall the HTTP
+	// delete response.
+	publishKnowledgeCompileDeletedAsync(tenantID, kbID, docID, variants, taskTypes)
 	if s.metadataSvc != nil {
 		if err := s.DeleteDocumentAllMetadata(ctx, docID); err != nil {
 			return err

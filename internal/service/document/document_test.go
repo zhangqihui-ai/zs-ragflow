@@ -85,9 +85,12 @@ func (r *recordingTaskPublisher) PublishTaskMessage(subject string, msg common.T
 }
 
 type fakeUploadStorage struct {
-	objects  map[string][]byte
-	afterPut func()
-	getCalls int
+	mu            sync.Mutex
+	objects       map[string][]byte
+	afterPut      func()
+	getCalls      int
+	objExistCalls int
+	removeCalls   int
 }
 
 func newFakeUploadStorage() *fakeUploadStorage {
@@ -98,13 +101,18 @@ func (f *fakeUploadStorage) Type() string                  { return "fake_upload
 func (f *fakeUploadStorage) Health(_ context.Context) bool { return true }
 func (f *fakeUploadStorage) key(bucket, fnm string) string { return bucket + "/" + fnm }
 func (f *fakeUploadStorage) Put(ctx context.Context, bucket, fnm string, binary []byte, tenantID ...string) error {
+	f.mu.Lock()
 	f.objects[f.key(bucket, fnm)] = append([]byte(nil), binary...)
-	if f.afterPut != nil {
-		f.afterPut()
+	afterPut := f.afterPut
+	f.mu.Unlock()
+	if afterPut != nil {
+		afterPut()
 	}
 	return nil
 }
 func (f *fakeUploadStorage) Get(ctx context.Context, bucket, fnm string, tenantID ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.getCalls++
 	v, ok := f.objects[f.key(bucket, fnm)]
 	if !ok {
@@ -124,10 +132,16 @@ func (e *imageOwnershipEngine) Search(_ context.Context, req *types.SearchReques
 	return e.result, nil
 }
 func (f *fakeUploadStorage) Remove(ctx context.Context, bucket, fnm string, tenantID ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removeCalls++
 	delete(f.objects, f.key(bucket, fnm))
 	return nil
 }
 func (f *fakeUploadStorage) ObjExist(ctx context.Context, bucket, fnm string, tenantID ...string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.objExistCalls++
 	_, ok := f.objects[f.key(bucket, fnm)]
 	return ok
 }
@@ -279,6 +293,7 @@ type failingDeleteDocEngine struct {
 
 type generatedCleanupDocEngine struct {
 	fakeChatDocEngine
+	searchCalls      int
 	deleteCalls      int
 	generatedDeleted bool
 	generatedCond    map[string]interface{}
@@ -289,6 +304,7 @@ func (e *generatedCleanupDocEngine) ChunkStoreExists(context.Context, string, st
 }
 
 func (e *generatedCleanupDocEngine) Search(_ context.Context, req *types.SearchRequest) (*types.SearchResult, error) {
+	e.searchCalls++
 	if req.Offset > 0 {
 		return &types.SearchResult{Chunks: nil, Total: 1}, nil
 	}
@@ -3668,8 +3684,75 @@ func TestClearDocumentParseResultsDeletesSourceChunkImages(t *testing.T) {
 	if err := svc.clearDocumentParseResults(t.Context(), doc, "tenant-1", taskTerminalMessageSuperseded); err != nil {
 		t.Fatalf("clearDocumentParseResults failed: %v", err)
 	}
+	if imageStore.objExistCalls != 0 {
+		t.Fatalf("ObjExist calls = %d, want 0 (cleanup should remove without existence probes)", imageStore.objExistCalls)
+	}
+	if imageStore.removeCalls != 1 {
+		t.Fatalf("Remove calls = %d, want 1", imageStore.removeCalls)
+	}
 	if imageStore.ObjExist(t.Context(), "kb-1", "image-001") {
 		t.Fatal("source chunk image still exists after cleanup")
+	}
+}
+
+type batchRemovingFakeStorage struct {
+	*fakeUploadStorage
+	batchCalls int
+	batchKeys  []string
+}
+
+func (b *batchRemovingFakeStorage) RemoveObjects(ctx context.Context, bucket string, keys []string) error {
+	b.batchCalls++
+	b.batchKeys = append(b.batchKeys, keys...)
+	for _, k := range keys {
+		_ = b.fakeUploadStorage.Remove(ctx, bucket, k)
+	}
+	return nil
+}
+
+func TestClearDocumentParseResultsSingleScanAndSkipsStorageForTextChunks(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	insertTestKB(t, "kb-1", "tenant-1", 0, 0, 0)
+	insertTestDoc(t, "doc-1", "kb-1", 0, 0)
+
+	store := newFakeUploadStorage()
+	factory := storage.GetStorageFactory()
+	previousStore := factory.GetStorage()
+	factory.SetStorage(store)
+	t.Cleanup(func() { factory.SetStorage(previousStore) })
+
+	// rerunDeleteDocEngine returns text-only chunks (no img_id) plus a compiled wiki row.
+	engine := &rerunDeleteDocEngine{}
+	svc := testDocumentService(t)
+	svc.docEngine = engine
+	doc, err := svc.documentDAO.GetByID(t.Context(), db, "doc-1")
+	if err != nil {
+		t.Fatalf("load document: %v", err)
+	}
+
+	if err := svc.clearDocumentParseResults(t.Context(), doc, "tenant-1", taskTerminalMessageSuperseded); err != nil {
+		t.Fatalf("clearDocumentParseResults failed: %v", err)
+	}
+	if store.objExistCalls != 0 || store.removeCalls != 0 {
+		t.Fatalf("text-only chunks touched object storage: objExist=%d remove=%d, want 0/0", store.objExistCalls, store.removeCalls)
+	}
+
+	// Verify BatchRemover and single-pass ES scan when images are present.
+	batchStore := &batchRemovingFakeStorage{fakeUploadStorage: newFakeUploadStorage()}
+	_ = batchStore.Put(t.Context(), "kb-1", "image-001", []byte("png"))
+	factory.SetStorage(batchStore)
+
+	genEngine := &generatedCleanupDocEngine{}
+	svc.docEngine = genEngine
+	if err := svc.clearDocumentParseResults(t.Context(), doc, "tenant-1", taskTerminalMessageSuperseded); err != nil {
+		t.Fatalf("clearDocumentParseResults with batch storage failed: %v", err)
+	}
+	if genEngine.searchCalls != 1 {
+		t.Fatalf("Search calls = %d, want 1 (single-pass scan)", genEngine.searchCalls)
+	}
+	if batchStore.batchCalls != 1 || !reflect.DeepEqual(batchStore.batchKeys, []string{"image-001"}) {
+		t.Fatalf("RemoveObjects calls=%d keys=%v, want 1/[image-001]", batchStore.batchCalls, batchStore.batchKeys)
 	}
 }
 
@@ -4204,15 +4287,12 @@ func TestChunkImageStorageKeyHandlesHyphenatedDatasetID(t *testing.T) {
 	}
 }
 
-func TestChunkImageStorageKeyFallsBackToChunkID(t *testing.T) {
+func TestChunkImageStorageKeyRequiresImgID(t *testing.T) {
 	key, ok := chunkImageStorageKey("kb-1", map[string]interface{}{
-		"_id": "chunk-fallback",
+		"_id": "chunk-without-image",
 	})
-	if !ok {
-		t.Fatal("expected fallback storage key")
-	}
-	if key != "chunk-fallback" {
-		t.Fatalf("key = %q, want %q", key, "chunk-fallback")
+	if ok || key != "" {
+		t.Fatalf("chunk without img_id returned (%q, %v), want (\"\", false)", key, ok)
 	}
 }
 

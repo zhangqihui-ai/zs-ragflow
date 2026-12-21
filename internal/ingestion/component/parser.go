@@ -179,6 +179,7 @@ func NewParserComponent(params map[string]any) (runtime.Component, error) {
 			if !ok {
 				return nil, errors.New("parser: vlm.llm_id must be a string")
 			}
+			vision.modelID = schema.ModelRef(vision.modelID)
 		}
 		if rawPrompt, exists := vlm["system_prompt"]; exists {
 			vision.systemPrompt, ok = rawPrompt.(string)

@@ -152,13 +152,20 @@ func (s *DocumentService) deleteSourceChunks(ctx context.Context, tenantID, data
 	// parent rows so old hash(mom) rows are removed with their children before
 	// new document-scoped rows are written.
 	ids, err := s.loadSourceChunkIDs(ctx, indexName, datasetID, documentID, true)
-	if err != nil || len(ids) == 0 {
+	if err != nil {
 		return err
+	}
+	return s.deleteSourceChunkIDs(ctx, indexName, datasetID, ids)
+}
+
+func (s *DocumentService) deleteSourceChunkIDs(ctx context.Context, indexName, datasetID string, ids []string) error {
+	if s.docEngine == nil || len(ids) == 0 {
+		return nil
 	}
 	for start := 0; start < len(ids); start += sourceChunkAvailabilityBatchSize {
 		end := min(start+sourceChunkAvailabilityBatchSize, len(ids))
 		batchCtx, cancel := context.WithTimeout(ctx, cleanupBatchTimeout)
-		_, err = s.docEngine.DeleteChunks(batchCtx, map[string]any{
+		_, err := s.docEngine.DeleteChunks(batchCtx, map[string]any{
 			"id":    ids[start:end],
 			"kb_id": datasetID,
 		}, indexName, datasetID)

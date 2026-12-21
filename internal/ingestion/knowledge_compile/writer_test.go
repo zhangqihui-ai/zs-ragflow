@@ -547,3 +547,51 @@ func TestProductFromChunkMapRejectsDirtyKwd(t *testing.T) {
 		t.Errorf("clean wiki_page row should satisfy VariantWiki query")
 	}
 }
+
+func TestStripMergedSourcesBatchesIdenticalUpdates(t *testing.T) {
+	eng := &fakeEngine{
+		searchChunks: []map[string]interface{}{
+			{"id": "p1", "source_doc_ids": []string{"d1", "d2"}},
+			{"id": "p2", "source_doc_ids": []string{"d1", "d2"}},
+			{"id": "p3", "source_doc_ids": []string{"d1", "d3"}},
+			{"id": "p4", "source_doc_ids": []string{"d1"}},
+		},
+	}
+	w := engineWriter{eng: eng}
+	if err := w.StripMergedSources(context.Background(), "t1", "kb1", []string{"d1"}); err != nil {
+		t.Fatalf("StripMergedSources: %v", err)
+	}
+	// p1 & p2 share remaining ["d2"] -> batched into 1 UpdateChunks call;
+	// p3 has remaining ["d3"] -> 1 UpdateChunks call; total = 2 instead of 3.
+	if len(eng.updateConds) != 2 {
+		t.Fatalf("UpdateChunks calls = %d, want 2 (batched by remaining source_doc_ids); conds=%v", len(eng.updateConds), eng.updateConds)
+	}
+	sawBatchedD2 := false
+	sawSingleD3 := false
+	for i := range eng.updateConds {
+		gotVals, _ := eng.updateValues[i]["source_doc_ids"].([]string)
+		if len(gotVals) == 1 && gotVals[0] == "d2" {
+			ids, ok := eng.updateConds[i]["id"].([]string)
+			if !ok || len(ids) != 2 || ids[0] != "p1" || ids[1] != "p2" {
+				t.Fatalf("d2 group id cond = %#v, want []string{p1, p2}", eng.updateConds[i]["id"])
+			}
+			sawBatchedD2 = true
+		}
+		if len(gotVals) == 1 && gotVals[0] == "d3" {
+			if eng.updateConds[i]["id"] != "p3" {
+				t.Fatalf("d3 group id cond = %#v, want p3", eng.updateConds[i]["id"])
+			}
+			sawSingleD3 = true
+		}
+	}
+	if !sawBatchedD2 || !sawSingleD3 {
+		t.Fatalf("missing expected update groups: sawBatchedD2=%v sawSingleD3=%v", sawBatchedD2, sawSingleD3)
+	}
+	if len(eng.deleteConds) != 1 {
+		t.Fatalf("DeleteChunks calls = %d, want 1", len(eng.deleteConds))
+	}
+	delIDs, ok := eng.deleteConds[0]["id"].([]string)
+	if !ok || len(delIDs) != 1 || delIDs[0] != "p4" {
+		t.Fatalf("DeleteChunks ids = %#v, want [p4]", eng.deleteConds[0]["id"])
+	}
+}

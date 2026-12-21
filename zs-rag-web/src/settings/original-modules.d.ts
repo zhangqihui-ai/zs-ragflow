@@ -361,3 +361,10 @@ declare module '@/components/ui/input' {
     import('react').InputHTMLAttributes<HTMLInputElement>
   >;
 }
+
+declare module '@/hooks/use-llm-request' {
+  export function useFetchDefaultModels(): {
+    data: { model_type: string; model_name: string; enable: boolean }[];
+    loading: boolean;
+  };
+}

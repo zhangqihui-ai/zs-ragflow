@@ -1092,9 +1092,19 @@ func (w engineWriter) StripMergedSources(ctx context.Context, tenant, kb string,
 		delSet[d] = true
 	}
 
-	const batchSize = 2000
-	var toDeleteIDs []string
-	var jobs []CompilerJob
+	const (
+		batchSize       = 2000
+		updateBatchSize = 1000
+	)
+	type sourceUpdateGroup struct {
+		kept []string
+		ids  []string
+	}
+	var (
+		toDeleteIDs []string
+		groupOrder  []string
+		groups      = make(map[string]*sourceUpdateGroup)
+	)
 	offset := 0
 	for {
 		res, err := eng.Search(ctx, &types.SearchRequest{
@@ -1140,27 +1150,53 @@ func (w engineWriter) StripMergedSources(ctx context.Context, tenant, kb string,
 				toDeleteIDs = append(toDeleteIDs, id)
 				continue
 			}
-			keptCopy := append([]string(nil), kept...)
-			idCopy := id
-			jobs = append(jobs, func() error {
-				return eng.UpdateChunks(ctx, map[string]interface{}{"id": idCopy},
-					map[string]interface{}{"source_doc_ids": keptCopy}, baseName, kb)
-			})
+			groupKey := strings.Join(kept, "\x00")
+			group, exists := groups[groupKey]
+			if !exists {
+				group = &sourceUpdateGroup{kept: append([]string(nil), kept...)}
+				groups[groupKey] = group
+				groupOrder = append(groupOrder, groupKey)
+			}
+			group.ids = append(group.ids, id)
 		}
 		if len(res.Chunks) < batchSize {
 			break
 		}
 		offset += batchSize
 	}
+
+	// Group rows sharing identical remaining source_doc_ids into batched
+	// UpdateChunks calls so StripMergedSources holds the per-dataset write lock
+	// for milliseconds instead of issuing one ES refresh per merged product.
+	var jobs []CompilerJob
+	for _, groupKey := range groupOrder {
+		group := groups[groupKey]
+		keptCopy := group.kept
+		for start := 0; start < len(group.ids); start += updateBatchSize {
+			end := min(start+updateBatchSize, len(group.ids))
+			batchIDs := append([]string(nil), group.ids[start:end]...)
+			var idCond any = batchIDs
+			if len(batchIDs) == 1 {
+				idCond = batchIDs[0]
+			}
+			jobs = append(jobs, func() error {
+				return eng.UpdateChunks(ctx, map[string]interface{}{"id": idCond},
+					map[string]interface{}{"source_doc_ids": keptCopy}, baseName, kb)
+			})
+		}
+	}
 	if err := runCompilerJobs(ctx, jobs); err != nil {
 		return err
 	}
 	if len(toDeleteIDs) > 0 {
-		if _, err := eng.DeleteChunks(ctx, map[string]interface{}{
-			"id":    toDeleteIDs,
-			"kb_id": kb,
-		}, baseName, kb); err != nil {
-			return err
+		for start := 0; start < len(toDeleteIDs); start += updateBatchSize {
+			end := min(start+updateBatchSize, len(toDeleteIDs))
+			if _, err := eng.DeleteChunks(ctx, map[string]interface{}{
+				"id":    toDeleteIDs[start:end],
+				"kb_id": kb,
+			}, baseName, kb); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
