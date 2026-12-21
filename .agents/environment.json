@@ -1,0 +1,3 @@
+{
+  "install": "set -euo pipefail; sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; mkdir -p web/node_modules zs-rag-web/node_modules; bash docker/dev/prepare.sh; docker compose -f docker-compose-dev.yml up --build -d; if ! docker compose -f docker-compose-dev.yml exec -T backend git config --global --get-all safe.directory 2>/dev/null | grep -qxF '/ragflow'; then docker compose -f docker-compose-dev.yml exec -T backend git config --global --add safe.directory /ragflow; docker compose -f docker-compose-dev.yml restart backend; fi"
+}
