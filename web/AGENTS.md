@@ -6,8 +6,8 @@ This file guides coding agents and development tools working with the RAGFlow fr
 
 根目录 `AGENTS.md` 中的用户硬性要求同样适用于本目录及其全部子目录：
 
-- **使用 `docker-compose-dev.yml` 开发环境，必须保留源码挂载和热加载。** 前端使用容器内的 Vite HMR，后端保留自动编译和重启，不得改用生产部署或本机单独启动服务作为二次开发方式。启动命令为 `docker compose -f docker-compose-dev.yml up --build -d`；准备步骤见 `docker/dev/README.md`。
-- **采用 Paperclip 风格，以 9223 的新版前端为基准。** 复用 `zs-rag-web/` 的主题、组件样式与排版。共享组件使用语义颜色和共享字体，让嵌入页面继承新版前端的背景、边框、按钮和选中态。创建按钮优先复用 `src/components/create-button.tsx`。页面级样式沿用现有浅色与深色主题。
+- **使用 `docker-compose-dev.yml` 开发环境，必须保留源码挂载和热加载。** 前端只运行 9223 端口的新版前端（`zs-rag-web/`，服务名 `frontend-new`）并保留容器内 Vite HMR，**原版 9222（`web/`）不再启动**；后端保留自动编译和重启，不得改用生产部署或本机单独启动服务作为二次开发方式。启动命令为 `docker compose -f docker-compose-dev.yml up --build -d`；准备步骤见 `docker/dev/README.md`。
+- **所有前端新开发与页面修改统一在 `zs-rag-web/`（9223）目录进行，采用 Paperclip 风格。** 沿用 `zs-rag-web/` 的主题、表单样式（`zs-rag-web/src/form-controls.css`）、组件样式与排版；`web/` 仅保留为只读共享组件参考/复用来源（如 `src/components/create-button.tsx`），不再在 `web/` 下新增业务页面。共享组件使用语义颜色和共享字体，沿用现有浅色与深色主题。
 
 以上两条是本项目视觉和开发方式的最高优先级约束，适用于后续所有需求和所有开发工具，不因旧页面或旧示例而放宽。
 

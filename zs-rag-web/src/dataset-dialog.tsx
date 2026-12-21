@@ -15,6 +15,7 @@ import { readSession } from "./session";
 export type DatasetAction =
   | { kind: "create" }
   | { kind: "edit"; dataset: DatasetRow; canChangePermission: boolean }
+  | { kind: "permissions"; dataset: DatasetRow }
   | { kind: "delete"; dataset: DatasetRow };
 export type ParserCatalog = {
   builtins: BuiltinParser[];
@@ -52,7 +53,7 @@ export function DatasetDialog({
   onError,
   modelsHref,
 }: {
-  action: DatasetAction;
+  action: Exclude<DatasetAction, { kind: "permissions" }>;
   token: string;
   catalog: ParserCatalog | null;
   close: () => void;

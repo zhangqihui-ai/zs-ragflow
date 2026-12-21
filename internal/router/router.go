@@ -225,7 +225,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 
 	// Protected routes
 	authorized := engine.Group("")
-	authorized.Use(r.authHandler.AuthMiddleware(), handler.WorkspaceAccess)
+	authorized.Use(r.authHandler.AuthMiddleware(), handler.WorkspaceAccess, handler.RequestAuditMiddleware())
 	RegisterEEProtectedRouter(authorized, r)
 	RegisterEEAuthRouter(authorized, r)
 	{
@@ -278,6 +278,17 @@ func (r *Router) Setup(engine *gin.Engine) {
 				tenants.PATCH("/:tenant_id/departments/assignment", r.tenantHandler.AssignWorkspaceDepartment)
 				tenants.PATCH("/:tenant_id/departments/:department_id", r.tenantHandler.RenameWorkspaceDepartment)
 				tenants.DELETE("/:tenant_id/departments/:department_id", r.tenantHandler.DeleteWorkspaceDepartment)
+				tenants.GET("/:tenant_id/grants", r.tenantHandler.ListResourceGrants)
+				tenants.PUT("/:tenant_id/grants", r.tenantHandler.UpsertResourceGrants)
+				tenants.DELETE("/:tenant_id/grants/:grant_id", r.tenantHandler.DeleteResourceGrant)
+				tenants.POST("/:tenant_id/grants/transfer-owner", r.tenantHandler.TransferResourceOwner)
+				tenants.GET("/:tenant_id/roles", r.tenantHandler.ListTenantRoles)
+				tenants.POST("/:tenant_id/roles", r.tenantHandler.CreateTenantRole)
+				tenants.PATCH("/:tenant_id/roles/:role_id", r.tenantHandler.UpdateTenantRole)
+				tenants.DELETE("/:tenant_id/roles/:role_id", r.tenantHandler.DeleteTenantRole)
+				tenants.GET("/:tenant_id/audit/permissions", r.tenantHandler.ListPermissionAuditLogs)
+				tenants.GET("/:tenant_id/audit/requests", r.tenantHandler.ListRequestAuditLogs)
+				tenants.GET("/:tenant_id/audit/export", r.tenantHandler.ExportAuditLogs)
 				tenants.POST("/:tenant_id/users", r.tenantHandler.AddTenantMember)
 				tenants.DELETE("/:tenant_id/users", r.tenantHandler.RemoveTenantMember)
 			}

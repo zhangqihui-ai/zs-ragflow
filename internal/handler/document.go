@@ -1272,7 +1272,8 @@ func (h *DocumentHandler) DownloadDocument(c *gin.Context) {
 		common.RespondError(c, common.CodeNotFound, "Resource not found")
 		return
 	}
-	if err := service.CheckDocumentAccess(ctx, doc.ID, doc.KbID, permission.OperationRead); err != nil {
+	// Read-only / Viewer permissions are forbidden from downloading raw source documents.
+	if err := service.CheckDocumentAccess(ctx, doc.ID, doc.KbID, permission.OperationUpdate); err != nil {
 		respondPermissionError(c, err, true)
 		return
 	}

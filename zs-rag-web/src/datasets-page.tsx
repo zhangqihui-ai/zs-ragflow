@@ -4,6 +4,7 @@ import datasetIcon from "../../web/src/assets/svg/home-icon/datasets-bri.svg";
 import datasetIconDark from "../../web/src/assets/svg/home-icon/datasets.svg";
 import { accountName, type AccountProfile } from "./account-avatar";
 import { DatasetDialog, type DatasetAction, type ParserCatalog } from "./dataset-dialog";
+import { ResourceAclDialog } from "./resource-acl-dialog";
 import {
   builtinParsers,
   listDatasets,
@@ -497,7 +498,15 @@ export function DatasetsPage({
           )}
         </footer>
       )}
-      {!readOnly && action && (
+      {!readOnly && action && action.kind === "permissions" && (
+        <ResourceAclDialog
+          resourceKind="dataset"
+          resourceId={action.dataset.id}
+          resourceName={action.dataset.name}
+          onClose={close}
+        />
+      )}
+      {!readOnly && action && action.kind !== "permissions" && (
         <DatasetDialog
           action={action}
           catalog={catalog}

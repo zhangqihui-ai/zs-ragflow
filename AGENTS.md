@@ -14,9 +14,9 @@ Use this file as the local operating guide for the current codebase. Prefer the 
    docker compose -f docker-compose-dev.yml up --build -d
    ```
    前后端必须挂载本机源码，保留前端 Vite HMR，以及 Go 后端源码变化后的自动编译和重启。开发验证以该环境为准，不得用生产部署或另起本机前后端服务替代该开发方式。准备依赖、端口和日志命令见 `docker/dev/README.md`。
-2. **UI 统一采用 Paperclip 风格，以 9223 的新版前端为基准。** 新增或修改的页面沿用 `zs-rag-web/` 现有的布局、浅色与深色主题、字体层级、间距、圆角和组件样式。页面背景、按钮、菜单和选中态复用共享主题令牌，例如 `--surface`、`--border`、`--nav-active-text` 和 `--creation-primary`。创建入口优先复用 `web/src/components/create-button.tsx`。状态和图表使用相应的辅助色。Paperclip 参考见 `zs-rag-web/reference/paperclip/README.md`。
+2. **前端开发统一在 9223 端口的 `zs-rag-web/` 目录进行，不再启动原版 9222（`web/`）。** UI 统一采用 Paperclip 风格，以 9223 的新版前端为基准。后续所有新增与修改的前端页面均在 `zs-rag-web/` 下开发（容器服务 `frontend-new`），沿用其布局、浅色与深色主题、字体层级、间距、圆角、表单样式（`zs-rag-web/src/form-controls.css`）和组件样式；页面背景、按钮、菜单和选中态复用共享主题令牌，例如 `--surface`、`--border`、`--nav-active-text` 和 `--creation-primary`。原版 `web/` 不再启动也不再新增页面功能（仅按需只读复用已有共享组件，如 `web/src/components/create-button.tsx`）。状态和图表使用相应的辅助色。Paperclip 参考见 `zs-rag-web/reference/paperclip/README.md`。
 
-修改部署配置或 UI 前先核对以上两条。交付时确认源码热加载有效，页面与 9223 新版前端的布局和主题一致。前端工作还必须遵守 `web/AGENTS.md`。
+修改部署配置或 UI 前先核对以上两条。交付时确认源码热加载有效，页面与 9223 新版前端的布局和主题一致。前端编码规范还必须遵守 `zs-rag-web/AGENTS.md` 与 `web/AGENTS.md`。
 
 ## Core Stance
 - Treat legacy code as liability, not as a compatibility target.
@@ -28,7 +28,7 @@ Use this file as the local operating guide for the current codebase. Prefer the 
 
 ## Current stack
 - Backend: Go implements the API, admin, ingestor, and syncer modes in `cmd/ragflow_server.go`; the CLI runs from `cmd/ragflow-cli.go`. The Docker entrypoint starts the Go services according to its command-line flags, and the frontend development server uses fixed Go backend proxy routes. The Python API, admin, and workers are still present pending removal.
-- Frontend: React + TypeScript + Vite in `web/`. When working under `web/`, read and follow `web/AGENTS.md` for frontend conventions.
+- Frontend: React + TypeScript + Vite，主力开发目录为 9223 端口的新版前端 `zs-rag-web/`（不再启动原版 9222 的 `web/`）。前端开发需遵守 `zs-rag-web/AGENTS.md` 与 `web/AGENTS.md` 中的通用编码规范。
 - The Go module contains the server, ingestion, parsing, agent runtime, CLI, and supporting services.
 - Runtime services commonly include MySQL/PostgreSQL, Kvrocks, NATS JetStream, MinIO, ClickHouse, and Elasticsearch/Infinity/OpenSearch depending on configuration.
 ## Go-only target
@@ -148,9 +148,9 @@ Rules:
 二次开发时，以下构建、测试和前端工具命令应在已启动的开发容器中执行。例如：
 ```bash
 docker compose -f docker-compose-dev.yml exec -T backend bash build.sh --test ./internal/handler/...
-docker compose -f docker-compose-dev.yml exec -T frontend npm run type-check
+docker compose -f docker-compose-dev.yml exec -T frontend-new npm run type-check
 ```
-前后端开发服务由 Compose 和热加载脚本管理，不要在宿主机或容器中额外启动第二套开发服务。
+前后端开发服务由 Compose 和热加载脚本管理，不要在宿主机或容器中额外启动第二套开发服务，也不再启动原版 9222 前端（`web/`）。
 
 ### Go backend
 ```bash

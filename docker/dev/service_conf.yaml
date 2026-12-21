@@ -31,6 +31,12 @@ kvrocks:
 nats:
   host: nats
   port: 4222
+clickhouse:
+  host: clickhouse
+  port: 9000
+  user: ragflow
+  password: infini_rag_flow
+  database: ragflow
 ingestor:
   mq_type: nats
   concurrent_workers: 4

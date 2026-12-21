@@ -18,9 +18,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
+	"ragflow/internal/audit"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/engine"
@@ -28,9 +32,8 @@ import (
 	"ragflow/internal/permission"
 	permissionresponse "ragflow/internal/permission/response"
 	"ragflow/internal/service/billing"
-	"strings"
-	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -98,6 +101,52 @@ func tenantRoleErrorCode(err error) common.ErrorCode {
 }
 
 func recordTenantPermissionChange(ctx context.Context, tx *gorm.DB, tenantID, eventType, targetType, targetID, resourceType, resourceID, actionType string, beforePermission, afterPermission int32, beforeData, afterData interface{}) error {
+	if client := audit.Default(); client != nil {
+		actorID := permission.UserIDFromContext(ctx)
+		var actorEmail string
+		if actorID != "" && tx != nil {
+			var u entity.User
+			if err := tx.Select("email").Where("id = ?", actorID).Limit(1).Find(&u).Error; err == nil {
+				actorEmail = u.Email
+			}
+		}
+		beforeBytes, _ := json.Marshal(beforeData)
+		afterBytes, _ := json.Marshal(afterData)
+		category := "tenant"
+		switch {
+		case strings.HasPrefix(eventType, "resource."):
+			category = "resource_grant"
+		case strings.HasPrefix(eventType, "tenant.role."):
+			category = "role"
+		case strings.HasPrefix(eventType, "department."):
+			category = "department"
+		case strings.HasPrefix(eventType, "tenant.member.") || strings.HasPrefix(eventType, "tenant.invitation."):
+			category = "member"
+		}
+		ev := audit.PermissionAuditEvent{
+			TenantID:         tenantID,
+			EventType:        eventType,
+			Category:         category,
+			ActorUserID:      actorID,
+			ActorEmail:       actorEmail,
+			TargetType:       targetType,
+			TargetID:         targetID,
+			ResourceKind:     resourceType,
+			ResourceID:       resourceID,
+			ActionType:       actionType,
+			BeforePermission: beforePermission,
+			AfterPermission:  afterPermission,
+			BeforeJSON:       string(beforeBytes),
+			AfterJSON:        string(afterBytes),
+		}
+		go func(event audit.PermissionAuditEvent) {
+			wCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := client.WritePermissionEvent(wCtx, event); err != nil {
+				common.Warn("failed to write permission audit event to ClickHouse", zap.String("event_type", event.EventType), zap.Error(err))
+			}
+		}(ev)
+	}
 	return recordTenantPermissionChangeEE(ctx, tx, tenantID, eventType, targetType, targetID, resourceType, resourceID, actionType, beforePermission, afterPermission, beforeData, afterData)
 }
 
@@ -285,8 +334,9 @@ const (
 // TenantMemberResponse is one entry in the member list response.
 type TenantMemberResponse struct {
 	JoinedAt        *int64  `json:"joined_at,omitempty"`
-	IsSelf          bool    `json:"is_self,omitempty"`
-	DepartmentID    *string `json:"department_id"`
+	IsSelf          bool     `json:"is_self,omitempty"`
+	DepartmentID    *string  `json:"department_id"`
+	DepartmentIDs   []string `json:"department_ids,omitempty"`
 	ID              string  `json:"id"`
 	UserID          string  `json:"user_id"`
 	Role            string  `json:"role"`
@@ -487,9 +537,6 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 	}
 	self := userID == targetUserID
 	if !self {
-		if recipientID != "" {
-			return common.CodeBadRequest, errors.New("只有成员主动退出时，才能转交自己的个人知识库。")
-		}
 		if _, _, err := tenantMemberPermission(ctx, dao.DB.WithContext(ctx), tenantID, entity.TenantPermissionManageMembers); err != nil {
 			return tenantRoleErrorCode(err), err
 		}
@@ -528,23 +575,31 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 			}
 		}
 
+		var transferred int64
 		if shared && !self {
 			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
 				return err
 			}
 			if oldStatus == entity.TenantMembershipStatusJoined {
-				var count int64
-				if err := privateWorkspaceDatasets(tx, tenantID, targetUserID).Count(&count).Error; err != nil {
-					return err
-				}
-				if count > 0 {
-					return common.NewCodedError(common.CodeConflict, "该成员仍有个人知识库，请通知本人主动退出并转交知识库。")
+				if recipientID != "" {
+					var err error
+					transferred, err = transferPrivateDatasets(ctx, tx, tenantID, targetUserID, recipientID)
+					if err != nil {
+						return err
+					}
+				} else {
+					var count int64
+					if err := privateWorkspaceDatasets(tx, tenantID, targetUserID).Count(&count).Error; err != nil {
+						return err
+					}
+					if count > 0 {
+						return common.NewCodedError(common.CodeConflict, "该成员仍有个人知识库，请指定空间内的资产接收人后再移出。")
+					}
 				}
 			}
 		}
 		newStatus := entity.TenantMembershipStatusRemoved
 		eventType, actionType := "tenant.member.removed", "remove"
-		var transferred int64
 		if self {
 			switch oldStatus {
 			case entity.TenantMembershipStatusInvited:
@@ -577,6 +632,12 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", membership.ID).
 			Updates(map[string]interface{}{"role": "", "status": newStatus, "workspace_department_id": nil}).Error; err != nil {
 			return fmt.Errorf("update Tenant membership status: %w", err)
+		}
+		if tx.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+			if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, targetUserID).
+				Delete(&entity.WorkspaceDepartmentMember{}).Error; err != nil {
+				return fmt.Errorf("clear department memberships: %w", err)
+			}
 		}
 		after := map[string]interface{}{
 			"user_id": membership.UserID, "role": "",
@@ -637,6 +698,18 @@ func (s *TenantService) AcceptInvite(ctx context.Context, tenantID string) (comm
 		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", membership.ID).
 			Updates(map[string]interface{}{"role": role.value, "status": status, "joined_at": time.Now().UnixMilli()}).Error; err != nil {
 			return fmt.Errorf("accept Tenant invitation: %w", err)
+		}
+		if membership.WorkspaceDepartmentID != nil && *membership.WorkspaceDepartmentID != "" && tx.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+			link := entity.WorkspaceDepartmentMember{
+				ID:           common.GenerateToken(),
+				TenantID:     tenantID,
+				DepartmentID: *membership.WorkspaceDepartmentID,
+				UserID:       userID,
+				IsPrimary:    true,
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&link).Error; err != nil {
+				return fmt.Errorf("link invited department membership: %w", err)
+			}
 		}
 		before := map[string]interface{}{"user_id": userID, "role": membership.Role, "status": tenantMembershipStatus(membership.Status)}
 		after := map[string]interface{}{"user_id": userID, "role": role.value, "status": status}

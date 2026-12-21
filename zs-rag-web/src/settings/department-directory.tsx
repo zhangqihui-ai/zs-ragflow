@@ -8,14 +8,26 @@ export type Department = {
   id: string;
   name: string;
   parent_id: string | null;
+  kind?: "department" | "project";
+  path?: string;
+  depth?: number;
   description: string;
   member_count: number;
 };
 type Person = { user_id: string; nickname: string; email: string; department_id: string | null };
 
 export function departmentPath(items: Department[], item: Department) {
-  const parent = item.parent_id && items.find((p) => p.id === item.parent_id);
-  return parent ? parent.name + " / " + item.name : item.name;
+  const names: string[] = [item.name];
+  const seen = new Set<string>([item.id]);
+  let parentId = item.parent_id;
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = items.find((p) => p.id === parentId);
+    if (!parent) break;
+    names.unshift(parent.name);
+    parentId = parent.parent_id;
+  }
+  return names.join(" / ");
 }
 
 export function DepartmentDirectory({
@@ -43,18 +55,35 @@ export function DepartmentDirectory({
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const search = query.trim().toLowerCase();
   const matches = (item: Department) => item.name.toLowerCase().includes(search);
-  const rows = items
-    .filter((item) => !item.parent_id)
-    .flatMap((parent) => {
-      const children = items.filter((item) => item.parent_id === parent.id);
-      const visible = matches(parent) ? children : children.filter(matches);
-      if (!matches(parent) && !visible.length) return [];
-      const expanded = !!search || !collapsed.includes(parent.id);
-      return [
-        { item: parent, expandable: children.length > 0, expanded },
-        ...(expanded ? visible.map((item) => ({ item, expandable: false, expanded: false })) : []),
-      ];
-    });
+  const childrenByParent = new Map<string, Department[]>();
+  for (const item of items) {
+    const key = item.parent_id ?? "";
+    const list = childrenByParent.get(key) ?? [];
+    list.push(item);
+    childrenByParent.set(key, list);
+  }
+  const subtreeMatches = (item: Department): boolean => {
+    if (matches(item)) return true;
+    const kids = childrenByParent.get(item.id) ?? [];
+    return kids.some(subtreeMatches);
+  };
+  type TreeRow = { item: Department; depth: number; expandable: boolean; expanded: boolean };
+  const rows: TreeRow[] = [];
+  const walk = (parentId: string, depth: number, forceShow: boolean) => {
+    const list = childrenByParent.get(parentId) ?? [];
+    for (const item of list) {
+      const show = forceShow || !search || subtreeMatches(item);
+      if (!show) continue;
+      const kids = childrenByParent.get(item.id) ?? [];
+      const expandable = kids.length > 0;
+      const expanded = !!search || !collapsed.includes(item.id);
+      rows.push({ item, depth, expandable, expanded });
+      if (expandable && expanded) {
+        walk(item.id, depth + 1, forceShow || matches(item));
+      }
+    }
+  };
+  walk("", 1, false);
 
   return (
     <>
@@ -78,13 +107,12 @@ export function DepartmentDirectory({
             </tr>
           </thead>
           <tbody className="divide-y divide-border-default">
-            {rows.map(({ item, expandable, expanded }) => (
+            {rows.map(({ item, depth, expandable, expanded }) => (
               <tr key={item.id}>
                 <th className="px-4 py-3" scope="row">
                   <div
-                    className={
-                      "flex items-center " + (item.parent_id ? "pl-14" : expandable ? "" : "pl-7")
-                    }
+                    className="flex items-center"
+                    style={{ paddingLeft: `${(depth - 1) * 24 + (expandable ? 0 : 22)}px` }}
                   >
                     {expandable && (
                       <button
@@ -104,8 +132,15 @@ export function DepartmentDirectory({
                       </button>
                     )}
                     <div className="min-w-0">
-                      <div className="truncate" title={item.name}>
-                        {item.name}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="truncate" title={item.name}>
+                          {item.name}
+                        </span>
+                        {item.kind === "project" && (
+                          <span className="shrink-0 rounded border border-border-default bg-bg-card px-1.5 py-0.5 text-xs font-normal text-text-secondary">
+                            项目组
+                          </span>
+                        )}
                       </div>
                       {item.description && (
                         <div
@@ -130,7 +165,7 @@ export function DepartmentDirectory({
                 {manage && (
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1">
-                      {!item.parent_id && (
+                      {(item.depth ?? depth) < 8 && (
                         <button
                           className="workspace-row-action"
                           aria-label="创建子部门"

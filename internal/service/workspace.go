@@ -122,6 +122,17 @@ func (s *TenantService) SetWorkspaceStorageQuota(ctx context.Context, tenantID s
 	if quotaBytes <= 0 {
 		return common.NewCodedError(common.CodeBadRequest, "存储配额必须大于 0。")
 	}
+	userID := permission.UserIDFromContext(ctx)
+	if userID == "" {
+		return permission.ErrUnauthenticated
+	}
+	user, err := dao.NewUserDAO().GetByID(ctx, dao.DB, userID)
+	if err != nil {
+		return err
+	}
+	if user.IsSuperuser == nil || !*user.IsSuperuser {
+		return common.NewCodedError(common.CodeForbidden, "仅平台超级管理员可调整空间存储配额。")
+	}
 	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, []string{entity.WorkspaceEnterprise, entity.WorkspacePersonal}, func(tx *gorm.DB) error {
 		return dao.NewTenantDAO().Update(ctx, tx, tenantID, map[string]interface{}{"storage_quota_bytes": quotaBytes})
 	})
@@ -214,9 +225,44 @@ func transferPrivateDatasets(ctx context.Context, tx *gorm.DB, tenantID, userID,
 		return 0, err
 	}
 
+	var kbIDs []string
+	if err := privateWorkspaceDatasets(tx, tenantID, userID).Pluck("id", &kbIDs).Error; err != nil {
+		return 0, err
+	}
+	if len(kbIDs) == 0 {
+		return 0, nil
+	}
 	result := privateWorkspaceDatasets(tx, tenantID, userID).
 		Updates(map[string]interface{}{"created_by": recipientID, "user_id": recipientID})
-	return result.RowsAffected, result.Error
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if tx.Migrator().HasTable(&entity.ResourceGrant{}) {
+		if err := tx.Where("tenant_id = ? AND resource_kind = ? AND resource_id IN ? AND subject_type = ? AND subject_id = ?",
+			tenantID, string(permission.ResourceKindDataset), kbIDs, entity.GrantSubjectUser, userID).
+			Delete(&entity.ResourceGrant{}).Error; err != nil {
+			return 0, err
+		}
+		for _, kbID := range kbIDs {
+			grant := entity.ResourceGrant{
+				ID:             common.GenerateToken(),
+				TenantID:       tenantID,
+				ResourceKind:   string(permission.ResourceKindDataset),
+				ResourceID:     kbID,
+				SubjectType:    entity.GrantSubjectUser,
+				SubjectID:      recipientID,
+				PermissionMask: permission.ResourcePermissionOwner,
+				GrantedBy:      permission.UserIDFromContext(ctx),
+			}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "resource_kind"}, {Name: "resource_id"}, {Name: "subject_type"}, {Name: "subject_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"permission_mask", "granted_by"}),
+			}).Create(&grant).Error; err != nil {
+				return 0, err
+			}
+		}
+	}
+	return result.RowsAffected, nil
 }
 
 // SetWorkspaceMemberRole changes an active member's role or transfers ownership.

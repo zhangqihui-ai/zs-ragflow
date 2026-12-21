@@ -281,13 +281,43 @@ func (dao *UserTenantDAO) ListWorkspaceMembers(ctx context.Context, db *gorm.DB,
 	if role != "" {
 		query = query.Where("user_tenant.role = ?", role)
 	}
+	hasDeptMembers := db.Migrator().HasTable(&entity.WorkspaceDepartmentMember{})
 	switch departmentID {
 	case "":
 	case "unassigned":
-		query = query.Where("user_tenant.workspace_department_id IS NULL")
+		if hasDeptMembers {
+			assigned := db.WithContext(ctx).Model(&entity.WorkspaceDepartmentMember{}).
+				Select("user_id").
+				Where("tenant_id = ?", tenantID)
+			query = query.Where("(user_tenant.workspace_department_id IS NULL OR user_tenant.workspace_department_id = '') AND user_tenant.user_id NOT IN (?)", assigned)
+		} else {
+			query = query.Where("user_tenant.workspace_department_id IS NULL")
+		}
 	default:
-		children := db.WithContext(ctx).Model(&entity.WorkspaceDepartment{}).Select("id").Where("tenant_id = ? AND parent_id = ?", tenantID, departmentID)
-		query = query.Where("(user_tenant.workspace_department_id = ? OR user_tenant.workspace_department_id IN (?))", departmentID, children)
+		var dept entity.WorkspaceDepartment
+		if err := db.WithContext(ctx).Select("id", "path").
+			Where("tenant_id = ? AND id = ?", tenantID, departmentID).
+			Limit(1).Find(&dept).Error; err != nil {
+			return nil, 0, err
+		}
+		var subtree *gorm.DB
+		if dept.Path != "" {
+			subtree = db.WithContext(ctx).Model(&entity.WorkspaceDepartment{}).
+				Select("id").
+				Where("tenant_id = ? AND (id = ? OR path LIKE ?)", tenantID, departmentID, dept.Path+"%")
+		} else {
+			subtree = db.WithContext(ctx).Model(&entity.WorkspaceDepartment{}).
+				Select("id").
+				Where("tenant_id = ? AND (id = ? OR parent_id = ?)", tenantID, departmentID, departmentID)
+		}
+		if hasDeptMembers {
+			inSubtree := db.WithContext(ctx).Model(&entity.WorkspaceDepartmentMember{}).
+				Select("user_id").
+				Where("tenant_id = ? AND department_id IN (?)", tenantID, subtree)
+			query = query.Where("(user_tenant.user_id IN (?) OR user_tenant.workspace_department_id IN (?))", inSubtree, subtree)
+		} else {
+			query = query.Where("user_tenant.workspace_department_id IN (?)", subtree)
+		}
 	}
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {

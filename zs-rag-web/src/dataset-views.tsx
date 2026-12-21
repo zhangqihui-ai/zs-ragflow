@@ -92,6 +92,17 @@ function DatasetActions({
             className="nav-link"
             onClick={(event) => {
               event.currentTarget.closest("details")?.removeAttribute("open");
+              onAction({ kind: "permissions", dataset });
+            }}
+          >
+            权限设置
+          </button>
+        )}
+        {canManage && (
+          <button
+            className="nav-link"
+            onClick={(event) => {
+              event.currentTarget.closest("details")?.removeAttribute("open");
               onAction({ kind: "delete", dataset });
             }}
           >

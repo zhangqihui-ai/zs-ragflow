@@ -36,11 +36,12 @@ type membershipResult struct {
 }
 
 type evaluation struct {
-	source      Source
-	memberships map[string]membershipResult
-	resources   map[ResourceRef]Resource
-	resourceErr map[ResourceRef]error
-	workspaces  map[string]workspaceState
+	source       Source
+	memberships  map[string]membershipResult
+	resources    map[ResourceRef]Resource
+	resourceErr  map[ResourceRef]error
+	workspaces   map[string]workspaceState
+	subjectDepts map[string][]string
 }
 
 func newPolicy(source Source) policy {
@@ -170,6 +171,11 @@ func (p *communityPolicy) Scope(ctx context.Context, query ScopeQuery) (Scope, e
 }
 
 func (p *communityPolicy) QueryScope(ctx context.Context, query ScopeQuery) (QueryScope, bool, error) {
+	if query.Kind == ResourceKindDataset && query.Parent.ID == "" && query.Parent.Kind == "" && query.Entry == nil {
+		if scope, ok, err := p.enterpriseDatasetQueryScope(ctx, query); ok || err != nil {
+			return scope, ok, err
+		}
+	}
 	if WorkspaceTeamFromContext(ctx) != "" && workspaceResource(query.Kind) {
 		return QueryScope{}, false, nil
 	}

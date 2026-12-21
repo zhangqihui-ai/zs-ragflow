@@ -33,6 +33,9 @@ import (
 
 type WorkspaceDepartmentItem struct {
 	ParentID    *string `json:"parent_id"`
+	Kind        string  `json:"kind"`
+	Path        string  `json:"path"`
+	Depth       int     `json:"depth"`
 	Description string  `json:"description"`
 	ID          string  `json:"id" gorm:"column:id"`
 	Name        string  `json:"name" gorm:"column:name"`
@@ -50,31 +53,136 @@ func (s *TenantService) ListWorkspaceDepartments(ctx context.Context, tenantID s
 	}
 	result := &WorkspaceDepartments{Departments: []WorkspaceDepartmentItem{}}
 	db := dao.DB.WithContext(ctx)
-	if err := db.Model(&entity.WorkspaceDepartment{}).
-		Select("workspace_department.id, workspace_department.name, workspace_department.parent_id, workspace_department.description, COUNT(user_tenant.id) AS member_count").
-		Joins("LEFT JOIN user_tenant ON user_tenant.workspace_department_id = workspace_department.id AND user_tenant.tenant_id = workspace_department.tenant_id AND user_tenant.status = ?", entity.TenantMembershipStatusJoined).
-		Where("workspace_department.tenant_id = ?", tenantID).
-		Group("workspace_department.id, workspace_department.name, workspace_department.parent_id, workspace_department.description").
-		Order("workspace_department.name, workspace_department.id").Scan(&result.Departments).Error; err != nil {
+
+	var departments []entity.WorkspaceDepartment
+	if err := db.Where("tenant_id = ?", tenantID).
+		Order("depth, name, id").
+		Find(&departments).Error; err != nil {
 		return nil, err
 	}
-	childCounts := make(map[string]int64)
-	for _, department := range result.Departments {
-		if department.ParentID != nil {
-			childCounts[*department.ParentID] += department.MemberCount
+
+	// Build unique member sets per department, then aggregate up ancestor paths
+	// so members belonging to multiple sibling sub-departments are never double-counted.
+	directMembers := make(map[string]map[string]struct{}, len(departments))
+	addDirect := func(deptID, userID string) {
+		if deptID == "" || userID == "" {
+			return
+		}
+		set, ok := directMembers[deptID]
+		if !ok {
+			set = make(map[string]struct{})
+			directMembers[deptID] = set
+		}
+		set[userID] = struct{}{}
+	}
+
+	if db.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+		var rows []struct {
+			DepartmentID string `gorm:"column:department_id"`
+			UserID       string `gorm:"column:user_id"`
+		}
+		if err := db.Table("workspace_department_member").
+			Select("workspace_department_member.department_id, workspace_department_member.user_id").
+			Joins("JOIN user_tenant ON user_tenant.tenant_id = workspace_department_member.tenant_id AND user_tenant.user_id = workspace_department_member.user_id AND user_tenant.status = ?", entity.TenantMembershipStatusJoined).
+			Where("workspace_department_member.tenant_id = ?", tenantID).
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			addDirect(r.DepartmentID, r.UserID)
 		}
 	}
-	for i := range result.Departments {
-		result.Departments[i].MemberCount += childCounts[result.Departments[i].ID]
+	// Also include legacy single-column links in case any row hasn't been backfilled yet.
+	var legacyRows []struct {
+		DepartmentID string `gorm:"column:workspace_department_id"`
+		UserID       string `gorm:"column:user_id"`
 	}
-	err := db.Model(&entity.UserTenant{}).Where("tenant_id = ? AND status = ?", tenantID, entity.TenantMembershipStatusJoined).
+	if err := db.Model(&entity.UserTenant{}).
+		Select("workspace_department_id, user_id").
+		Where("tenant_id = ? AND status = ? AND workspace_department_id IS NOT NULL AND workspace_department_id <> ''", tenantID, entity.TenantMembershipStatusJoined).
+		Scan(&legacyRows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range legacyRows {
+		addDirect(r.DepartmentID, r.UserID)
+	}
+
+	aggMembers := make(map[string]map[string]struct{}, len(departments))
+	for _, dept := range departments {
+		users := directMembers[dept.ID]
+		if len(users) == 0 {
+			continue
+		}
+		ancestors := departmentPathIDs(dept.Path, dept.ID)
+		for _, ancID := range ancestors {
+			set, ok := aggMembers[ancID]
+			if !ok {
+				set = make(map[string]struct{})
+				aggMembers[ancID] = set
+			}
+			for uid := range users {
+				set[uid] = struct{}{}
+			}
+		}
+	}
+
+	result.Departments = make([]WorkspaceDepartmentItem, 0, len(departments))
+	for _, dept := range departments {
+		kind := dept.Kind
+		if kind == "" {
+			kind = entity.DepartmentKindDepartment
+		}
+		depth := dept.Depth
+		if depth <= 0 {
+			depth = 1
+		}
+		path := dept.Path
+		if path == "" {
+			path = "/" + dept.ID + "/"
+		}
+		result.Departments = append(result.Departments, WorkspaceDepartmentItem{
+			ID:          dept.ID,
+			Name:        dept.Name,
+			ParentID:    dept.ParentID,
+			Kind:        kind,
+			Path:        path,
+			Depth:       depth,
+			Description: dept.Description,
+			MemberCount: int64(len(aggMembers[dept.ID])),
+		})
+	}
+
+	err := db.Model(&entity.UserTenant{}).
+		Where("tenant_id = ? AND status = ?", tenantID, entity.TenantMembershipStatusJoined).
 		Count(&result.MemberCount).Error
 	return result, err
+}
+
+func departmentPathIDs(path, fallbackID string) []string {
+	trimmed := strings.Trim(path, "/")
+	if trimmed == "" {
+		if fallbackID == "" {
+			return nil
+		}
+		return []string{fallbackID}
+	}
+	parts := strings.Split(trimmed, "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 && fallbackID != "" {
+		return []string{fallbackID}
+	}
+	return out
 }
 
 type DepartmentInput struct {
 	Name        string  `json:"name" binding:"required"`
 	ParentID    *string `json:"parent_id"`
+	Kind        *string `json:"kind"`
 	Description *string `json:"description"`
 }
 
@@ -83,17 +191,51 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 	if err := common.ValidateNameRunes(name, common.TenantNameLimit); err != nil {
 		return nil, common.NewCodedError(common.CodeBadRequest, err.Error())
 	}
-	department := &entity.WorkspaceDepartment{TenantID: tenantID, Name: name, NameKey: strings.ToLower(name)}
+	department := &entity.WorkspaceDepartment{
+		TenantID: tenantID,
+		Name:     name,
+		NameKey:  strings.ToLower(name),
+		Kind:     entity.DepartmentKindDepartment,
+		Depth:    1,
+	}
 	err := withManagedWorkspace(ctx, tenantID, permission.TenantAdmin, func(tx *gorm.DB) error {
+		var current entity.WorkspaceDepartment
+		var oldPath string
+		var oldDepth int
 		if departmentID != "" {
-			var current entity.WorkspaceDepartment
 			if err := tx.Where("tenant_id = ? AND id = ?", tenantID, departmentID).Take(&current).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return permission.ErrResourceNotFound
 				}
 				return err
 			}
-			department.Description, department.ParentID = current.Description, current.ParentID
+			department.Description = current.Description
+			department.ParentID = current.ParentID
+			department.Kind = current.Kind
+			if department.Kind == "" {
+				department.Kind = entity.DepartmentKindDepartment
+			}
+			oldPath = current.Path
+			if oldPath == "" {
+				oldPath = "/" + current.ID + "/"
+			}
+			oldDepth = current.Depth
+			if oldDepth <= 0 {
+				oldDepth = 1
+			}
+			department.Path = oldPath
+			department.Depth = oldDepth
+		}
+
+		if input.Kind != nil {
+			kind := strings.TrimSpace(*input.Kind)
+			if kind == "" {
+				kind = entity.DepartmentKindDepartment
+			}
+			if kind != entity.DepartmentKindDepartment && kind != entity.DepartmentKindProject {
+				return common.NewCodedError(common.CodeBadRequest, "组织类型仅支持 department 或 project")
+			}
+			department.Kind = kind
 		}
 		if input.Description != nil {
 			department.Description = strings.TrimSpace(*input.Description)
@@ -101,24 +243,47 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 				return common.NewCodedError(common.CodeBadRequest, "部门描述最多 512 个字符")
 			}
 		}
+
+		parentChanged := false
+		var parentDept *entity.WorkspaceDepartment
 		if input.ParentID != nil {
+			newParentID := strings.TrimSpace(*input.ParentID)
+			oldParentID := ""
+			if current.ParentID != nil {
+				oldParentID = *current.ParentID
+			}
+			if departmentID == "" || newParentID != oldParentID {
+				parentChanged = true
+			}
 			department.ParentID = nil
-			if parent := strings.TrimSpace(*input.ParentID); parent != "" {
-				var parents int64
-				if err := tx.Model(&entity.WorkspaceDepartment{}).Where("tenant_id = ? AND id = ? AND parent_id IS NULL", tenantID, parent).Count(&parents).Error; err != nil {
+			if newParentID != "" {
+				if newParentID == departmentID {
+					return common.NewCodedError(common.CodeBadRequest, "不能将部门移动到自身下")
+				}
+				var parent entity.WorkspaceDepartment
+				if err := tx.Where("tenant_id = ? AND id = ?", tenantID, newParentID).Take(&parent).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return common.NewCodedError(common.CodeBadRequest, "请选择本空间内的上级部门")
+					}
 					return err
 				}
-				if parents != 1 || parent == departmentID {
-					return common.NewCodedError(common.CodeBadRequest, "请选择本空间内的其他一级部门")
+				if parent.Path == "" {
+					parent.Path = "/" + parent.ID + "/"
 				}
-				if departmentID != "" {
-					if err := requireNoSubdepartments(tx, tenantID, departmentID); err != nil {
-						return err
-					}
+				if parent.Depth <= 0 {
+					parent.Depth = 1
 				}
-				department.ParentID = &parent
+				if departmentID != "" && strings.HasPrefix(parent.Path, oldPath) {
+					return common.NewCodedError(common.CodeBadRequest, "不能将部门移动到其子部门下")
+				}
+				if parent.Depth >= entity.MaxWorkspaceDepartmentDepth {
+					return common.NewCodedError(common.CodeBadRequest, "组织层级最多支持 8 级")
+				}
+				parentDept = &parent
+				department.ParentID = &newParentID
 			}
 		}
+
 		var existing int64
 		if err := tx.Model(&entity.WorkspaceDepartment{}).
 			Where("tenant_id = ? AND name_key = ? AND id <> ?", tenantID, department.NameKey, departmentID).
@@ -128,13 +293,70 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 		if existing > 0 {
 			return common.NewCodedError(common.CodeConflict, "该团队空间已存在同名部门")
 		}
+
 		if departmentID == "" {
 			department.ID = common.GenerateToken()
+			if parentDept != nil {
+				department.Path = parentDept.Path + department.ID + "/"
+				department.Depth = parentDept.Depth + 1
+			} else {
+				department.Path = "/" + department.ID + "/"
+				department.Depth = 1
+			}
 			return tx.Create(department).Error
 		}
+
 		department.ID = departmentID
-		return tx.Model(department).Where("tenant_id = ?", tenantID).
-			Updates(map[string]interface{}{"name": name, "name_key": department.NameKey, "description": department.Description, "parent_id": department.ParentID}).Error
+		newPath := oldPath
+		newDepth := oldDepth
+		if parentChanged {
+			if parentDept != nil {
+				newPath = parentDept.Path + department.ID + "/"
+				newDepth = parentDept.Depth + 1
+			} else {
+				newPath = "/" + department.ID + "/"
+				newDepth = 1
+			}
+			// Verify moving this subtree does not exceed MaxWorkspaceDepartmentDepth.
+			var descendants []entity.WorkspaceDepartment
+			if err := tx.Where("tenant_id = ? AND path LIKE ? AND id <> ?", tenantID, oldPath+"%", department.ID).
+				Find(&descendants).Error; err != nil {
+				return err
+			}
+			depthDelta := newDepth - oldDepth
+			for _, desc := range descendants {
+				descDepth := desc.Depth
+				if descDepth <= 0 {
+					descDepth = oldDepth + 1
+				}
+				if descDepth+depthDelta > entity.MaxWorkspaceDepartmentDepth {
+					return common.NewCodedError(common.CodeBadRequest, "移动后子部门层级将超过最大限制（8 级）")
+				}
+			}
+			for _, desc := range descendants {
+				updatedPath := newPath + strings.TrimPrefix(desc.Path, oldPath)
+				updatedDepth := desc.Depth + depthDelta
+				if err := tx.Model(&entity.WorkspaceDepartment{}).
+					Where("tenant_id = ? AND id = ?", tenantID, desc.ID).
+					Updates(map[string]interface{}{"path": updatedPath, "depth": updatedDepth}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		department.Path = newPath
+		department.Depth = newDepth
+
+		return tx.Model(&entity.WorkspaceDepartment{}).
+			Where("tenant_id = ? AND id = ?", tenantID, department.ID).
+			Updates(map[string]interface{}{
+				"name":        name,
+				"name_key":    department.NameKey,
+				"kind":        department.Kind,
+				"description": department.Description,
+				"parent_id":   department.ParentID,
+				"path":        department.Path,
+				"depth":       department.Depth,
+			}).Error
 	})
 	if dao.IsDuplicateKeyErr(err) {
 		return nil, common.NewCodedError(common.CodeConflict, "该团队空间已存在同名部门")
@@ -160,6 +382,22 @@ func (s *TenantService) DeleteWorkspaceDepartment(ctx context.Context, tenantID,
 		}
 		if err := requireNoSubdepartments(tx, tenantID, departmentID); err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+			var activeCount int64
+			if err := tx.Table("workspace_department_member").
+				Joins("JOIN user_tenant ON user_tenant.tenant_id = workspace_department_member.tenant_id AND user_tenant.user_id = workspace_department_member.user_id AND user_tenant.status = ?", entity.TenantMembershipStatusJoined).
+				Where("workspace_department_member.tenant_id = ? AND workspace_department_member.department_id = ?", tenantID, departmentID).
+				Count(&activeCount).Error; err != nil {
+				return err
+			}
+			if activeCount > 0 {
+				return common.NewCodedError(common.CodeConflict, "请先转移该部门的成员")
+			}
+			if err := tx.Where("tenant_id = ? AND department_id = ?", tenantID, departmentID).
+				Delete(&entity.WorkspaceDepartmentMember{}).Error; err != nil {
+				return err
+			}
 		}
 		var linked []entity.UserTenant
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status").Where("tenant_id = ? AND workspace_department_id = ?", tenantID, departmentID).Find(&linked).Error; err != nil {
@@ -202,7 +440,7 @@ func (s *TenantService) AssignWorkspaceDepartment(ctx context.Context, tenantID 
 			}
 		}
 		var memberships []entity.UserTenant
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "user_id", "workspace_department_id").
 			Where("tenant_id = ? AND user_id IN ? AND status = ?", tenantID, userIDs, entity.TenantMembershipStatusJoined).
 			Order("id").Find(&memberships).Error; err != nil {
 			return err
@@ -210,19 +448,88 @@ func (s *TenantService) AssignWorkspaceDepartment(ctx context.Context, tenantID 
 		if len(memberships) != len(unique) {
 			return common.NewCodedError(common.CodeConflict, "只能分配当前团队的正式成员")
 		}
-		if len(removeIDs) > 0 {
-			result := tx.Model(&entity.UserTenant{}).Where("tenant_id = ? AND user_id IN ? AND workspace_department_id = ?", tenantID, removeIDs, *departmentID).Update("workspace_department_id", nil)
-			if result.Error != nil {
-				return result.Error
+		membershipByUser := make(map[string]entity.UserTenant, len(memberships))
+		for _, m := range memberships {
+			membershipByUser[m.UserID] = m
+		}
+
+		hasJoinTable := tx.Migrator().HasTable(&entity.WorkspaceDepartmentMember{})
+
+		if departmentID == nil {
+			// Clear all department memberships for addIDs.
+			if hasJoinTable {
+				if err := tx.Where("tenant_id = ? AND user_id IN ?", tenantID, addIDs).
+					Delete(&entity.WorkspaceDepartmentMember{}).Error; err != nil {
+					return err
+				}
 			}
-			if result.RowsAffected != int64(len(removeIDs)) {
-				return common.NewCodedError(common.CodeConflict, "成员所属部门已变化，请刷新重试")
+			return tx.Model(&entity.UserTenant{}).
+				Where("tenant_id = ? AND user_id IN ?", tenantID, addIDs).
+				Update("workspace_department_id", nil).Error
+		}
+
+		if len(removeIDs) > 0 {
+			for _, uid := range removeIDs {
+				var removed int64
+				if hasJoinTable {
+					res := tx.Where("tenant_id = ? AND department_id = ? AND user_id = ?", tenantID, *departmentID, uid).
+						Delete(&entity.WorkspaceDepartmentMember{})
+					if res.Error != nil {
+						return res.Error
+					}
+					removed += res.RowsAffected
+				}
+				m := membershipByUser[uid]
+				legacyMatch := m.WorkspaceDepartmentID != nil && *m.WorkspaceDepartmentID == *departmentID
+				if removed == 0 && !legacyMatch {
+					return common.NewCodedError(common.CodeConflict, "成员所属部门已变化，请刷新重试")
+				}
+				if legacyMatch {
+					var nextDept *string
+					if hasJoinTable {
+						var remaining entity.WorkspaceDepartmentMember
+						if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, uid).
+							Order("is_primary DESC, id ASC").Limit(1).Find(&remaining).Error; err != nil {
+							return err
+						}
+						if remaining.DepartmentID != "" {
+							nextDept = &remaining.DepartmentID
+						}
+					}
+					if err := tx.Model(&entity.UserTenant{}).Where("id = ?", m.ID).
+						Update("workspace_department_id", nextDept).Error; err != nil {
+						return err
+					}
+				}
 			}
 		}
+
 		if len(addIDs) == 0 {
 			return nil
 		}
-		return tx.Model(&entity.UserTenant{}).Where("tenant_id = ? AND user_id IN ?", tenantID, addIDs).Update("workspace_department_id", departmentID).Error
+
+		for _, uid := range addIDs {
+			m := membershipByUser[uid]
+			if hasJoinTable {
+				link := entity.WorkspaceDepartmentMember{
+					ID:           common.GenerateToken(),
+					TenantID:     tenantID,
+					DepartmentID: *departmentID,
+					UserID:       uid,
+					IsPrimary:    m.WorkspaceDepartmentID == nil || *m.WorkspaceDepartmentID == "",
+				}
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&link).Error; err != nil {
+					return err
+				}
+			}
+			if m.WorkspaceDepartmentID == nil || *m.WorkspaceDepartmentID == "" {
+				if err := tx.Model(&entity.UserTenant{}).Where("id = ?", m.ID).
+					Update("workspace_department_id", *departmentID).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 }
 
@@ -287,10 +594,39 @@ func (s *TenantService) ListWorkspaceMembers(ctx context.Context, tenantID strin
 	if err != nil {
 		return nil, 0, err
 	}
+
+	userIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		userIDs = append(userIDs, row.UserID)
+	}
+	deptIDsByUser := make(map[string][]string, len(userIDs))
+	if len(userIDs) > 0 && dao.DB.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+		var links []entity.WorkspaceDepartmentMember
+		if err := dao.DB.WithContext(ctx).
+			Select("user_id", "department_id").
+			Where("tenant_id = ? AND user_id IN ?", tenantID, userIDs).
+			Order("is_primary DESC, department_id ASC").
+			Find(&links).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, l := range links {
+			deptIDsByUser[l.UserID] = append(deptIDsByUser[l.UserID], l.DepartmentID)
+		}
+	}
+
 	members := make([]*TenantMemberResponse, 0, len(rows))
 	for _, row := range rows {
 		member := tenantMemberFromRow(row)
 		member.IsSelf = row.UserID == permission.UserIDFromContext(ctx)
+		if ids := deptIDsByUser[row.UserID]; len(ids) > 0 {
+			member.DepartmentIDs = ids
+			if member.DepartmentID == nil {
+				primary := ids[0]
+				member.DepartmentID = &primary
+			}
+		} else if member.DepartmentID != nil && *member.DepartmentID != "" {
+			member.DepartmentIDs = []string{*member.DepartmentID}
+		}
 		members = append(members, member)
 	}
 	return members, total, nil

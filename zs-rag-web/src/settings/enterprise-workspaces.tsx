@@ -25,6 +25,8 @@ import {
   departmentPath,
   type Department,
 } from "./department-directory";
+import { WorkspaceAuditPanel } from "./workspace-audit-panel";
+import { WorkspaceRolesPanel } from "./workspace-roles-panel";
 import { FormDialog } from "../form-dialog";
 import { api, apiEnvelope, readSession } from "../session";
 import {
@@ -52,7 +54,9 @@ const SelectStyle =
 const TeamTabs = [
   { id: "teams", label: "团队空间" },
   { id: "members", label: "成员" },
-  { id: "departments", label: "部门" },
+  { id: "departments", label: "组织与项目组" },
+  { id: "roles", label: "角色权限" },
+  { id: "audit", label: "审计日志" },
 ] as const;
 const InputDialogs = {
   createTeam: { title: "创建团队空间", field: "团队空间名称", submit: "创建" },
@@ -494,6 +498,7 @@ export default function EnterpriseWorkspaces() {
           await workspaceRequest(teamPath + "/departments" + suffix, editing ? "PATCH" : "POST", {
             name,
             description,
+            kind: String(data.get("kind") || "department"),
             parent_id: data.get("parent") ?? "",
           });
           break;
@@ -631,26 +636,28 @@ export default function EnterpriseWorkspaces() {
         )}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-default">
           <nav className="flex gap-4" aria-label="团队空间视图">
-            {TeamTabs.filter(({ id }) => id !== "departments" || hasDepartments).map(
-              ({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => showTab(id)}
-                  aria-current={tab === id ? "page" : undefined}
-                  disabled={busy || (id !== "teams" && !current)}
-                  className={
-                    tab === id
-                      ? "border-b-2 border-nav-active-text px-3 py-2 font-medium text-nav-active-text"
-                      : "px-3 py-2 text-text-secondary disabled:opacity-50"
-                  }
-                >
-                  {label}
-                </button>
-              ),
-            )}
+            {TeamTabs.filter(({ id }) => {
+              if (id === "departments" || id === "roles") return hasDepartments;
+              if (id === "audit") return hasDepartments && canManage;
+              return true;
+            }).map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => showTab(id)}
+                aria-current={tab === id ? "page" : undefined}
+                disabled={busy || (id !== "teams" && !current)}
+                className={
+                  tab === id
+                    ? "border-b-2 border-nav-active-text px-3 py-2 font-medium text-nav-active-text"
+                    : "px-3 py-2 text-text-secondary disabled:opacity-50"
+                }
+              >
+                {label}
+              </button>
+            ))}
           </nav>
-          {(tab === "teams" || canManage) && (
+          {(tab === "teams" || (canManage && (tab === "members" || tab === "departments"))) && (
             <CreateButton
               type="button"
               value={
@@ -860,7 +867,22 @@ export default function EnterpriseWorkspaces() {
             {(form.kind === "createDepartment" || form.kind === "renameDepartment") && (
               <>
                 <label>
-                  上级部门
+                  组织类型
+                  <select
+                    name="kind"
+                    defaultValue={
+                      form.kind === "renameDepartment"
+                        ? form.department.kind || "department"
+                        : "department"
+                    }
+                    disabled={busy}
+                  >
+                    <option value="department">部门（层级组织）</option>
+                    <option value="project">项目组（跨部门协作）</option>
+                  </select>
+                </label>
+                <label>
+                  上级部门（最多 8 级）
                   <select
                     name="parent"
                     defaultValue={
@@ -868,22 +890,24 @@ export default function EnterpriseWorkspaces() {
                         ? form.department.parent_id || ""
                         : form.parentID || ""
                     }
-                    disabled={
-                      busy ||
-                      (form.kind === "renameDepartment" &&
-                        departments.some((item) => item.parent_id === form.department.id))
-                    }
+                    disabled={busy}
                   >
                     <option value="">无（一级部门）</option>
                     {departments
                       .filter(
                         (item) =>
-                          !item.parent_id &&
-                          (form.kind !== "renameDepartment" || item.id !== form.department.id),
+                          (item.depth ?? 1) < 8 &&
+                          (form.kind !== "renameDepartment" ||
+                            (item.id !== form.department.id &&
+                              !(
+                                form.department.path &&
+                                item.path &&
+                                item.path.startsWith(form.department.path)
+                              ))),
                       )
                       .map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.name}
+                          {departmentPath(departments, item)}
                         </option>
                       ))}
                   </select>
@@ -1433,6 +1457,16 @@ export default function EnterpriseWorkspaces() {
             }}
           />
         )}
+
+        {current && tab === "roles" && (
+          <WorkspaceRolesPanel
+            teamPath={teamPath}
+            canManage={canManage}
+            isOwner={current.role === "owner"}
+          />
+        )}
+
+        {current && tab === "audit" && canManage && <WorkspaceAuditPanel teamPath={teamPath} />}
       </div>
     </section>
   );

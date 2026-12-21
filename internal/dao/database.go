@@ -248,6 +248,10 @@ func autoMigrateModels() []interface{} {
 		&entity.User{},
 		&entity.Tenant{},
 		&entity.WorkspaceDepartment{},
+		&entity.WorkspaceDepartmentMember{},
+		&entity.TenantRole{},
+		&entity.TenantRolePermission{},
+		&entity.ResourceGrant{},
 		&entity.UserTenant{},
 		&entity.File{},
 		&entity.File2Document{},
@@ -428,6 +432,9 @@ func InitDB(ctx context.Context, migrateDB bool) error {
 		}
 		if err = migratePermissions(ctx, DB); err != nil {
 			return fmt.Errorf("failed to migrate permissions: %w", err)
+		}
+		if err = migrateEnterprisePermissions(ctx, DB); err != nil {
+			return fmt.Errorf("failed to migrate enterprise permissions: %w", err)
 		}
 		if err = migrateTenantDefaultModels(ctx, DB); err != nil {
 			return fmt.Errorf("failed to migrate tenant default models: %w", err)

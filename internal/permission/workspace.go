@@ -84,6 +84,43 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		return Access{}, ErrMembershipNotFound
 	}
 	switch resource.Ref.Kind {
+	case ResourceKindAgentSession, ResourceKindChatSession:
+		if resource.CreatedBy != userID || (resource.Visibility == VisibilityPrivate && resource.OwnerUserID != userID && resource.Ref.Kind == ResourceKindChatSession) {
+			return Access{}, ErrPermissionDenied
+		}
+		return resourceAccessWithOperations(resource, AccessSourceCreator, resource.OwnerOperations), nil
+	}
+
+	// Check explicit resource_grant ACL first (user + nested departments + tenant).
+	if grantMask, hasGrants, err := e.resolveResourceGrant(ctx, userID, resource); err != nil {
+		return Access{}, err
+	} else if hasGrants {
+		adminErr := e.checkTenantForUser(ctx, userID, resource.TenantID, TenantAdmin)
+		if adminErr != nil && !errors.Is(adminErr, ErrMembershipNotFound) && !errors.Is(adminErr, ErrPermissionDenied) {
+			return Access{}, adminErr
+		}
+		isAdmin := adminErr == nil
+		// Admins manage non-private workspace resources, but never bypass another user's private resource.
+		if isAdmin && resource.Visibility != VisibilityPrivate && grantMask < ResourcePermissionManage {
+			grantMask = normalizePermissionMask(grantMask | ResourcePermissionManage)
+		}
+		if grantMask == 0 {
+			return Access{}, ErrPermissionDenied
+		}
+		ops, effectiveMask := operationsForPermissionMask(resource.Ref.Kind, grantMask, member.Role)
+		if len(ops) == 0 {
+			return Access{}, ErrPermissionDenied
+		}
+		source := AccessSourceShared
+		if effectiveMask&ResourcePermissionOwner != 0 {
+			source = AccessSourceOwner
+		}
+		access := resourceAccessWithOperations(resource, source, ops)
+		access.PermissionMask = effectiveMask
+		return access, nil
+	}
+
+	switch resource.Ref.Kind {
 	case ResourceKindDataset, ResourceKindDocument, ResourceKindChat:
 		if resource.Visibility == VisibilityPrivate {
 			if resource.OwnerUserID != userID {
@@ -93,11 +130,6 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 				return resourceAccess(resource, AccessSourceOwner), nil
 			}
 		}
-	case ResourceKindAgentSession, ResourceKindChatSession:
-		if resource.CreatedBy != userID || (resource.Visibility == VisibilityPrivate && resource.OwnerUserID != userID && resource.Ref.Kind == ResourceKindChatSession) {
-			return Access{}, ErrPermissionDenied
-		}
-		return resourceAccessWithOperations(resource, AccessSourceCreator, resource.OwnerOperations), nil
 	}
 
 	operations := []Operation{OperationRead, OperationUse, OperationRun}
@@ -110,8 +142,9 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		return access, nil
 	}
 	operations = append(operations, OperationUpdate, OperationCreate, OperationDeleteContent)
-	if resource.Ref.Kind == ResourceKindDataset {
-		operations = append(operations, OperationDelete)
+	// Only the resource owner/creator or workspace admin/owner may delete a dataset.
+	if resource.Ref.Kind == ResourceKindDataset && resource.OwnerUserID == userID {
+		operations = append(operations, OperationDelete, OperationShare)
 	}
 	admin := e.checkTenantForUser(ctx, userID, resource.TenantID, TenantAdmin)
 	if admin != nil && !errors.Is(admin, ErrMembershipNotFound) && !errors.Is(admin, ErrPermissionDenied) {
@@ -123,10 +156,7 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 			operations = []Operation{OperationRead, OperationUse}
 		}
 	} else {
-		if resource.Ref.Kind != ResourceKindDataset {
-			operations = append(operations, OperationDelete)
-		}
-		operations = append(operations, OperationShare)
+		operations = append(operations, OperationDelete, OperationShare)
 	}
 	return resourceAccessWithOperations(resource, AccessSourceTenant, operations), nil
 }

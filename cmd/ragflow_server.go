@@ -33,6 +33,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"ragflow/internal/audit"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/engine"
@@ -513,6 +514,9 @@ func main() {
 	err = dao.InitDB(ctx, migrate)
 	if err != nil {
 		common.Fatal("Failed to initialize database", zap.Error(err))
+	}
+	if err = audit.InitDefault(ctx); err != nil {
+		common.Warn("ClickHouse audit initialization deferred", zap.Error(err))
 	}
 	if migrate {
 		common.Info("Database migrations completed")

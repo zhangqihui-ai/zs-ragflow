@@ -81,39 +81,28 @@ services:
         condition: service_healthy
       nats:
         condition: service_started
+      clickhouse:
+        condition: service_healthy
     stop_grace_period: 45s
     extra_hosts:
       - host.docker.internal:host-gateway
 
-  frontend:
+  web-deps:
     image: node:22-bookworm-slim
     init: true
+    restart: "no"
     working_dir: /ragflow/web
     environment:
-      DEV_API_TARGET: http://backend:9380/
-      DEV_ADMIN_TARGET: http://backend:9381/
-      DEV_USE_POLLING: "true"
       NODE_OPTIONS: --max-old-space-size=4096
     command:
       - sh
       - -ec
-      - npm ci --no-audit --no-fund && exec npm run dev -- --host 0.0.0.0 --port 9222 --strictPort
-    ports:
-      - "${DEV_WEB_PORT:-9222}:9222"
+      - npm ci --no-audit --no-fund
     volumes:
       - *host-localtime
-      - .:/ragflow
+      - ./web:/ragflow/web:ro
       - node_modules:/ragflow/web/node_modules
       - npm_cache:/root/.npm
-    healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:9222/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10m
-    depends_on:
-      backend:
-        condition: service_started
 
   frontend-new:
     image: node:22-bookworm-slim
@@ -147,8 +136,8 @@ services:
     depends_on:
       backend:
         condition: service_started
-      frontend:
-        condition: service_healthy
+      web-deps:
+        condition: service_completed_successfully
 
   mysql:
     image: mysql:8.0.40
@@ -231,6 +220,27 @@ services:
     volumes:
       - *host-localtime
       - nats_data:/data
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.5.5.8
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-ragflow}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-infini_rag_flow}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "${DEV_CLICKHOUSE_TCP_PORT:-9900}:9000"
+      - "${DEV_CLICKHOUSE_HTTP_PORT:-8123}:8123"
+    volumes:
+      - *host-localtime
+      - clickhouse_data:/var/lib/clickhouse
+      - ./docker/init-clickhouse.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" -q 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+
 volumes:
   go_modules:
   go_build:
@@ -247,3 +257,4 @@ volumes:
   minio_data:
   kvrocks_data:
   nats_data:
+  clickhouse_data:

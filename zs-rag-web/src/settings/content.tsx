@@ -67,7 +67,7 @@ import {
   dataflowResultPath,
   standaloneAgentCategory,
 } from "../library-routes";
-import { loginUrl, readSession } from "../session";
+import { ApiError, clearSession, loginUrl, readSession } from "../session";
 import "@legacy/tailwind.css";
 import "@/global.less";
 import "./settings-theme.css";
@@ -229,12 +229,20 @@ function SyncShell() {
 
 function WorkspaceAccess({ children }: PropsWithChildren) {
   const { pathname } = useLocation();
-  const { data, isError } = useQuery({
+  const { data, isError, error } = useQuery({
     queryKey: [teamsEndpoint],
     enabled: !publicWorkspace,
     queryFn: ({ signal }) => loadWorkspaces(signal),
     refetchOnWindowFocus: true,
+    retry: (count, err) => !(err instanceof ApiError && err.status === 401) && count < 2,
   });
+  useEffect(() => {
+    if (error instanceof ApiError && error.status === 401) {
+      const token = readSession();
+      if (token) clearSession(token);
+      window.parent.location.replace(loginUrl(true, window.parent.location));
+    }
+  }, [error]);
   const role = data?.teams.find((team) => team.id === data.current_id)?.role;
   const viewer = role === "viewer";
   useEffect(() => {

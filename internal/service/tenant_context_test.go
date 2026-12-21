@@ -189,6 +189,15 @@ func TestEnterpriseWorkspaceMembershipAndOwnership(t *testing.T) {
 		t.Fatal("non-member was allowed to rename workspace")
 	}
 	joined := entity.TenantMembershipStatusJoined
+	notSuper := false
+	for _, u := range []*entity.User{
+		{ID: "owner", Nickname: "Owner", Email: "owner@example.test", IsActive: "1", Status: &joined, IsSuperuser: &notSuper},
+		{ID: "member", Nickname: "Member", Email: "member@example.test", IsActive: "1", Status: &joined, IsSuperuser: &notSuper},
+	} {
+		if err := db.Create(u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := db.Create(&entity.UserTenant{ID: "member-row", UserID: "member", TenantID: workspace.ID,
 		Role: TenantRoleNormal, Status: &joined}).Error; err != nil {
 		t.Fatal(err)
@@ -196,8 +205,15 @@ func TestEnterpriseWorkspaceMembershipAndOwnership(t *testing.T) {
 	if err := service.SetWorkspaceStorageQuota(member, workspace.ID, 20); err == nil {
 		t.Fatal("ordinary member changed the storage quota")
 	}
+	if err := service.SetWorkspaceStorageQuota(owner, workspace.ID, 20); err == nil {
+		t.Fatal("non-superuser workspace owner changed the storage quota")
+	}
+	isSuper := true
+	if err := db.Model(&entity.User{}).Where("id = ?", "owner").Update("is_superuser", &isSuper).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := service.SetWorkspaceStorageQuota(owner, workspace.ID, 20); err != nil {
-		t.Fatalf("owner could not change the storage quota: %v", err)
+		t.Fatalf("platform superuser could not change the storage quota: %v", err)
 	}
 	if err := service.SetWorkspaceMemberRole(owner, workspace.ID, "member", TenantRoleOwner); err != nil {
 		t.Fatal(err)

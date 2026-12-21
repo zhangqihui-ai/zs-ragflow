@@ -26,7 +26,7 @@ import (
 func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)
-	if err := db.AutoMigrate(&entity.WorkspaceDepartment{}); err != nil {
+	if err := db.AutoMigrate(&entity.WorkspaceDepartment{}, &entity.WorkspaceDepartmentMember{}); err != nil {
 		t.Fatal(err)
 	}
 	joined, invited := entity.TenantMembershipStatusJoined, entity.TenantMembershipStatusInvited
@@ -112,11 +112,47 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Grandchild", ParentID: &child.ID}); err == nil {
-		t.Fatal("allowed third level")
+	grandchild, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Grandchild", ParentID: &child.ID})
+	if err != nil || grandchild.Depth != 3 || grandchild.Path != "/"+department.ID+"/"+child.ID+"/"+grandchild.ID+"/" {
+		t.Fatalf("expected 3rd level department, got %+v, err=%v", grandchild, err)
+	}
+	// Moving an ancestor under its own descendant must be rejected.
+	if _, err := svc.SaveWorkspaceDepartment(owner, "team", department.ID, DepartmentInput{Name: "Platform", ParentID: &grandchild.ID}); err == nil {
+		t.Fatal("allowed cyclic department move")
+	}
+	// Project group kind + multi-department membership (member belongs to both child and project).
+	projectKind := entity.DepartmentKindProject
+	projectGroup, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "AI Taskforce", Kind: &projectKind})
+	if err != nil || projectGroup.Kind != entity.DepartmentKindProject {
+		t.Fatalf("create project group: %+v, %v", projectGroup, err)
 	}
 	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Foreign", ParentID: &foreign.ID}); err == nil {
 		t.Fatal("allowed foreign parent")
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &grandchild.ID, []string{"member"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &projectGroup.ID, []string{"member"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Member belongs to department (direct), grandchild (depth 3), and projectGroup (depth 1):
+	// department ancestor filter must still find member once without double counting.
+	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{DepartmentID: department.ID, Role: "normal", Status: joined}, 1, 20)
+	if err != nil || total != 1 || rows[0].UserID != "member" || len(rows[0].DepartmentIDs) < 2 {
+		t.Fatalf("parent filter with multi-dept: total=%d rows=%+v err=%v", total, rows, err)
+	}
+	// Clean up extra groups before continuing existing lifecycle checks.
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &grandchild.ID, nil, []string{"member"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &projectGroup.ID, nil, []string{"member"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteWorkspaceDepartment(owner, "team", grandchild.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteWorkspaceDepartment(owner, "team", projectGroup.ID); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.AssignWorkspaceDepartment(owner, "team", &child.ID, []string{"member"}, nil); err != nil {
 		t.Fatal(err)
@@ -186,6 +222,9 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := permission.NewDatabaseChecker(db).CheckResource(member, pipeline, permission.OperationUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &child.ID, nil, []string{"owner"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.AssignWorkspaceDepartment(owner, "team", nil, []string{"member"}, nil); err != nil {
