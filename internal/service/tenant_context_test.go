@@ -128,8 +128,13 @@ func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
 		if err := checker.CheckResource(guest, ref, permission.OperationRead); err != nil {
 			t.Fatalf("joined member cannot read %v: %v", ref, err)
 		}
-		if err := checker.CheckResource(guest, ref, permission.OperationDelete); (err == nil) != (ref.Kind == permission.ResourceKindDataset) {
+		if err := checker.CheckResource(guest, ref, permission.OperationDelete); !errors.Is(err, permission.ErrPermissionDenied) {
 			t.Fatalf("editor delete permission for %v: %v", ref, err)
+		}
+		if ref.Kind == permission.ResourceKindDataset {
+			if err := checker.CheckResource(guest, ref, permission.OperationDeleteContent); err != nil {
+				t.Fatalf("editor cannot delete shared dataset content: %v", err)
+			}
 		}
 	}
 	if err := checker.CheckResource(guest, resources[2], permission.OperationUpdate); err == nil {
