@@ -33,6 +33,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -74,6 +75,7 @@ type documentServiceIface interface {
 	GetDocumentPreview(ctx context.Context, docID string) (*document.DocumentPreview, error)
 	GetDocumentParsedMarkdown(ctx context.Context, docID string) (*entity.ParsedMarkdownDocument, error)
 	Extract(ctx context.Context, id string, req document.ExtractionRequest) (*document.ExtractionResult, error)
+	ExtractWithProgress(ctx context.Context, id string, req document.ExtractionRequest, onProgress func(document.ExtractionProgress)) (*document.ExtractionResult, error)
 	GetDocumentExtraction(ctx context.Context, id string) (*entity.DocumentExtraction, error)
 	SaveDocumentExtraction(ctx context.Context, id string, req document.SaveDocumentExtractionRequest) (*entity.DocumentExtraction, error)
 	UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string, error)
@@ -2036,12 +2038,65 @@ func (h *DocumentHandler) Extract(c *gin.Context) {
 		common.RespondError(c, common.CodeParamError, "抽取配置无效或过大")
 		return
 	}
-	result, err := h.documentService.Extract(c.Request.Context(), c.Param("id"), req)
-	if err != nil {
-		common.RespondError(c, common.CodeDataError, err.Error())
+	wantStream := req.Stream || strings.Contains(c.GetHeader("Accept"), "text/event-stream")
+	if !wantStream {
+		result, err := h.documentService.Extract(c.Request.Context(), c.Param("id"), req)
+		if err != nil {
+			common.RespondError(c, common.CodeDataError, err.Error())
+			return
+		}
+		common.RespondSuccess(c, result, "success")
 		return
 	}
-	common.RespondSuccess(c, result, "success")
+
+	clearResponseWriteDeadline(c)
+	c.Header("Content-Type", "text/event-stream; charset=utf-8")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+
+	var writeMu sync.Mutex
+	writeEvent := func(payload any) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if c.Request.Context().Err() != nil {
+			return
+		}
+		_, _ = c.Writer.Write([]byte("data: "))
+		_, _ = c.Writer.Write(raw)
+		_, _ = c.Writer.Write([]byte("\n\n"))
+		c.Writer.Flush()
+	}
+
+	result, err := h.documentService.ExtractWithProgress(
+		c.Request.Context(),
+		c.Param("id"),
+		req,
+		func(progress document.ExtractionProgress) {
+			writeEvent(map[string]any{
+				"type":     "progress",
+				"progress": progress,
+			})
+		},
+	)
+	if err != nil {
+		writeEvent(map[string]any{
+			"type":    "error",
+			"code":    common.CodeDataError,
+			"message": err.Error(),
+		})
+		return
+	}
+	writeEvent(map[string]any{
+		"type": "result",
+		"code": common.CodeSuccess,
+		"data": result,
+	})
 }
 
 func (h *DocumentHandler) GetDocumentExtraction(c *gin.Context) {
@@ -2054,7 +2109,7 @@ func (h *DocumentHandler) GetDocumentExtraction(c *gin.Context) {
 }
 
 func (h *DocumentHandler) SaveDocumentExtraction(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20)
 	var req document.SaveDocumentExtractionRequest
 	if c.ShouldBindJSON(&req) != nil {
 		common.RespondError(c, common.CodeParamError, "抽取结果数据无效或过大")

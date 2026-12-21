@@ -2500,9 +2500,65 @@ func TestGetDocumentParsedMarkdown_StorageError(t *testing.T) {
 func (f *fakeDocumentService) Extract(context.Context, string, document.ExtractionRequest) (*document.ExtractionResult, error) {
 	panic("unexpected extraction")
 }
+func (f *fakeDocumentService) ExtractWithProgress(_ context.Context, _ string, _ document.ExtractionRequest, onProgress func(document.ExtractionProgress)) (*document.ExtractionResult, error) {
+	if onProgress != nil {
+		onProgress(document.ExtractionProgress{
+			Stage:     "extracting",
+			Message:   "正在并行抽取分片（已完成 1 / 2）",
+			Completed: 1,
+			Total:     2,
+		})
+		onProgress(document.ExtractionProgress{
+			Stage:     "done",
+			Message:   "抽取完成",
+			Completed: 2,
+			Total:     2,
+		})
+	}
+	return &document.ExtractionResult{Model: "test-model"}, nil
+}
+
+func TestDocumentExtractStreamSSE(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewDocumentHandler(&fakeDocumentService{}, nil, nil)
+	r := gin.New()
+	r.POST("/documents/:id/extract", h.Extract)
+
+	body := strings.NewReader(`{"mode":"fields","stream":true,"fields":[{"name":"title","type":"string"}]}`)
+	req := httptest.NewRequest(http.MethodPost, "/documents/doc-1/extract", body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
+		t.Fatalf("expected text/event-stream, got %q", ct)
+	}
+	out := w.Body.String()
+	if !strings.Contains(out, `"type":"progress"`) || !strings.Contains(out, `"completed":1`) || !strings.Contains(out, `"type":"result"`) || !strings.Contains(out, `"model":"test-model"`) {
+		t.Fatalf("unexpected SSE output: %s", out)
+	}
+}
 func (f *fakeDocumentService) GetDocumentExtraction(context.Context, string) (*entity.DocumentExtraction, error) {
 	return nil, nil
 }
 func (f *fakeDocumentService) SaveDocumentExtraction(context.Context, string, document.SaveDocumentExtractionRequest) (*entity.DocumentExtraction, error) {
 	return &entity.DocumentExtraction{ID: "ext-1", ReviewStatus: "已确认"}, nil
+}
+
+func TestSaveDocumentExtractionLargeReview(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewDocumentHandler(&fakeDocumentService{}, nil, nil)
+	r := gin.New()
+	r.PUT("/documents/:id/extraction", h.SaveDocumentExtraction)
+	body := strings.NewReader(`{"review_status":"已确认","result":{"fields":[{"name":"notes","value":"` + strings.Repeat("a", 600<<10) + `"}]}}`)
+	req := httptest.NewRequest(http.MethodPut, "/documents/doc-1/extraction", body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), `"id":"ext-1"`) {
+		t.Fatal(w.Body.String())
+	}
 }
