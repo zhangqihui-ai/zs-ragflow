@@ -2500,3 +2500,9 @@ func TestGetDocumentParsedMarkdown_StorageError(t *testing.T) {
 func (f *fakeDocumentService) Extract(context.Context, string, document.ExtractionRequest) (*document.ExtractionResult, error) {
 	panic("unexpected extraction")
 }
+func (f *fakeDocumentService) GetDocumentExtraction(context.Context, string) (*entity.DocumentExtraction, error) {
+	return nil, nil
+}
+func (f *fakeDocumentService) SaveDocumentExtraction(context.Context, string, document.SaveDocumentExtractionRequest) (*entity.DocumentExtraction, error) {
+	return &entity.DocumentExtraction{ID: "ext-1", ReviewStatus: "已确认"}, nil
+}

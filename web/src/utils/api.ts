@@ -301,6 +301,8 @@ const apiEndpoints = {
   extractionBatches: `${restAPIv1}/extraction/batches`,
   documentExtract: (documentId: string) =>
     `${restAPIv1}/documents/${documentId}/extract`,
+  documentExtraction: (documentId: string) =>
+    `${restAPIv1}/documents/${documentId}/extraction`,
   documentParsedMarkdown: (documentId: string) =>
     `${restAPIv1}/documents/${documentId}/parsed-markdown`,
   documentUpload: (datasetId: string) =>

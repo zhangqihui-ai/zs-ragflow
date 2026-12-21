@@ -74,6 +74,8 @@ type documentServiceIface interface {
 	GetDocumentPreview(ctx context.Context, docID string) (*document.DocumentPreview, error)
 	GetDocumentParsedMarkdown(ctx context.Context, docID string) (*entity.ParsedMarkdownDocument, error)
 	Extract(ctx context.Context, id string, req document.ExtractionRequest) (*document.ExtractionResult, error)
+	GetDocumentExtraction(ctx context.Context, id string) (*entity.DocumentExtraction, error)
+	SaveDocumentExtraction(ctx context.Context, id string, req document.SaveDocumentExtractionRequest) (*entity.DocumentExtraction, error)
 	UploadLocalDocuments(ctx context.Context, kb *entity.Knowledgebase, files []*multipart.FileHeader, parentPath string, parserConfigOverride map[string]interface{}) ([]map[string]interface{}, []string, error)
 	UploadWebDocument(ctx context.Context, kb *entity.Knowledgebase, name, url string) (map[string]interface{}, common.ErrorCode, error)
 	UploadEmptyDocument(ctx context.Context, kb *entity.Knowledgebase, name string) (map[string]interface{}, common.ErrorCode, error)
@@ -2039,4 +2041,28 @@ func (h *DocumentHandler) Extract(c *gin.Context) {
 		return
 	}
 	common.RespondSuccess(c, result, "success")
+}
+
+func (h *DocumentHandler) GetDocumentExtraction(c *gin.Context) {
+	saved, err := h.documentService.GetDocumentExtraction(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		common.RespondError(c, common.CodeDataError, err.Error())
+		return
+	}
+	common.RespondSuccess(c, saved, "success")
+}
+
+func (h *DocumentHandler) SaveDocumentExtraction(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
+	var req document.SaveDocumentExtractionRequest
+	if c.ShouldBindJSON(&req) != nil {
+		common.RespondError(c, common.CodeParamError, "抽取结果数据无效或过大")
+		return
+	}
+	saved, err := h.documentService.SaveDocumentExtraction(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		common.RespondError(c, common.CodeDataError, err.Error())
+		return
+	}
+	common.RespondSuccess(c, saved, "success")
 }

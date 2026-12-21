@@ -54,6 +54,18 @@ func RegisterExtractionRoutes(v1 *gin.RouterGroup) {
 		row, err := (document.ExtractionStore{DB: dao.DB}).SaveTemplate(c.Request.Context(), req.Name, req.Config)
 		extractionResponse(c, row, err)
 	})
+	group.PUT("/templates/:id", func(c *gin.Context) {
+		var req struct {
+			Name   string                     `json:"name"`
+			Config document.ExtractionRequest `json:"config"`
+		}
+		if c.ShouldBindJSON(&req) != nil {
+			common.RespondError(c, common.CodeParamError, "模板配置无效")
+			return
+		}
+		row, err := (document.ExtractionStore{DB: dao.DB}).UpdateTemplate(c.Request.Context(), c.Param("id"), req.Name, req.Config)
+		extractionResponse(c, row, err)
+	})
 	group.DELETE("/templates/:id", func(c *gin.Context) {
 		err := (document.ExtractionStore{DB: dao.DB}).DeleteTemplate(c.Request.Context(), c.Param("id"))
 		extractionResponse(c, true, err)

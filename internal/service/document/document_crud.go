@@ -309,6 +309,7 @@ func (s *DocumentService) deleteDocumentFull(ctx context.Context, docID string) 
 
 	fileCleanupCtx := context.WithoutCancel(ctx)
 	removeParsedMarkdown(fileCleanupCtx, doc.KbID, docID)
+	removeDocumentExtraction(fileCleanupCtx, docID)
 	if err = s.cleanupFileReferences(fileCleanupCtx, docID, doc.KbID); err != nil {
 		return fmt.Errorf("document deleted but file cleanup failed: %w", err)
 	}
@@ -356,6 +357,7 @@ func (s *DocumentService) RemoveDocumentKeepFile(ctx context.Context, docID stri
 		return err
 	}
 	removeParsedMarkdown(context.WithoutCancel(ctx), doc.KbID, docID)
+	removeDocumentExtraction(context.WithoutCancel(ctx), docID)
 	return nil
 }
 

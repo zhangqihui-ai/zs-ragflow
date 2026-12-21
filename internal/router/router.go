@@ -301,6 +301,8 @@ func (r *Router) Setup(engine *gin.Engine) {
 				documents.GET("/:id", r.documentHandler.GetDocumentByID)
 				documents.GET("/:id/parsed-markdown", r.documentHandler.GetDocumentParsedMarkdown)
 				documents.POST("/:id/extract", r.documentHandler.Extract)
+				documents.GET("/:id/extraction", r.documentHandler.GetDocumentExtraction)
+				documents.PUT("/:id/extraction", r.documentHandler.SaveDocumentExtraction)
 				documents.PUT("/:id", r.documentHandler.UpdateDocument)
 				documents.DELETE("/:id", r.documentHandler.DeleteDocument)
 				documents.POST("/ingest", r.documentHandler.Ingest)

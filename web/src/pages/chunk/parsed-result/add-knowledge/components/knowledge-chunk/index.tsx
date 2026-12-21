@@ -123,6 +123,14 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   const [extracting, setExtracting] = useState(false);
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [source, setSource] = useState<IParsedMarkdownBlock>();
+  const [extractionSources, setExtractionSources] = useState<
+    IParsedMarkdownBlock[]
+  >([]);
+  const [pdfSelectedField, setPdfSelectedField] = useState<{
+    index: number;
+    seq: number;
+  }>();
+  const pdfFieldSeqRef = useRef(0);
   const [viewMode, setViewMode] = useState<ParseResultViewMode>('chunks');
   const [markdownSourceMode, setMarkdownSourceMode] = useState(false);
   const [selectedMarkdownBlock, setSelectedMarkdownBlock] = useState<number>();
@@ -197,7 +205,11 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
     setLayouts([]);
   }
   const handleSelectMarkdownBlockFromPdf = useMemoizedFn((index: number) => {
-    if (extracting) return;
+    if (extracting) {
+      pdfFieldSeqRef.current += 1;
+      setPdfSelectedField({ index, seq: pdfFieldSeqRef.current });
+      return;
+    }
     setSelectedMarkdownBlock(index);
     markdownScrollSeqRef.current += 1;
     setMarkdownScrollTarget({ index, seq: markdownScrollSeqRef.current });
@@ -210,7 +222,7 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
     clearType,
     {
       active: markdownMode || extracting,
-      blocks: extracting ? (source ? [source] : []) : parsedMarkdown?.blocks,
+      blocks: extracting ? extractionSources : parsedMarkdown?.blocks,
       onSelectBlock: handleSelectMarkdownBlockFromPdf,
     },
   );
@@ -249,6 +261,8 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
   }, [listKey, current, size, available, searchString, chunkType, layouts]);
   useEffect(() => {
     setSource(undefined);
+    setExtractionSources([]);
+    setPdfSelectedField(undefined);
     setExtracting(false);
     setSelectedMarkdownBlock(undefined);
     setMarkdownScrollTarget(undefined);
@@ -598,9 +612,12 @@ export default function Chunk({ artifactPanel, onFocusChange }: Props) {
                 <ExtractionPanel
                   key={documentId}
                   id={documentId}
+                  docName={file?.name}
                   tools={tools}
                   visible={extracting}
+                  selectedFieldIndex={pdfSelectedField}
                   onSource={setSource}
+                  onSourcesChange={setExtractionSources}
                 />
                 {!extracting && (
                   <>

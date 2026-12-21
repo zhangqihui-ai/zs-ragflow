@@ -1,16 +1,25 @@
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { SearchInput } from '@/components/ui/input';
 import message from '@/components/ui/message';
+import { cn } from '@/lib/utils';
 import {
-  createExtractionBatch,
   cancelExtractionBatch,
+  createExtractionBatch,
+  getExtractionBatch,
   listDocument,
   listExtractionBatches,
-  getExtractionBatch,
 } from '@/services/knowledge-service';
 import { useEffect, useState } from 'react';
 import { download, type Result } from './result';
 
-type Doc = { id: string; name: string };
+type Doc = {
+  id: string;
+  name: string;
+  chunk_count?: number;
+  chunk_num?: number;
+  ingestion_status?: string;
+};
 type Summary = {
   id: string;
   created_at: string;
@@ -37,10 +46,20 @@ type Detail = {
   items: Item[];
   config: { fields?: { name: string }[] };
 };
+
+const primaryBtnClass =
+  'h-8 px-3 text-xs bg-[var(--creation-primary)] text-[var(--creation-on-primary)] hover:opacity-90';
+
+function isDocParsed(doc: Doc) {
+  const count = doc.chunk_count ?? doc.chunk_num ?? 0;
+  return count > 0;
+}
+
 function cell(value: unknown) {
   if (value == null) return '';
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
+
 function matrix(detail: Detail) {
   const names = new Set(detail.config.fields?.map((f) => f.name));
   const data = detail.items.map((item) => {
@@ -61,6 +80,7 @@ function matrix(detail: Detail) {
     ]),
   ];
 }
+
 async function excel(rows: unknown[][], id: string) {
   try {
     const XLSX = await import('xlsx');
@@ -81,6 +101,7 @@ async function excel(rows: unknown[][], id: string) {
     message.error('Excel 导出失败，请下载 JSON 查看完整结果');
   }
 }
+
 function SummaryTable({
   detail,
   reload,
@@ -94,15 +115,18 @@ function SummaryTable({
   ).length;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        已处理 {done} / {detail.items.length}
-        <span className="mr-auto text-xs text-text-secondary">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-medium">
+          已处理 {done} / {detail.items.length}
+        </span>
+        <span className="mr-auto text-text-secondary">
           {done === detail.items.length ? '处理结束' : '关闭页面后仍会继续抽取'}
         </span>
         {detail.items.some((i) => i.status === 'queued') && (
           <Button
-            size="sm"
+            size="xs"
             variant="outline"
+            className="h-8 px-2.5 text-xs"
             onClick={async () => {
               try {
                 const { data } = await cancelExtractionBatch(detail.id);
@@ -116,22 +140,30 @@ function SummaryTable({
           </Button>
         )}
         <Button
-          size="sm"
+          size="xs"
           variant="outline"
+          className="h-8 px-2.5 text-xs"
           onClick={() => download(detail, '批量抽取-' + detail.id)}
         >
           下载 JSON
         </Button>
-        <Button size="sm" onClick={() => void excel(rows, detail.id)}>
+        <Button
+          size="xs"
+          className={primaryBtnClass}
+          onClick={() => void excel(rows, detail.id)}
+        >
           导出 Excel
         </Button>
       </div>
-      <div className="max-h-[48vh] overflow-auto rounded-lg border border-border-button">
-        <table className="w-full text-left text-sm">
+      <div className="max-h-[48vh] overflow-auto rounded-lg border border-border-button bg-[var(--surface)]">
+        <table className="w-full text-left text-xs">
           <thead className="sticky top-0 bg-bg-card">
             <tr>
               {rows[0].map((h, i) => (
-                <th key={i} className="px-3 py-2 whitespace-nowrap">
+                <th
+                  key={i}
+                  className="px-3 py-2 font-medium text-text-secondary whitespace-nowrap"
+                >
                   {cell(h)}
                 </th>
               ))}
@@ -155,6 +187,7 @@ function SummaryTable({
     </>
   );
 }
+
 export function BatchPanel({
   kb,
   config,
@@ -169,12 +202,23 @@ export function BatchPanel({
   const [docs, setDocs] = useState<Doc[]>([]);
   const [page, setPage] = useState(1);
   const [total, count] = useState(0);
+  const [searchInput, setSearchInput] = useState('');
+  const [keywords, setKeywords] = useState('');
   const [history, setHistory] = useState<Summary[]>([]);
   const [id, setID] = useState('');
   const [detail, setDetail] = useState<Detail>();
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const [retry, refresh] = useState(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setKeywords(searchInput.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
   function show(next: typeof view, batch = '') {
     setView(next);
     setID(batch);
@@ -182,13 +226,19 @@ export function BatchPanel({
     setPage(1);
     fail('');
   }
+
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function fetchPage() {
       try {
         const { data } = await (view === 'new'
-          ? listDocument({ id: kb, page, page_size: 20 })
+          ? listDocument({
+              id: kb,
+              page,
+              page_size: 20,
+              keywords: keywords || undefined,
+            })
           : view === 'history'
             ? listExtractionBatches(kb, page)
             : getExtractionBatch(id));
@@ -197,7 +247,7 @@ export function BatchPanel({
         let poll = false;
         if (view === 'new') {
           setDocs(data.data.docs ?? []);
-          count(data.data.total);
+          count(data.data.total ?? 0);
         } else if (view === 'history') {
           const rows: Summary[] = data.data;
           setHistory(rows);
@@ -214,15 +264,14 @@ export function BatchPanel({
         if (active) fail('读取失败，请重试');
       }
     }
-    setDocs([]);
-    setHistory([]);
     fail('');
     void fetchPage();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [kb, page, id, view, retry]);
+  }, [kb, page, keywords, id, view, retry]);
+
   async function submit() {
     setBusy(true);
     try {
@@ -236,40 +285,59 @@ export function BatchPanel({
       setBusy(false);
     }
   }
+
+  const parsedDocs = docs.filter(isDocParsed);
+  const allParsedSelected =
+    parsedDocs.length > 0 && parsedDocs.every((d) => selected.includes(d.id));
+
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={busy}
-          variant={view === 'new' ? 'default' : 'outline'}
-          onClick={() => show('new')}
-        >
-          选择文档
-        </Button>
-        <Button
-          size="sm"
-          disabled={busy}
-          variant={view === 'history' ? 'default' : 'outline'}
-          onClick={() => show('history')}
-        >
-          历史记录
-        </Button>
+        <div className="inline-flex items-center gap-0.5 rounded-md bg-bg-card p-0.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => show('new')}
+            className={cn(
+              'h-7 rounded px-2.5 text-xs transition-colors',
+              view === 'new'
+                ? 'bg-[var(--creation-primary)] font-medium text-[var(--creation-on-primary)] shadow-xs'
+                : 'text-text-secondary hover:text-text-primary',
+            )}
+          >
+            选择文档
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => show('history')}
+            className={cn(
+              'h-7 rounded px-2.5 text-xs transition-colors',
+              view === 'history' || view === 'detail'
+                ? 'bg-[var(--creation-primary)] font-medium text-[var(--creation-on-primary)] shadow-xs'
+                : 'text-text-secondary hover:text-text-primary',
+            )}
+          >
+            历史记录
+          </button>
+        </div>
         {view !== 'detail' && (
           <>
             <span className="ml-auto" />
             <Button
-              size="sm"
+              size="xs"
               variant="outline"
+              className="h-7 px-2.5 text-xs"
               disabled={page <= 1}
               onClick={() => setPage(page - 1)}
             >
               上一页
             </Button>
-            {page}
+            <span className="text-xs text-text-secondary">{page}</span>
             <Button
-              size="sm"
+              size="xs"
               variant="outline"
+              className="h-7 px-2.5 text-xs"
               disabled={
                 view === 'new' ? page * 20 >= total : history.length < 20
               }
@@ -286,47 +354,77 @@ export function BatchPanel({
         </Button>
       ) : view === 'new' ? (
         <>
-          <div className="flex items-center gap-3 text-sm">
-            已选 {selected.length} 份文档
-            <label>
-              <input
-                type="checkbox"
-                checked={
-                  !!docs.length && docs.every((d) => selected.includes(d.id))
-                }
-                onChange={(e) =>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-medium">已选 {selected.length} 份文档</span>
+            <label className="flex cursor-pointer items-center gap-1.5 text-text-secondary">
+              <Checkbox
+                disabled={parsedDocs.length === 0}
+                checked={allParsedSelected}
+                onCheckedChange={(checked) =>
                   choose(
-                    e.target.checked
-                      ? [...new Set([...selected, ...docs.map((d) => d.id)])]
-                      : selected.filter((id) => !docs.some((d) => d.id === id)),
+                    checked === true
+                      ? [
+                          ...new Set([
+                            ...selected,
+                            ...parsedDocs.map((d) => d.id),
+                          ]),
+                        ]
+                      : selected.filter(
+                          (docId) => !parsedDocs.some((d) => d.id === docId),
+                        ),
                   )
                 }
-              />{' '}
-              选择当前页
+              />
+              选择当前页已解析文档
             </label>
+            <SearchInput
+              rootClassName="ml-auto min-w-40 max-w-64 flex-1"
+              className="h-8 text-xs"
+              placeholder="搜索文档名称"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
           </div>
-          <div className="max-h-[42vh] overflow-auto">
-            {docs.map((d) => (
-              <label
-                key={d.id}
-                className="flex items-center gap-2 border-b border-border-button py-2 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.includes(d.id)}
-                  onChange={(e) =>
-                    choose(
-                      e.target.checked
-                        ? [...selected, d.id]
-                        : selected.filter((v) => v !== d.id),
-                    )
-                  }
-                />
-                <span className="min-w-0 truncate" title={d.name}>
-                  {d.name}
-                </span>
-              </label>
-            ))}
+          <div className="max-h-[42vh] overflow-auto rounded-lg border border-border-button bg-[var(--surface)]">
+            {docs.length === 0 && (
+              <p className="py-8 text-center text-xs text-text-secondary">
+                {keywords ? '未找到匹配的文档' : '当前知识库暂无文档'}
+              </p>
+            )}
+            {docs.map((d) => {
+              const parsed = isDocParsed(d);
+              return (
+                <label
+                  key={d.id}
+                  className={cn(
+                    'flex items-center gap-2.5 border-b border-border-button px-3 py-2 text-xs last:border-b-0',
+                    parsed
+                      ? 'cursor-pointer hover:bg-bg-card/50'
+                      : 'cursor-not-allowed opacity-60',
+                  )}
+                >
+                  <Checkbox
+                    disabled={!parsed}
+                    checked={selected.includes(d.id)}
+                    onCheckedChange={(checked) =>
+                      choose(
+                        checked === true
+                          ? [...selected, d.id]
+                          : selected.filter((v) => v !== d.id),
+                      )
+                    }
+                  />
+                  <span className="min-w-0 flex-1 truncate" title={d.name}>
+                    {d.name}
+                  </span>
+                  {!parsed && (
+                    <span className="shrink-0 rounded bg-bg-card px-1.5 py-0.5 text-[11px] text-state-warning">
+                      未解析
+                    </span>
+                  )}
+                </label>
+              );
+            })}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-text-secondary">
@@ -334,9 +432,11 @@ export function BatchPanel({
                 ? '请先填写有效的抽取配置'
                 : selected.length > 1000
                   ? '每批最多 1000 份文档'
-                  : '沿用当前配置，提交后可关闭页面'}
+                  : '仅可勾选已解析文档；提交后可在后台持续执行'}
             </span>
             <Button
+              size="xs"
+              className={primaryBtnClass}
               disabled={
                 !valid || !selected.length || busy || selected.length > 1000
               }
@@ -347,21 +447,25 @@ export function BatchPanel({
           </div>
         </>
       ) : view === 'history' ? (
-        <div className="max-h-[48vh] overflow-auto text-sm">
-          {history.length === 0 && <p>暂无批量抽取记录</p>}
+        <div className="max-h-[48vh] overflow-auto rounded-lg border border-border-button bg-[var(--surface)] text-xs">
+          {history.length === 0 && (
+            <p className="py-8 text-center text-text-secondary">
+              暂无批量抽取记录
+            </p>
+          )}
           {history.map((row) => (
             <button
-              className="flex w-full flex-wrap items-center gap-3 border-b border-border-button p-3 text-left hover:bg-bg-card"
+              className="flex w-full flex-wrap items-center gap-3 border-b border-border-button px-3 py-2.5 text-left last:border-b-0 hover:bg-bg-card/50"
               key={row.id}
               onClick={() => show('detail', row.id)}
             >
               <span>{new Date(row.created_at).toLocaleString()}</span>
-              <span>
+              <span className="text-text-secondary">
                 {row.done === row.total ? '处理结束' : '处理中'} {row.done}/
                 {row.total}
               </span>
               {row.failed > 0 && (
-                <span className="text-amber-600">{row.failed} 份失败</span>
+                <span className="text-state-warning">{row.failed} 份失败</span>
               )}
               <span className="ml-auto text-[var(--dashboard-blue)]">
                 查看汇总
@@ -372,7 +476,9 @@ export function BatchPanel({
       ) : detail ? (
         <SummaryTable reload={() => refresh(retry + 1)} detail={detail} />
       ) : (
-        <p>正在读取抽取进度…</p>
+        <p className="py-6 text-center text-xs text-text-secondary">
+          正在读取抽取进度…
+        </p>
       )}
     </>
   );

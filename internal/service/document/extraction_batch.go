@@ -18,18 +18,88 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
 )
 
-type ExtractionStore struct{ DB *gorm.DB }
+const (
+	defaultExtractionWorkers = 4
+	maxExtractionWorkers     = 16
+	defaultPollMinInterval   = 2 * time.Second
+	defaultPollMaxInterval   = 10 * time.Second
+	claimMaxRetries          = 5
+)
+
+var extractionWakeup = make(chan struct{}, 1)
+
+type ExtractionStore struct {
+	DB      *gorm.DB
+	Workers int
+
+	pollMin time.Duration
+	pollMax time.Duration
+	wakeup  chan struct{}
+	runItem func(context.Context, *entity.ExtractionItem) (*ExtractionResult, error)
+}
+
+func extractionWorkerCount(configured int) int {
+	n := configured
+	if n <= 0 {
+		if raw := strings.TrimSpace(os.Getenv("EXTRACTION_BATCH_CONCURRENCY")); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+				n = parsed
+			}
+		}
+	}
+	if n <= 0 {
+		n = defaultExtractionWorkers
+	}
+	if n > maxExtractionWorkers {
+		return maxExtractionWorkers
+	}
+	return n
+}
+
+func (s ExtractionStore) pollIntervals() (time.Duration, time.Duration) {
+	minDelay := s.pollMin
+	if minDelay <= 0 {
+		minDelay = defaultPollMinInterval
+	}
+	maxDelay := s.pollMax
+	if maxDelay < minDelay {
+		maxDelay = defaultPollMaxInterval
+		if maxDelay < minDelay {
+			maxDelay = minDelay
+		}
+	}
+	return minDelay, maxDelay
+}
+
+func (s ExtractionStore) wakeupChan() chan struct{} {
+	if s.wakeup != nil {
+		return s.wakeup
+	}
+	return extractionWakeup
+}
+
+func (s ExtractionStore) notifyWakeup() {
+	ch := s.wakeupChan()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
 
 var errStorage = errors.New("抽取数据读写失败")
 var errAccess = errors.New("文档或知识库不存在，或没有读取权限")
@@ -66,6 +136,34 @@ func (s ExtractionStore) SaveTemplate(ctx context.Context, name string, req Extr
 		return nil, errors.New("保存失败，请检查模板是否重名")
 	}
 	return &row, nil
+}
+func (s ExtractionStore) UpdateTemplate(ctx context.Context, id, name string, req ExtractionRequest) (*entity.ExtractionTemplate, error) {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if id == "" {
+		return nil, errors.New("模板不存在")
+	}
+	if name == "" || utf8.RuneCountInString(name) > 100 {
+		return nil, errors.New("模板名称需为 1 至 100 个字符")
+	}
+	cfg, err := req.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	userID := permission.UserIDFromContext(ctx)
+	var existing entity.ExtractionTemplate
+	if s.DB.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Take(&existing).Error != nil {
+		return nil, errors.New("模板不存在或无权限修改")
+	}
+	tx := s.DB.WithContext(ctx).Model(&entity.ExtractionTemplate{}).
+		Where("id = ? AND user_id = ?", id, userID).
+		Updates(map[string]any{"name": name, "config": cfg})
+	if tx.Error != nil {
+		return nil, errors.New("更新失败，请检查模板是否重名")
+	}
+	existing.Name = name
+	existing.Config = cfg
+	return &existing, nil
 }
 func (s ExtractionStore) DeleteTemplate(ctx context.Context, id string) error {
 	tx := s.DB.WithContext(ctx).Where("id = ? AND user_id = ?", id, permission.UserIDFromContext(ctx)).Delete(&entity.ExtractionTemplate{})
@@ -127,6 +225,7 @@ func (s ExtractionStore) CreateBatch(ctx context.Context, kb string, ids []strin
 	if err != nil {
 		return nil, errStorage
 	}
+	s.notifyWakeup()
 	return &batch, nil
 }
 
@@ -183,21 +282,28 @@ func (s ExtractionStore) Batch(ctx context.Context, id string) (*BatchDetail, er
 
 // claim uses a conditional update so multiple API replicas can share the queue.
 // An abandoned lease becomes eligible after the two-minute model deadline.
+// Retries immediately on CAS contention so concurrent replicas don't sleep while
+// additional queued items are available.
 func (s ExtractionStore) claim(ctx context.Context, now time.Time) (*entity.ExtractionItem, error) {
 	db := s.DB.WithContext(ctx)
 	const pending = "status = 'queued' OR (status = 'running' AND lease < ?)"
-	var item entity.ExtractionItem
-	tx := db.Where(pending, now.Unix()).Order("batch_id,ordinal").Limit(1).Find(&item)
-	if tx.Error != nil || tx.RowsAffected == 0 {
-		return nil, tx.Error
+	for attempt := 0; attempt < claimMaxRetries; attempt++ {
+		var item entity.ExtractionItem
+		tx := db.Where(pending, now.Unix()).Order("batch_id,ordinal").Limit(1).Find(&item)
+		if tx.Error != nil || tx.RowsAffected == 0 {
+			return nil, tx.Error
+		}
+		item.Lease = now.Add(3 * time.Minute).Unix()
+		tx = db.Model(&item).Where(pending, now.Unix()).Updates(map[string]any{"status": "running", "lease": item.Lease})
+		if tx.Error != nil {
+			return nil, tx.Error
+		}
+		if tx.RowsAffected > 0 {
+			item.Status = "running"
+			return &item, nil
+		}
 	}
-	item.Lease = now.Add(3 * time.Minute).Unix()
-	tx = db.Model(&item).Where(pending, now.Unix()).Updates(map[string]any{"status": "running", "lease": item.Lease})
-	if tx.Error != nil || tx.RowsAffected == 0 {
-		return nil, tx.Error
-	}
-	item.Status = "running"
-	return &item, nil
+	return nil, nil
 }
 
 func (s ExtractionStore) execute(ctx context.Context, svc *DocumentService, item *entity.ExtractionItem) (result *ExtractionResult, runErr error) {
@@ -221,7 +327,7 @@ func (s ExtractionStore) execute(ctx context.Context, svc *DocumentService, item
 	if err != nil || doc == nil || doc.KbID != batch.KbID {
 		return nil, errAccess
 	}
-	return svc.Extract(ctx, item.DocID, req)
+	return svc.extract(ctx, item.DocID, req, false)
 }
 func (s ExtractionStore) finish(ctx context.Context, item *entity.ExtractionItem, result *ExtractionResult, err error) error {
 	item.Status = "done"
@@ -234,26 +340,181 @@ func (s ExtractionStore) finish(ctx context.Context, item *entity.ExtractionItem
 	return s.DB.WithContext(ctx).Model(item).Where("status = ? AND lease = ?", "running", item.Lease).Select("Status", "Error", "Result").Updates(item).Error
 }
 
+func (s ExtractionStore) processItem(ctx context.Context, svc *DocumentService, item *entity.ExtractionItem) {
+	var (
+		result *ExtractionResult
+		runErr error
+	)
+	if s.runItem != nil {
+		result, runErr = s.runItem(ctx, item)
+	} else {
+		result, runErr = s.execute(ctx, svc, item)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := s.finish(ctx, item, result, runErr); err != nil {
+		common.Error("save extraction item", err)
+	}
+}
+
+func waitForExtractionWork(ctx context.Context, wakeup <-chan struct{}, delay time.Duration) (woken bool, ok bool) {
+	timer := time.NewTimer(delay)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return false, false
+	case <-wakeup:
+		return true, true
+	case <-timer.C:
+		return false, true
+	}
+}
+
+// Run dispatches queued batch extraction items across a bounded worker pool.
+// New batches wake the dispatcher immediately via wakeup channel; idle polling
+// backs off from 2s to 10s to minimize database load.
 func (s ExtractionStore) Run(ctx context.Context, svc *DocumentService) {
+	workers := extractionWorkerCount(s.Workers)
+	minDelay, maxDelay := s.pollIntervals()
+	wakeup := s.wakeupChan()
+
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	idleDelay := minDelay
 	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case sem <- struct{}{}:
+		}
+
 		item, err := s.claim(ctx, time.Now())
 		if err != nil {
 			common.Error("claim extraction item", err)
 		}
 		if item == nil {
-			select {
-			case <-ctx.Done():
+			<-sem
+			woken, ok := waitForExtractionWork(ctx, wakeup, idleDelay)
+			if !ok {
 				return
-			case <-time.After(2 * time.Second):
+			}
+			if woken {
+				idleDelay = minDelay
+			} else {
+				idleDelay *= 2
+				if idleDelay > maxDelay {
+					idleDelay = maxDelay
+				}
 			}
 			continue
 		}
-		result, runErr := s.execute(ctx, svc, item)
-		if ctx.Err() != nil {
-			return
+
+		idleDelay = minDelay
+		wg.Add(1)
+		go func(claimed *entity.ExtractionItem) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			s.processItem(ctx, svc, claimed)
+		}(item)
+	}
+}
+
+func normalizeReviewStatus(status string) (string, error) {
+	switch strings.TrimSpace(status) {
+	case "", "待校对":
+		return "待校对", nil
+	case "已确认":
+		return "已确认", nil
+	case "已拒绝":
+		return "已拒绝", nil
+	default:
+		return "", errors.New("校对状态无效")
+	}
+}
+
+func (s ExtractionStore) GetDocumentExtraction(ctx context.Context, docID string) (*entity.DocumentExtraction, error) {
+	userID := permission.UserIDFromContext(ctx)
+	if docID == "" || userID == "" {
+		return nil, nil
+	}
+	var row entity.DocumentExtraction
+	err := s.DB.WithContext(ctx).Where("doc_id = ? AND user_id = ?", docID, userID).Take(&row).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
 		}
-		if err := s.finish(ctx, item, result, runErr); err != nil {
-			common.Error("save extraction item", err)
-		}
+		return nil, errStorage
+	}
+	return &row, nil
+}
+
+func (s ExtractionStore) SaveDocumentExtraction(
+	ctx context.Context,
+	docID, kbID, templateID, reviewStatus string,
+	req ExtractionRequest,
+	result *ExtractionResult,
+) (*entity.DocumentExtraction, error) {
+	userID := permission.UserIDFromContext(ctx)
+	if docID == "" || userID == "" {
+		return nil, errAccess
+	}
+	status, err := normalizeReviewStatus(reviewStatus)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := req.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		return nil, errors.New("抽取结果不能为空")
+	}
+	rawResult, err := json.Marshal(result)
+	if err != nil {
+		return nil, errStorage
+	}
+	now := time.Now().UTC()
+	row := entity.DocumentExtraction{
+		ID:           common.GenerateUUID(),
+		DocID:        docID,
+		UserID:       userID,
+		KbID:         kbID,
+		TemplateID:   strings.TrimSpace(templateID),
+		ReviewStatus: status,
+		Config:       cfg,
+		Result:       rawResult,
+		UpdatedAt:    now,
+	}
+	err = s.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "doc_id"}, {Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"kb_id", "template_id", "review_status", "config", "result", "updated_at"}),
+	}).Create(&row).Error
+	if err != nil {
+		return nil, errStorage
+	}
+	return s.GetDocumentExtraction(ctx, docID)
+}
+
+func removeDocumentExtraction(ctx context.Context, docID string) {
+	if docID == "" || dao.DB == nil {
+		return
+	}
+	if err := dao.DB.WithContext(ctx).Where("doc_id = ?", docID).Delete(&entity.DocumentExtraction{}).Error; err != nil {
+		common.Warn("removeDocumentExtraction failed for " + docID + ": " + err.Error())
+	}
+	if err := dao.DB.WithContext(ctx).Model(&entity.ExtractionItem{}).
+		Where("doc_id = ? AND status = ?", docID, "queued").
+		Update("status", "cancelled").Error; err != nil {
+		common.Warn("cancel queued extraction items failed for " + docID + ": " + err.Error())
 	}
 }

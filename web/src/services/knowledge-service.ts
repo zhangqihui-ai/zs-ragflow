@@ -697,10 +697,24 @@ export const extractDocument = (
   signal: AbortSignal,
 ) => request.post(api.documentExtract(id), { data, signal, timeout: 130000 });
 
+export const getDocumentExtraction = (id: string) =>
+  request.get(api.documentExtraction(id));
+
+export const saveDocumentExtraction = (id: string, data: object) =>
+  request.put(api.documentExtraction(id), { data });
+
 export const listExtractionTemplates = () =>
   request.get(api.extractionTemplates);
 export const saveExtractionTemplate = (name: string, config: object) =>
   request.post(api.extractionTemplates, { data: { name, config } });
+export const updateExtractionTemplate = (
+  id: string,
+  name: string,
+  config: object,
+) =>
+  request.put(api.extractionTemplates + '/' + encodeURIComponent(id), {
+    data: { name, config },
+  });
 export const deleteExtractionTemplate = (id: string) =>
   request.delete(api.extractionTemplates + '/' + encodeURIComponent(id));
 export const createExtractionBatch = (

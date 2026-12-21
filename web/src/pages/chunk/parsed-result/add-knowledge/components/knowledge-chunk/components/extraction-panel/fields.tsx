@@ -1,10 +1,19 @@
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import type { CheckedState } from '@radix-ui/react-checkbox';
 import { Plus, Trash2 } from 'lucide-react';
 
 export const control =
-  'h-8 min-w-0 rounded-md border border-border-button bg-[var(--surface)] px-2 text-sm text-text-primary focus:border-[var(--dashboard-blue)] focus:outline-none';
+  'h-8 min-w-0 rounded-md border border-border-button bg-[var(--surface)] px-2.5 text-xs text-text-primary placeholder:text-text-disabled focus:border-text-primary focus:outline-none transition-colors';
 export const bar =
-  'flex flex-wrap shrink-0 items-center gap-2 border-b border-border-button px-3 py-2';
+  'flex flex-wrap shrink-0 items-center gap-2 border-b border-border-button bg-[var(--surface)] px-3 py-2';
 const types = {
   string: '文本',
   number: '数字',
@@ -22,6 +31,26 @@ export type Field = {
 };
 export const emptyField = (): Field => ({ name: '', type: 'string' });
 const complex = (type: Field['type']) => type === 'object' || type === 'array';
+
+// WeakMap preserves stable React keys across field edits without polluting
+// serialized JSON schemas sent to the backend or shown in batch JSON edit.
+const fieldKeys = new WeakMap<Field, string>();
+let nextFieldKeyId = 1;
+
+function getFieldKey(field: Field): string {
+  let key = fieldKeys.get(field);
+  if (!key) {
+    key = `field-${nextFieldKeyId++}`;
+    fieldKeys.set(field, key);
+  }
+  return key;
+}
+
+function withPreservedKey(prev: Field, next: Field): Field {
+  fieldKeys.set(next, getFieldKey(prev));
+  return next;
+}
+
 export function validFields(rows: Field[], nested = false): boolean {
   return (
     Array.isArray(rows) &&
@@ -43,8 +72,10 @@ export function validFields(rows: Field[], nested = false): boolean {
     new Set(rows.map((f) => f.name)).size === rows.length
   );
 }
+
 const grid =
-  'grid grid-cols-[minmax(92px,1fr)_100px_minmax(110px,1.5fr)_36px_28px] items-center gap-2';
+  'grid grid-cols-[minmax(96px,1fr)_104px_minmax(110px,1.5fr)_40px_28px] items-center gap-2';
+
 export function FieldList({
   rows,
   change,
@@ -57,25 +88,50 @@ export function FieldList({
   return (
     <div
       className={
-        nested ? 'ml-4 border-l border-border-button pl-3' : 'min-w-[460px]'
+        nested
+          ? 'ml-4 border-l border-border-button bg-bg-base/40 pl-3'
+          : 'min-w-[460px] bg-[var(--surface)]'
       }
     >
       {!nested && (
         <div
-          className={grid + ' bg-bg-card px-3 py-2 text-xs text-text-secondary'}
+          className={
+            grid +
+            ' border-b border-border-button bg-bg-card px-3 py-2 text-xs font-medium text-text-secondary'
+          }
         >
           <span>字段名称</span>
           <span>字段类型</span>
           <span>字段说明</span>
-          <span>必填</span>
+          <span className="text-center">必填</span>
+          <span />
         </div>
       )}
       {rows.map((f, i) => {
         const patch = (diff: Partial<Field>) =>
-          change(rows.map((r, j) => (i === j ? { ...r, ...diff } : r)));
+          change(
+            rows.map((r, j) =>
+              i === j ? withPreservedKey(r, { ...r, ...diff }) : r,
+            ),
+          );
+        const handleRequiredChange = (checked: CheckedState) => {
+          patch({ required: checked === true });
+        };
+        const handleTypeChange = (value: string) => {
+          const type = value as Field['type'];
+          patch({
+            type,
+            children: complex(type)
+              ? (f.children ?? [emptyField()])
+              : undefined,
+          });
+        };
         return (
-          <div key={i} className="border-b border-border-button">
-            <div className={grid + ' p-3'}>
+          <div
+            key={getFieldKey(f)}
+            className="border-b border-border-button last:border-b-0"
+          >
+            <div className={grid + ' px-3 py-2'}>
               <input
                 className={control}
                 aria-label="字段名称"
@@ -83,28 +139,23 @@ export function FieldList({
                 value={f.name}
                 onChange={(e) => patch({ name: e.target.value })}
               />
-              <select
-                className={control}
-                aria-label="字段类型"
-                value={f.type}
-                onChange={(e) => {
-                  const type = e.target.value as Field['type'];
-                  patch({
-                    type,
-                    children: complex(type)
-                      ? (f.children ?? [emptyField()])
-                      : undefined,
-                  });
-                }}
-              >
-                {Object.entries(types).map(([k, v]) =>
-                  nested && complex(k as Field['type']) ? null : (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ),
-                )}
-              </select>
+              <Select value={f.type} onValueChange={handleTypeChange}>
+                <SelectTrigger
+                  aria-label="字段类型"
+                  className="h-8 bg-[var(--surface)] px-2 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(types).map(([k, v]) =>
+                    nested && complex(k as Field['type']) ? null : (
+                      <SelectItem key={k} value={k} className="text-xs">
+                        {v}
+                      </SelectItem>
+                    ),
+                  )}
+                </SelectContent>
+              </Select>
               <input
                 className={control}
                 aria-label="字段说明"
@@ -112,17 +163,18 @@ export function FieldList({
                 value={f.description ?? ''}
                 onChange={(e) => patch({ description: e.target.value })}
               />
-              <input
-                className="mx-auto size-4"
-                aria-label="必填"
-                type="checkbox"
-                checked={!!f.required}
-                onChange={(e) => patch({ required: e.target.checked })}
-              />
+              <div className="flex justify-center">
+                <Checkbox
+                  aria-label="必填"
+                  checked={!!f.required}
+                  onCheckedChange={handleRequiredChange}
+                />
+              </div>
               <Button
-                size="xs"
+                size="icon-xs"
                 variant="ghost"
                 aria-label="移除字段"
+                className="text-text-secondary hover:text-state-error"
                 onClick={() => change(rows.filter((_, j) => j !== i))}
               >
                 <Trash2 size={14} />
@@ -138,16 +190,18 @@ export function FieldList({
           </div>
         );
       })}
-      <Button
-        className="m-2"
-        size="sm"
-        variant="ghost"
-        disabled={rows.length >= 100}
-        onClick={() => change([...rows, emptyField()])}
-      >
-        <Plus size={15} />
-        {nested ? '添加子字段' : '添加字段'}
-      </Button>
+      <div className="border-t border-border-button/60 px-2 py-1.5">
+        <Button
+          size="xs"
+          variant="ghost"
+          className="h-7 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary"
+          disabled={rows.length >= 100}
+          onClick={() => change([...rows, emptyField()])}
+        >
+          <Plus size={14} />
+          {nested ? '添加子字段' : '添加字段'}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -56,3 +56,17 @@ type ExtractionItem struct {
 }
 
 func (ExtractionItem) TableName() string { return "extraction_item" }
+
+type DocumentExtraction struct {
+	ID           string          `gorm:"primaryKey;size:32" json:"id"`
+	DocID        string          `gorm:"size:32;uniqueIndex:idx_doc_extract_owner" json:"doc_id"`
+	UserID       string          `gorm:"size:32;uniqueIndex:idx_doc_extract_owner" json:"-"`
+	KbID         string          `gorm:"size:32;index" json:"kb_id"`
+	TemplateID   string          `gorm:"size:32" json:"template_id,omitempty"`
+	ReviewStatus string          `gorm:"size:32" json:"review_status"`
+	Config       json.RawMessage `gorm:"serializer:json;type:longtext" json:"config"`
+	Result       json.RawMessage `gorm:"serializer:json;type:longtext" json:"result"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+func (DocumentExtraction) TableName() string { return "document_extraction" }
