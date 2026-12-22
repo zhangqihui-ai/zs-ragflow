@@ -8,6 +8,7 @@ export function extractionWorkspace(root: string, original: string): Plugin {
     'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk',
   );
   const panel = resolve(chunk, 'components/extraction-panel');
+  const header = resolve(chunk, 'components/document-header.tsx');
   const hooks = resolve(root, 'src/settings/extraction/use-result-rows.ts');
   const reviewSave = resolve(
     root,
@@ -40,7 +41,7 @@ export function extractionWorkspace(root: string, original: string): Plugin {
     name: 'extraction-workspace',
     enforce: 'pre',
     transform(source, id) {
-      if (id !== resolve(chunk, 'index.tsx') && !id.startsWith(panel + '/'))
+      if (id !== header && id !== resolve(chunk, 'index.tsx') && !id.startsWith(panel + '/'))
         return;
       function replace(pattern: string | RegExp, next: string) {
         const updated = source.replace(pattern, next);
@@ -50,7 +51,39 @@ export function extractionWorkspace(root: string, original: string): Plugin {
           );
         source = updated;
       }
-      if (id === resolve(chunk, 'index.tsx')) {
+      if (id === header) {
+        // Keep the shared file details and focus control in separate panes.
+        replace('  focused,\n  onToggle,\n', '');
+        replace('  focused: boolean;\n  onToggle: () => void;\n', '');
+        replace(/  const label = t\(focused.*\n/, '');
+        replace('h-[52px] shrink-0 items-center gap-2 border-b border-border-button px-4 py-2',
+          'h-12 shrink-0 items-center gap-2 border-b border-border-button px-3 text-sm');
+        replace(/<span className="hidden md:inline[^]*?<\/span>/, '');
+        replace('<span className="hidden sm:inline">{t(\'chunk.details\')}</span>', '');
+        replace('title={t(\'chunk.details\')}', 'aria-label={t(\'chunk.details\')} title={t(\'chunk.details\')}');
+        replace(/      <Button\s+size="sm"\s+variant="outline"[^]*$/, `    </div>
+          );
+        }
+
+        export function FocusButton({ focused, onToggle }: { focused: boolean; onToggle: () => void }) {
+          const { t } = useTranslation();
+          const label = t(focused ? 'chunk.exitFocus' : 'chunk.focus');
+          return (
+            <Button size="icon-xs" variant="ghost" aria-label={label} title={label}
+              aria-pressed={focused} onClick={onToggle}>
+              {focused ? <Minimize /> : <Maximize />}
+            </Button>
+          );
+        }`);
+      } else if (id === resolve(chunk, 'index.tsx')) {
+        replace("import DocumentHeader from", "import DocumentHeader, { FocusButton } from");
+        replace(/        <DocumentHeader[^]*?\/>\n/, '');
+        replace('id="artifact-tree"', 'id="artifact-tree" className="flex flex-col"');
+        replace('<DocumentViewSwitch', '<DocumentHeader file={file} pages={nav.pages} />\n              <DocumentViewSwitch');
+        replace('                  {extracting ? (\n                    <div ref={setTools}',
+          '                  <div className="flex min-w-0 items-center gap-1">\n                  {extracting ? (\n                    <div ref={setTools}');
+        replace('                </div>\n                <ExtractionPanel',
+          '                    <FocusButton focused={focused} onToggle={toggleFocus} />\n                  </div>\n                </div>\n                <ExtractionPanel');
         replace(
           '  function toggleFocus()',
           `  function selectView(event: React.MouseEvent<HTMLButtonElement>) {

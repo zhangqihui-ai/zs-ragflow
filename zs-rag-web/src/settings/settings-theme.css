@@ -754,6 +754,32 @@ body:has(.knowledge-parser) {
   margin: 0;
 }
 
+/* Keep the preview switch compact without resizing the PDF navigation row. */
+.knowledge-parser [data-panel-id="artifact-tree"] > article > div:first-child {
+  height: 36px;
+  padding-inline: 10px;
+  gap: 4px;
+
+  & > .bg-bg-card {
+    padding: 2px;
+  }
+
+  & > .bg-bg-card > button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+
+  & > button,
+  & > div:not(.bg-bg-card) > button {
+    height: 26px;
+    padding-inline: 6px;
+  }
+}
+
+.knowledge-parser [data-panel-id="artifact-tree"] > article > .p-3 {
+  padding-top: 4px;
+}
+
 .compilation-builtin-section [data-testid="builtin-compilation-card"] {
   position: relative;
 }
