@@ -12,7 +12,7 @@ export const dataSourceDetail = settingsPath + '/data-source/data-source-detail-
 export const managementPages = [
   { id: 'model', label: '模型管理' },
   { id: 'mcp', label: 'MCP' },
-  { id: 'team', label: '团队空间' },
+  { id: 'team', label: '企业空间' },
 ] as const;
 
 export function managementPage(path: string) {

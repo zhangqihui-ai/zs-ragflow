@@ -112,3 +112,22 @@ docker compose -f docker-compose-dev.yml restart frontend
 使用 `openssl rand -base64 32` 生成密钥并保存在根目录 `.env`，然后更新后端容器。
 启动迁移会将存量明文凭据加密；所有 API、Ingestor 和 Syncer 进程应使用同一密钥。
 请随数据库备份保存密钥。未配置密钥时沿用明文存储；已加密的数据必须使用原密钥读取。
+
+### 企业空间 V2 升级（MySQL 8）
+
+已有开发库先停止业务写入并备份数据库，确认备份可恢复。使用新版 Go 服务初始化表结构后，在项目根目录执行预览。新建空库不需要执行数据转换。
+
+```bash
+docker compose -f docker-compose-dev.yml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE"' < docker/dev/enterprise-v2.sql
+```
+
+核对 convert 和 deactivate 数量。若返回 review_dataset_id，逐条确认历史授权，解决冲突后再继续。确认旧的待接受邀请可以撤销。执行转换时保持业务停写。
+
+```bash
+{ printf '%s\n' 'SET @apply_enterprise_v2=1;'; cat docker/dev/enterprise-v2.sql; } |
+  docker compose -f docker-compose-dev.yml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE"'
+```
+
+有业务资源或其他正式成员的个人空间保留原 ID 并转为企业，其余停用。原有企业保持原 ID。再次运行预览应无待转换空间。用不同角色检查企业切换、部门继承和个人知识库隔离后恢复写入。若需回退，在恢复写入前将代码和数据库一起恢复至升级前版本。
+
+已有平台管理员沿用原账号。没有平台管理员时默认创建 admin@ragflow.io，初始密码由 DEFAULT_SUPERUSER_PASSWORD 或 ADMIN_DEFAULT_PASSWORD 提供，未配置时随机生成并保存在后端容器的 logs/admin_bootstrap_password.txt。首次登录必须改密。请限制该文件的访问范围。平台管理员在企业管理中填写原因后可开启 30 分钟管理访问，操作写入平台审计，结束后请主动退出管理访问。

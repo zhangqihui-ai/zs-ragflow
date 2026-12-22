@@ -99,8 +99,8 @@ func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, re
 	}
 	if req.Permission != nil {
 		permission := strings.TrimSpace(*req.Permission)
-		if permission != "me" && permission != "team" {
-			return nil, common.CodeDataError, errors.New("Input should be 'me' or 'team'")
+		if permission != "me" && permission != "team" && permission != "department" {
+			return nil, common.CodeDataError, errors.New("无效的知识库可见范围")
 		}
 		simpleUpdates["permission"] = permission
 	}
@@ -185,18 +185,22 @@ func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, re
 	var scheduledTaskIDs []string
 	var pagerankUpdate *datasetPagerankUpdate
 	err = dao.DB.Transaction(func(tx *gorm.DB) error {
-		sharedWorkspace := false
+		if req.DepartmentIDs != nil && req.Permission == nil {
+			txCode = common.CodeBadRequest
+			return errors.New("请选择可见范围")
+		}
 		if req.Permission != nil {
 			// Serialize visibility changes with a member's departure from a shared workspace.
 			var workspace entity.Tenant
 			err := tx.WithContext(ctx).Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).
-				Take(&workspace, "id = ? AND status = ? AND workspace_type IN ?", dataset.TenantID, entity.StatusValid,
-					[]string{entity.WorkspacePersonal, entity.WorkspaceEnterprise}).Error
+				Take(&workspace, "id = ? AND status = ? AND workspace_type = ?", dataset.TenantID, entity.StatusValid, entity.WorkspaceEnterprise).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				txCode = common.CodeServerError
 				return err
 			}
-			sharedWorkspace = err == nil
+			if err != nil && permission.WorkspaceTeamFromContext(ctx) != "" {
+				return err
+			}
 		}
 		lockedKB, code, authErr := d.lockAccessibleDatasetForUpdate(ctx, tx, datasetID)
 		if authErr != nil {
@@ -231,7 +235,7 @@ func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, re
 			updates[key] = value
 		}
 		if permissionValue, ok := updates["permission"].(string); ok {
-			if permissionValue != lockedKB.Permission {
+			if permissionValue != lockedKB.Permission || req.DepartmentIDs != nil {
 				accessErr := permission.NewLockingDatabaseChecker(tx).CheckResource(
 					ctx,
 					permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: datasetID},
@@ -241,11 +245,9 @@ func (d *DatasetService) UpdateDataset(ctx context.Context, datasetID string, re
 					txCode, accessErr = permissionresponse.Normalize(accessErr)
 					return accessErr
 				}
-				if sharedWorkspace && lockedKB.Permission == string(entity.TenantPermissionTeam) &&
-					permissionValue == string(entity.TenantPermissionMe) {
-					// "Only me" grants private access to the member making the change.
-					updates["created_by"] = userID
-					updates["user_id"] = userID
+				if err := service.SetDatasetVisibility(ctx, tx, lockedKB, permissionValue, req.DepartmentIDs); err != nil {
+					txCode = common.CodeBadRequest
+					return err
 				}
 			}
 			if permissionValue == lockedKB.Permission {

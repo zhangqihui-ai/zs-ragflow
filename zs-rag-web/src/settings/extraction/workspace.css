@@ -62,6 +62,15 @@
 .ex-config > :not(:first-child) {
   order: 2;
 }
+.ex-config > .ex-model-select {
+  display: flex;
+  align-items: center;
+  order: 0;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+  width: min(360px, 100%);
+}
 .ex-config strong {
   margin-right: auto;
   font-size: 13px;

@@ -17,15 +17,10 @@
 package handler
 
 import (
-	"crypto/tls"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/mail"
-	"net/smtp"
 
 	"ragflow/internal/permission"
-	"ragflow/internal/server"
 	"strings"
 	"time"
 
@@ -35,7 +30,6 @@ import (
 	"ragflow/internal/service"
 	dataset "ragflow/internal/service/dataset"
 
-	"go.uber.org/zap"
 	"ragflow/internal/dao"
 )
 
@@ -349,141 +343,7 @@ func (h *TenantHandler) ListTenantMembers(c *gin.Context) {
 	common.RespondSuccessList(c, members, "success")
 }
 
-// tenantSMTPConfig returns the SMTP settings together with a flag telling
-// whether they are usable. SMTP is optional: when it is not configured the
-// caller must skip sending instead of failing the request.
-func tenantSMTPConfig() (common.SMTPConfig, bool) {
-	config := server.GetConfig()
-	if config == nil {
-		return common.SMTPConfig{}, false
-	}
-
-	smtpCfg := config.GetSMTPConfig()
-	if smtpCfg.MailServer == "" || smtpCfg.MailPort == 0 || smtpCfg.MailFromAddress == "" {
-		return common.SMTPConfig{}, false
-	}
-	return smtpCfg, true
-}
-
-func sendTenantInviteEmail(smtpCfg common.SMTPConfig, toEmail, recipientEmail, tenantID, inviter string) error {
-	from := mail.Address{
-		Name:    smtpCfg.MailFromName,
-		Address: smtpCfg.MailFromAddress,
-	}
-	to := mail.Address{Address: toEmail}
-	subject := "RAGFlow Invitation"
-	body := fmt.Sprintf(
-		"Hi %s,\n%s has invited you to join their team (ID: %s).\nClick the link below to complete your registration:\n%s\nIf you did not request this, please ignore this email.\n",
-		recipientEmail,
-		inviter,
-		tenantID,
-		smtpCfg.MailFrontendURL,
-	)
-	message := strings.Join([]string{
-		fmt.Sprintf("From: %s", from.String()),
-		fmt.Sprintf("To: %s", to.String()),
-		fmt.Sprintf("Subject: %s", subject),
-		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=UTF-8",
-		"",
-		body,
-	}, "\r\n")
-
-	address := fmt.Sprintf("%s:%d", smtpCfg.MailServer, smtpCfg.MailPort)
-	var auth smtp.Auth
-	if smtpCfg.MailUsername != "" || smtpCfg.MailPassword != "" {
-		auth = smtp.PlainAuth("", smtpCfg.MailUsername, smtpCfg.MailPassword, smtpCfg.MailServer)
-	}
-
-	if smtpCfg.MailUseSSL {
-		return sendMailWithTLS(address, smtpCfg.MailServer, auth, from.Address, []string{to.Address}, []byte(message))
-	}
-
-	client, err := smtp.Dial(address)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	if smtpCfg.MailUseTLS {
-		tlsConfig := &tls.Config{ServerName: smtpCfg.MailServer}
-		if err = client.StartTLS(tlsConfig); err != nil {
-			return err
-		}
-	}
-	if auth != nil {
-		if err = client.Auth(auth); err != nil {
-			return err
-		}
-	}
-	if err = client.Mail(from.Address); err != nil {
-		return err
-	}
-	if err = client.Rcpt(to.Address); err != nil {
-		return err
-	}
-	writer, err := client.Data()
-	if err != nil {
-		return err
-	}
-	if _, err = writer.Write([]byte(message)); err != nil {
-		_ = writer.Close()
-		return err
-	}
-	if err = writer.Close(); err != nil {
-		return err
-	}
-	return client.Quit()
-}
-
-func sendMailWithTLS(addr, host string, auth smtp.Auth, from string, to []string, msg []byte) error {
-	conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: host})
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	if auth != nil {
-		if err = client.Auth(auth); err != nil {
-			return err
-		}
-	}
-	if err = client.Mail(from); err != nil {
-		return err
-	}
-	for _, recipient := range to {
-		if err = client.Rcpt(recipient); err != nil {
-			return err
-		}
-	}
-	writer, err := client.Data()
-	if err != nil {
-		return err
-	}
-	if _, err = writer.Write(msg); err != nil {
-		_ = writer.Close()
-		return err
-	}
-	if err = writer.Close(); err != nil {
-		return err
-	}
-	return client.Quit()
-}
-
-// AddTenantMember invites a user (by email) to the tenant.
-// @Summary Invite a user to a tenant
-// @Tags tenants
-// @Accept json
-// @Produce json
-// @Param tenant_id path string true "Tenant ID"
-// @Param request body service.AddMemberRequest true "Invite request"
-// @Router /api/v1/tenants/{tenant_id}/users [post]
+// AddTenantMember directly enrolls a registered user.
 func (h *TenantHandler) AddTenantMember(c *gin.Context) {
 	startAt := time.Now()
 	operationLog := &common.OperationLog{
@@ -536,23 +396,6 @@ func (h *TenantHandler) AddTenantMember(c *gin.Context) {
 		operationLog.Code = int(code)
 		operationLog.Error = err
 		return
-	}
-
-	inviter := user.Nickname
-	if inviter == "" {
-		inviter = user.Email
-	}
-	// The member is already invited at this point; a missing or broken SMTP
-	// setup must not turn the whole invitation into a failure.
-	if smtpCfg, ok := tenantSMTPConfig(); ok {
-		if err = sendTenantInviteEmail(smtpCfg, req.Email, req.Email, tenantID, inviter); err != nil {
-			common.Warn("failed to send tenant invite email",
-				zap.String("tenant_id", tenantID),
-				zap.String("email", req.Email),
-				zap.Error(err))
-			operationLog.Code = int(common.CodeServerError)
-			operationLog.Error = err
-		}
 	}
 
 	common.RespondSuccess(c, resp, "success")
@@ -612,53 +455,6 @@ func (h *TenantHandler) RemoveTenantMember(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	code, err := h.tenantService.RemoveMember(ctx, tenantID, body.UserID, strings.TrimSpace(body.RecipientUserID))
-	if err != nil {
-		common.RespondError(c, code, err.Error())
-		operationLog.Code = int(code)
-		operationLog.Error = err
-		return
-	}
-	common.RespondSuccess(c, nil, "success")
-}
-
-// AcceptTenantInvite accepts a pending invitation, transitioning membership status to joined.
-// @Summary Accept tenant invitation
-// @Tags tenants
-// @Produce json
-// @Param tenant_id path string true "Tenant ID"
-// @Router /api/v1/tenants/{tenant_id} [patch]
-func (h *TenantHandler) AcceptTenantInvite(c *gin.Context) {
-	startAt := time.Now()
-	operationLog := &common.OperationLog{
-		EventTime:  startAt,
-		Operation:  "set_tenant_info",
-		APIPath:    c.FullPath(),
-		HTTPMethod: c.Request.Method,
-		IPAddress:  c.ClientIP(),
-	}
-	defer func() {
-		operationLog.DurationMS = time.Since(startAt).Milliseconds()
-		common.Audit(operationLog)
-	}()
-
-	user, errorCode, errorMessage := GetUser(c)
-	if errorCode != common.CodeSuccess {
-		common.RespondError(c, errorCode, errorMessage)
-		operationLog.Code = int(errorCode)
-		operationLog.Error = errors.New(errorMessage)
-		return
-	}
-	operationLog.UserID = user.ID
-
-	tenantID := c.Param("tenant_id")
-	if tenantID == "" {
-		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, "tenant_id is required")
-		operationLog.Code = int(common.CodeArgumentError)
-		operationLog.Error = errors.New("tenant_id is required")
-		return
-	}
-	ctx := c.Request.Context()
-	code, err := h.tenantService.AcceptInvite(ctx, tenantID)
 	if err != nil {
 		common.RespondError(c, code, err.Error())
 		operationLog.Code = int(code)

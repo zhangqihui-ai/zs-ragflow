@@ -421,7 +421,7 @@ var listDatasetsAllowedParams = map[string]bool{
 
 var createDatasetAllowedFields = map[string]bool{
 	"name": true, "embedding_model": true, "parser_config": true,
-	"language": true, "permission": true, "parser_id": true,
+	"language": true, "department_ids": true, "permission": true, "parser_id": true,
 	"pipeline_id": true, "pipeline_version_id": true, "parse_type": true,
 }
 
@@ -429,7 +429,7 @@ var createDatasetAllowedFields = map[string]bool{
 // (CreateDatasetReq fields + dataset_id/pagerank/language/connectors).
 var updateDatasetAllowedFields = map[string]bool{
 	"name": true, "avatar": true, "description": true, "embedding_model": true,
-	"permission": true, "parse_type": true, "pipeline_id": true, "pipeline_version_id": true, "chunk_method": true,
+	"department_ids": true, "permission": true, "parse_type": true, "pipeline_id": true, "pipeline_version_id": true, "chunk_method": true,
 	"parser_id": true, "parser_config": true, "auto_metadata_config": true,
 	"dataset_id": true, "pagerank": true, "language": true, "connectors": true,
 }

@@ -214,97 +214,12 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 		return nil, fmt.Errorf("failed to create user: %w", err)
 	}
 
-	// 2. Create tenant (tenant_id = user_id)
-	tenantName := common.PersonalWorkspaceName(strings.SplitN(username, "@", 2)[0])
-
-	// Get default model IDs from config
-	cfg := server.GetConfig()
-	chatModel := ""
-	embeddingModel := ""
-	asrModel := ""
-	vlmModel := ""
-	rerankModel := ""
-	var ttsModel *string = nil
-	var ocrModel *string = nil
-	parserIDs := "naive:General,qa:Q&A,manual:Manual,table:Table,paper:Paper,book:Book,laws:Laws,presentation:Presentation,picture:Picture,one:One,audio:Audio,email:Email"
-
-	if cfg != nil {
-		chatModel = cfg.GetDefaultChatModel().Name
-		embeddingModel = cfg.GetDefaultEmbeddingModel().Name
-		asrModel = cfg.GetDefaultASRModel().Name
-		vlmModel = cfg.GetDefaultVisionModel().Name
-		rerankModel = cfg.GetDefaultRerankModel().Name
-		ttsModelStr := cfg.GetDefaultTTSModel().Name
-		ttsModel = &ttsModelStr
-		ocrModelStr := cfg.GetDefaultOCRModel().Name
-		ocrModel = &ocrModelStr
-	}
-
-	tenantStatus := "1"
-	tenant := &entity.Tenant{
-		ID:            userID,
-		Name:          &tenantName,
-		WorkspaceType: entity.WorkspacePersonal,
-		ParserIDs:     parserIDs,
-		Credit:        512,
-		Status:        &tenantStatus,
-	}
-	if err = dao.ApplyDefaultTenantInviteEnabled(ctx, tx, tenant); err != nil {
-		rollbackTx()
-		return nil, fmt.Errorf("failed to initialize tenant invitation setting: %w", err)
-	}
-	if err = dao.NewTenantDAO().Create(ctx, tx, tenant); err != nil {
-		rollbackTx()
-		return nil, fmt.Errorf("failed to create tenant: %w", err)
-	}
-
-	// 3. Create user-tenant relation
-	userTenantStatus := "1"
-	userTenant := &entity.UserTenant{
-		ID:        common.GenerateToken(),
-		UserID:    userID,
-		TenantID:  userID,
-		Role:      "owner",
-		InvitedBy: userID,
-		Status:    &userTenantStatus,
-		LLMID:     chatModel,
-		EmbdID:    embeddingModel,
-		ASRID:     asrModel,
-		Img2TxtID: vlmModel,
-		RerankID:  rerankModel,
-		TTSID:     ttsModel,
-		OCRID:     ocrModel,
-	}
-	if err = tx.Create(userTenant).Error; err != nil {
-		rollbackTx()
-		return nil, fmt.Errorf("failed to create user-tenant relation: %w", err)
-	}
-
-	// 4. Create root file folder
-	fileID := common.GenerateToken()
-	fileLocation := ""
-	file := &entity.File{
-		ID:        fileID,
-		ParentID:  fileID,
-		UserID:    userID,
-		TenantID:  userID,
-		CreatedBy: userID,
-		Name:      "/",
-		Type:      "folder",
-		Size:      0,
-		Location:  &fileLocation,
-	}
-	if err = tx.Create(file).Error; err != nil {
-		rollbackTx()
-		return nil, fmt.Errorf("failed to create root file folder: %w", err)
-	}
-
 	// Commit transaction
 	if err = tx.Commit().Error; err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
-	common.Info("Create user success with tenant and related data", zap.String("username", username))
+	common.Info("Create user success", zap.String("username", username))
 
 	return map[string]interface{}{
 		"id":           user.ID,
@@ -1492,25 +1407,22 @@ func (s *Service) InitDefaultAdmin() error {
 		}
 
 		user := &entity.User{
-			ID:              userID,
-			Email:           defaultEmail,
-			Nickname:        defaultNickname,
-			Password:        &hashedPassword,
-			AccessToken:     &accessToken,
-			Status:          &status,
-			IsActive:        "1",
-			IsAuthenticated: "1",
-			IsAnonymous:     "0",
-			LoginChannel:    &loginChannel,
-			IsSuperuser:     &isSuperuser,
+			ID:                 userID,
+			Email:              defaultEmail,
+			MustChangePassword: true,
+			Nickname:           defaultNickname,
+			Password:           &hashedPassword,
+			AccessToken:        &accessToken,
+			Status:             &status,
+			IsActive:           "1",
+			IsAuthenticated:    "1",
+			IsAnonymous:        "0",
+			LoginChannel:       &loginChannel,
+			IsSuperuser:        &isSuperuser,
 		}
 
 		if err = dao.DB.Create(user).Error; err != nil {
 			return fmt.Errorf("can't init admin: %w", err)
-		}
-
-		if err = s.addTenantForAdmin(userID, defaultNickname); err != nil {
-			return fmt.Errorf("failed to add tenant for admin: %w", err)
 		}
 
 		common.Info("Init default super user successfully")
@@ -1518,61 +1430,11 @@ func (s *Service) InitDefaultAdmin() error {
 	}
 
 	for _, user := range users {
-		if user.IsActive != "1" {
-			return fmt.Errorf("no active admin. Please update 'is_active' in db manually")
+		if user.IsActive == "1" {
+			return nil
 		}
 	}
-
-	for _, user := range users {
-		if user.Email == defaultEmail {
-			// Check if tenant exists
-			var count int64
-			dao.DB.Model(&entity.UserTenant{}).Where("user_id = ? AND status = ?", user.ID, "1").Count(&count)
-			if count == 0 {
-				nickname := defaultNickname
-				if user.Nickname != "" {
-					nickname = user.Nickname
-				}
-				if err = s.addTenantForAdmin(user.ID, nickname); err != nil {
-					return err
-				}
-			}
-			break
-		}
-	}
-
-	common.Info("Init default super user successfully")
-	return nil
-}
-
-// addTenantForAdmin add tenant for admin user
-func (s *Service) addTenantForAdmin(userID, nickname string) error {
-	status := "1"
-	role := "owner"
-	tenantName := common.PersonalWorkspaceName(nickname)
-
-	tenant := &entity.Tenant{
-		ID:            userID,
-		Name:          &tenantName,
-		WorkspaceType: entity.WorkspacePersonal,
-	}
-	if err := dao.ApplyDefaultTenantInviteEnabled(context.Background(), dao.DB, tenant); err != nil {
-		return fmt.Errorf("failed to initialize tenant invitation setting: %w", err)
-	}
-
-	if err := dao.NewTenantDAO().Create(context.Background(), dao.DB, tenant); err != nil {
-		return err
-	}
-
-	userTenant := &entity.UserTenant{
-		TenantID:  userID,
-		UserID:    userID,
-		InvitedBy: userID,
-		Role:      role,
-		Status:    &status,
-	}
-
-	return dao.DB.Create(userTenant).Error
+	return fmt.Errorf("no active platform administrator")
 }
 
 func (s *Service) GetModelByModelName(modelName string) (*modelModule.Model, error) {

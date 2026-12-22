@@ -5,6 +5,8 @@ export type DatasetRow = Dataset & {
   created_by?: string;
   creator_nickname?: string;
   permission?: string;
+  department_ids?: string[];
+  department_names?: string[];
   parser_id?: string;
   pipeline_id?: string;
   embedding_model?: string;
@@ -94,12 +96,13 @@ export async function embeddingOptions(token: string, signal: AbortSignal) {
   return { options, defaultId };
 }
 
-export type DatasetPermission = "me" | "team";
+export type DatasetPermission = "me" | "team" | "department";
 
 export type CreateDataset = {
   name: string;
   embedding_model: string;
   permission: DatasetPermission;
+  department_ids?: string[];
 } & (
   | { parse_type: 1; parser_id: string }
   | { parse_type: 2; pipeline_id: string; pipeline_version_id: string }
@@ -115,7 +118,12 @@ export function createDataset(data: CreateDataset, token: string) {
 
 export function updateDataset(
   id: string,
-  data: { name: string; description: string; permission?: DatasetPermission },
+  data: {
+    name: string;
+    description: string;
+    permission?: DatasetPermission;
+    department_ids?: string[];
+  },
   token: string,
 ) {
   return api(

@@ -46,6 +46,7 @@ function appendSuggestionsToPrompt(
 
 export interface PromptModeEditorProps {
   docId: string;
+  modelId?: string;
   endpoint: string;
   value: string;
   controlClassName: string;
@@ -54,13 +55,14 @@ export interface PromptModeEditorProps {
 
 export function PromptModeEditor({
   docId,
+  modelId,
   endpoint,
   value,
   controlClassName,
   onChange,
 }: PromptModeEditorProps) {
   const { summary, suggestions, loading, error, refresh } =
-    useDocumentSuggestions(docId, endpoint, true);
+    useDocumentSuggestions(docId, endpoint, true, modelId);
 
   const handleTextChange = useCallback(
     (event: ChangeEvent<HTMLTextAreaElement>) => {

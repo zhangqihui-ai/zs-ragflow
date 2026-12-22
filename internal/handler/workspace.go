@@ -71,7 +71,7 @@ func (h *TenantHandler) ArchiveWorkspace(c *gin.Context) {
 
 func (h *TenantHandler) GetWorkspaceLeaveDetails(c *gin.Context) {
 	tenantID := c.Param("tenant_id")
-	details, err := h.tenantService.WorkspaceLeaveDetails(c.Request.Context(), tenantID)
+	details, err := h.tenantService.WorkspaceLeaveDetails(c.Request.Context(), tenantID, c.Param("user_id"))
 	respondWorkspace(c, details, err)
 }
 

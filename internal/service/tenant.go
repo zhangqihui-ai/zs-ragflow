@@ -82,6 +82,9 @@ func tenantMemberPermission(ctx context.Context, db *gorm.DB, tenantID string, r
 	if err := checker.CheckTenant(ctx, tenantID, requirement); err != nil {
 		return nil, 0, err
 	}
+	if permission.HasManagementAccess(ctx, userID, tenantID) {
+		return &entity.UserTenant{UserID: userID, TenantID: tenantID, Role: TenantRoleOwner}, 0, nil
+	}
 	var communityMembership entity.UserTenant
 	if err := db.WithContext(ctx).
 		Where("user_id = ? AND tenant_id = ? AND status = ?", userID, tenantID, string(entity.StatusValid)).
@@ -333,23 +336,23 @@ const (
 
 // TenantMemberResponse is one entry in the member list response.
 type TenantMemberResponse struct {
-	JoinedAt        *int64  `json:"joined_at,omitempty"`
+	JoinedAt        *int64   `json:"joined_at,omitempty"`
 	IsSelf          bool     `json:"is_self,omitempty"`
 	DepartmentID    *string  `json:"department_id"`
 	DepartmentIDs   []string `json:"department_ids,omitempty"`
-	ID              string  `json:"id"`
-	UserID          string  `json:"user_id"`
-	Role            string  `json:"role"`
-	Status          string  `json:"status"`
-	Nickname        string  `json:"nickname"`
-	Email           string  `json:"email"`
-	Avatar          string  `json:"avatar"`
-	IsAuthenticated bool    `json:"is_authenticated"`
-	IsActive        string  `json:"is_active"`
-	IsAnonymous     bool    `json:"is_anonymous"`
-	IsSuperuser     bool    `json:"is_superuser"`
-	UpdateDate      string  `json:"update_date"`
-	DeltaSeconds    float64 `json:"delta_seconds"`
+	ID              string   `json:"id"`
+	UserID          string   `json:"user_id"`
+	Role            string   `json:"role"`
+	Status          string   `json:"status"`
+	Nickname        string   `json:"nickname"`
+	Email           string   `json:"email"`
+	Avatar          string   `json:"avatar"`
+	IsAuthenticated bool     `json:"is_authenticated"`
+	IsActive        string   `json:"is_active"`
+	IsAnonymous     bool     `json:"is_anonymous"`
+	IsSuperuser     bool     `json:"is_superuser"`
+	UpdateDate      string   `json:"update_date"`
+	DeltaSeconds    float64  `json:"delta_seconds"`
 }
 
 // ListMembers returns members of the requested workspace.
@@ -403,11 +406,12 @@ func tenantMemberFromRow(r *dao.TenantMemberItem) *TenantMemberResponse {
 	}
 }
 
-// AddMemberRequest holds the invite payload.
+// AddMemberRequest specifies a registered account and its enterprise roles.
 type AddMemberRequest struct {
-	Role         string  `json:"role"`
-	DepartmentID *string `json:"department_id"`
-	Email        string  `json:"email"`
+	Role          string   `json:"role"`
+	DepartmentIDs []string `json:"department_ids"`
+	DepartmentID  *string  `json:"department_id"`
+	Email         string   `json:"email"`
 }
 
 // AddMemberResponse holds the new member's public data.
@@ -418,9 +422,8 @@ type AddMemberResponse struct {
 	Nickname string `json:"nickname"`
 }
 
-// AddMember invites a user (by email) to the tenant.
+// AddMember enrolls a registered account immediately.
 func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *AddMemberRequest) (*AddMemberResponse, common.ErrorCode, error) {
-	userID := permission.UserIDFromContext(ctx)
 	if _, _, err := tenantMemberPermission(ctx, dao.DB.WithContext(ctx), tenantID, entity.TenantPermissionManageMembers); err != nil {
 		return nil, tenantRoleErrorCode(err), err
 	}
@@ -428,6 +431,14 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 		return nil, common.CodeArgumentError, fmt.Errorf("request is required")
 	}
 	role := req.Role
+	if role == "" {
+		role = TenantRoleNormal
+	}
+	if len(req.DepartmentIDs) > 0 {
+		req.DepartmentID = &req.DepartmentIDs[0]
+	} else if req.DepartmentID != nil {
+		req.DepartmentIDs = []string{*req.DepartmentID}
+	}
 	if role == "editor" {
 		role = TenantRoleNormal
 	}
@@ -447,10 +458,6 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 	if strings.TrimSpace(req.Email) == "" {
 		return nil, common.CodeArgumentError, fmt.Errorf("email is required")
 	}
-	if code, err := s.checkTenantInviteEnabled(ctx, tenantID); err != nil {
-		return nil, code, err
-	}
-
 	invitee, err := s.userDAO.GetByEmail(ctx, dao.DB, req.Email)
 	if err != nil {
 		if dao.IsNotFoundErr(err) {
@@ -458,68 +465,13 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 		}
 		return nil, common.CodeDataError, err
 	}
-	var membership entity.UserTenant
-	err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if req.DepartmentID != nil || role != "" {
-			tenant, err := dao.LockActiveWorkspace(ctx, tx, tenantID)
-			if err != nil {
-				return err
-			}
-			if !tenant.SharesResources() || (req.DepartmentID != nil && tenant.WorkspaceType != entity.WorkspaceEnterprise) {
-				return permission.ErrResourceNotFound
-			}
-			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
-				return err
-			}
-			if role == TenantRoleAdmin {
-				if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
-					return common.NewCodedError(common.CodeForbidden, "仅所有者可邀请管理员")
-				}
-			}
-			if req.DepartmentID != nil {
-				if err := loadWorkspaceDepartment(tx, tenantID, *req.DepartmentID); err != nil {
-					return err
-				}
-			}
-		}
-		var existing entity.UserTenant
-		loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("user_id = ? AND tenant_id = ?", invitee.ID, tenantID).Take(&existing).Error
-		if loadErr != nil && !errors.Is(loadErr, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("load existing Tenant membership: %w", loadErr)
-		}
-		if errors.Is(loadErr, gorm.ErrRecordNotFound) {
-			status := entity.TenantMembershipStatusInvited
-			membership = entity.UserTenant{Role: role, WorkspaceDepartmentID: req.DepartmentID, ID: common.GenerateUUID(), UserID: invitee.ID, TenantID: tenantID, InvitedBy: userID, Status: &status}
-			if err := tx.Create(&membership).Error; err != nil {
-				return fmt.Errorf("failed to create invitation: %w", err)
-			}
-			return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.invited", "user", invitee.ID, "tenant_membership", membership.ID, "invite", 0, 0, nil,
-				map[string]interface{}{"user_id": invitee.ID, "email": invitee.Email, "role": membership.Role, "invited_by": userID, "status": status})
-		}
-		oldStatus := tenantMembershipStatus(existing.Status)
-		switch oldStatus {
-		case entity.TenantMembershipStatusJoined:
-			if existing.Role == TenantRoleOwner {
-				return common.NewCodedError(common.CodeDataError, "user is already the tenant owner")
-			}
-			return common.NewCodedError(common.CodeDataError, "user is already a member")
-		case entity.TenantMembershipStatusInvited:
-			return common.NewCodedError(common.CodeDataError, "user already has a pending invitation")
-		case entity.TenantMembershipStatusRequested, entity.TenantMembershipStatusRejected, entity.TenantMembershipStatusLeft, entity.TenantMembershipStatusRemoved:
-		default:
-			return common.NewCodedError(common.CodeConflict, "Tenant membership has an unsupported status")
-		}
-		before := map[string]interface{}{"user_id": invitee.ID, "role": existing.Role, "status": oldStatus, "invited_by": existing.InvitedBy}
-		status := entity.TenantMembershipStatusInvited
-		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{"role": role, "status": status, "invited_by": userID, "workspace_department_id": req.DepartmentID, "joined_at": nil}).Error; err != nil {
-			return fmt.Errorf("reinvite Tenant member: %w", err)
-		}
-		existing.Role, existing.InvitedBy, existing.Status = role, userID, &status
-		membership = existing
-		return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.invited", "user", invitee.ID, "tenant_membership", membership.ID, "invite", 0, 0, before,
-			map[string]interface{}{"user_id": invitee.ID, "email": invitee.Email, "role": membership.Role, "invited_by": userID, "status": status})
-	})
+	if invitee.IsSuperuser != nil && *invitee.IsSuperuser {
+		return nil, common.CodeForbidden, errors.New("平台管理员请通过管理访问进入企业")
+	}
+	if invitee.IsActive != "1" || invitee.Status == nil || *invitee.Status != "1" {
+		return nil, common.CodeForbidden, errors.New("账号已停用")
+	}
+	err = dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return enrollMember(ctx, tx, tenantID, req, invitee, role) })
 	if err != nil {
 		return nil, tenantRoleErrorCode(err), err
 	}
@@ -625,6 +577,11 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 			eventType, actionType = "tenant.invitation.revoked", "revoke"
 		}
 
+		if shared && oldStatus == entity.TenantMembershipStatusJoined {
+			if err := releaseMembershipResources(tx, tenantID, targetUserID); err != nil {
+				return err
+			}
+		}
 		before := map[string]interface{}{
 			"user_id": membership.UserID, "role": membership.Role,
 			"invited_by": membership.InvitedBy, "status": oldStatus,
@@ -655,78 +612,6 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 	return common.CodeSuccess, nil
 }
 
-// AcceptInvite activates the invited role or the tenant default.
-func (s *TenantService) AcceptInvite(ctx context.Context, tenantID string) (common.ErrorCode, error) {
-	userID := permission.UserIDFromContext(ctx)
-	// Seat quota is enforced again at acceptance time: several pending
-	// invitations can each fit the remaining seat but not all of them.
-	if billingService := billing.Get(); billingService != nil && billingService.Enabled() {
-		if quotaErr := billingService.CheckResources(ctx, tenantID, billing.ResourceDelta{Members: 1}); quotaErr != nil {
-			if _, ok := quotaErr.(*billing.InsufficientResourceError); ok {
-				return common.CodeBillingSeatsInsufficient, quotaErr
-			}
-			return common.CodeServerError, quotaErr
-		}
-	}
-
-	if s.userTenantDAO == nil {
-		return common.CodeServerError, fmt.Errorf("userTenantDAO not initialized")
-	}
-	err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var membership entity.UserTenant
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("user_id = ? AND tenant_id = ?", userID, tenantID).Take(&membership).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return common.NewCodedError(common.CodeDataError, "no pending invitation found")
-			}
-			return fmt.Errorf("load pending Tenant invitation: %w", err)
-		}
-		if tenantMembershipStatus(membership.Status) != entity.TenantMembershipStatusInvited {
-			return common.NewCodedError(common.CodeArgumentError, "no pending invitation to accept")
-		}
-		role, err := resolveTenantInviteRole(tx, tenantID)
-		if err != nil {
-			return err
-		}
-		if membership.Role == TenantRoleViewer || membership.Role == TenantRoleAdmin || membership.Role == TenantRoleNormal {
-			role = tenantInviteRole{value: membership.Role}
-		}
-		if strings.TrimSpace(role.value) == "" {
-			return common.NewCodedError(common.CodeConflict, "Tenant default role is invalid")
-		}
-		status := entity.TenantMembershipStatusJoined
-		if err := tx.Model(&entity.UserTenant{}).Where("id = ?", membership.ID).
-			Updates(map[string]interface{}{"role": role.value, "status": status, "joined_at": time.Now().UnixMilli()}).Error; err != nil {
-			return fmt.Errorf("accept Tenant invitation: %w", err)
-		}
-		if membership.WorkspaceDepartmentID != nil && *membership.WorkspaceDepartmentID != "" && tx.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
-			link := entity.WorkspaceDepartmentMember{
-				ID:           common.GenerateToken(),
-				TenantID:     tenantID,
-				DepartmentID: *membership.WorkspaceDepartmentID,
-				UserID:       userID,
-				IsPrimary:    true,
-			}
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&link).Error; err != nil {
-				return fmt.Errorf("link invited department membership: %w", err)
-			}
-		}
-		before := map[string]interface{}{"user_id": userID, "role": membership.Role, "status": tenantMembershipStatus(membership.Status)}
-		after := map[string]interface{}{"user_id": userID, "role": role.value, "status": status}
-		if role.roleID != nil {
-			after["role_id"] = *role.roleID
-		}
-		if role.roleName != "" {
-			after["role_name"] = role.roleName
-		}
-		return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.joined", "user", userID, "tenant_membership", membership.ID, "join", 0, 0, before, after)
-	})
-	if err != nil {
-		return tenantRoleErrorCode(err), err
-	}
-	return common.CodeSuccess, nil
-}
-
 func tenantMembershipStatus(status *string) string {
 	if status == nil {
 		return ""
@@ -740,4 +625,87 @@ func tenantMemberResponse(user *entity.User) *AddMemberResponse {
 		avatar = *user.Avatar
 	}
 	return &AddMemberResponse{ID: user.ID, Avatar: avatar, Email: user.Email, Nickname: user.Nickname}
+}
+
+func enrollMember(ctx context.Context, tx *gorm.DB, tenantID string, req *AddMemberRequest, invitee *entity.User, role string) error {
+	userID := permission.UserIDFromContext(ctx)
+	var membership entity.UserTenant
+
+	{
+		tenant, err := dao.LockActiveWorkspace(ctx, tx, tenantID)
+		if err != nil {
+			return err
+		}
+		if tenant.WorkspaceType != entity.WorkspaceEnterprise {
+			return permission.ErrResourceNotFound
+		}
+		if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			return err
+		}
+		if role == TenantRoleAdmin {
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+				return common.NewCodedError(common.CodeForbidden, "仅所有者可添加管理员")
+			}
+		}
+		for _, id := range req.DepartmentIDs {
+			if err := loadWorkspaceDepartment(tx, tenantID, id); err != nil {
+				return err
+			}
+		}
+	}
+	var existing entity.UserTenant
+	loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("user_id = ? AND tenant_id = ?", invitee.ID, tenantID).Take(&existing).Error
+	if loadErr != nil && !errors.Is(loadErr, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("load existing Tenant membership: %w", loadErr)
+	}
+	now := time.Now().UnixMilli()
+	status := entity.TenantMembershipStatusJoined
+	if loadErr == nil && tenantMembershipStatus(existing.Status) == status {
+		return common.NewCodedError(common.CodeConflict, "该账号已加入企业")
+	}
+	membership = entity.UserTenant{ID: common.GenerateUUID(), TenantID: tenantID, UserID: invitee.ID, JoinedAt: &now, Status: &status, Role: role, InvitedBy: userID, WorkspaceDepartmentID: req.DepartmentID}
+	if loadErr == nil {
+		membership.ID = existing.ID
+		if err := tx.Model(&existing).Updates(map[string]interface{}{"status": status, "role": role, "joined_at": now, "invited_by": userID, "workspace_department_id": req.DepartmentID}).Error; err != nil {
+			return err
+		}
+	} else if err := tx.Create(&membership).Error; err != nil {
+		return err
+	}
+	if tx.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+		if err := tx.Where("tenant_id=? AND user_id=?", tenantID, invitee.ID).Delete(&entity.WorkspaceDepartmentMember{}).Error; err != nil {
+			return err
+		}
+		for i, id := range common.Deduplicate(req.DepartmentIDs) {
+			if err := tx.Create(&entity.WorkspaceDepartmentMember{ID: common.GenerateToken(), UserID: invitee.ID, TenantID: tenantID, DepartmentID: id, IsPrimary: i == 0}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.added", "user", invitee.ID, "tenant_membership", membership.ID, "add", 0, 0, nil, map[string]interface{}{"role": role, "departments": req.DepartmentIDs})
+}
+
+// AddNewEnterpriseAccount enrolls a just-created account in the platform transaction.
+func AddNewEnterpriseAccount(ctx context.Context, tx *gorm.DB, tenant, id, role string, ids []string) error {
+	actor := permission.UserIDFromContext(ctx)
+	var u entity.User
+	if err := tx.Where("id = ? AND is_superuser = ?", actor, true).Take(&u).Error; err != nil {
+		return permission.ErrPermissionDenied
+	}
+	var target entity.User
+	if err := tx.Where("id = ? AND is_active = ?", id, "1").Take(&target).Error; err != nil {
+		return err
+	}
+	if role == "editor" || role == "" {
+		role = TenantRoleNormal
+	}
+	if role != TenantRoleNormal && role != TenantRoleAdmin && role != TenantRoleViewer {
+		return permission.ErrPermissionDenied
+	}
+	req := &AddMemberRequest{Role: role, DepartmentIDs: ids, Email: target.Email}
+	if len(ids) > 0 {
+		req.DepartmentID = &ids[0]
+	}
+	return enrollMember(permission.WithManagementAccess(ctx, actor, tenant), tx, tenant, req, &target, role)
 }

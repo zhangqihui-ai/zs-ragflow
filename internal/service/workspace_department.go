@@ -20,6 +20,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"ragflow/internal/common"
@@ -32,8 +33,8 @@ import (
 )
 
 type WorkspaceDepartmentItem struct {
+	Mine        bool    `json:"mine"`
 	ParentID    *string `json:"parent_id"`
-	Kind        string  `json:"kind"`
 	Path        string  `json:"path"`
 	Depth       int     `json:"depth"`
 	Description string  `json:"description"`
@@ -128,10 +129,6 @@ func (s *TenantService) ListWorkspaceDepartments(ctx context.Context, tenantID s
 
 	result.Departments = make([]WorkspaceDepartmentItem, 0, len(departments))
 	for _, dept := range departments {
-		kind := dept.Kind
-		if kind == "" {
-			kind = entity.DepartmentKindDepartment
-		}
 		depth := dept.Depth
 		if depth <= 0 {
 			depth = 1
@@ -140,11 +137,12 @@ func (s *TenantService) ListWorkspaceDepartments(ctx context.Context, tenantID s
 		if path == "" {
 			path = "/" + dept.ID + "/"
 		}
+		_, mine := directMembers[dept.ID][permission.UserIDFromContext(ctx)]
 		result.Departments = append(result.Departments, WorkspaceDepartmentItem{
+			Mine:        mine,
 			ID:          dept.ID,
 			Name:        dept.Name,
 			ParentID:    dept.ParentID,
-			Kind:        kind,
 			Path:        path,
 			Depth:       depth,
 			Description: dept.Description,
@@ -191,6 +189,9 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 	if err := common.ValidateNameRunes(name, common.TenantNameLimit); err != nil {
 		return nil, common.NewCodedError(common.CodeBadRequest, err.Error())
 	}
+	if input.Kind != nil && *input.Kind != entity.DepartmentKindDepartment {
+		return nil, common.NewCodedError(common.CodeBadRequest, "仅支持部门")
+	}
 	department := &entity.WorkspaceDepartment{
 		TenantID: tenantID,
 		Name:     name,
@@ -211,10 +212,6 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 			}
 			department.Description = current.Description
 			department.ParentID = current.ParentID
-			department.Kind = current.Kind
-			if department.Kind == "" {
-				department.Kind = entity.DepartmentKindDepartment
-			}
 			oldPath = current.Path
 			if oldPath == "" {
 				oldPath = "/" + current.ID + "/"
@@ -227,16 +224,6 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 			department.Depth = oldDepth
 		}
 
-		if input.Kind != nil {
-			kind := strings.TrimSpace(*input.Kind)
-			if kind == "" {
-				kind = entity.DepartmentKindDepartment
-			}
-			if kind != entity.DepartmentKindDepartment && kind != entity.DepartmentKindProject {
-				return common.NewCodedError(common.CodeBadRequest, "组织类型仅支持 department 或 project")
-			}
-			department.Kind = kind
-		}
 		if input.Description != nil {
 			department.Description = strings.TrimSpace(*input.Description)
 			if utf8.RuneCountInString(department.Description) > 512 {
@@ -277,7 +264,7 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 					return common.NewCodedError(common.CodeBadRequest, "不能将部门移动到其子部门下")
 				}
 				if parent.Depth >= entity.MaxWorkspaceDepartmentDepth {
-					return common.NewCodedError(common.CodeBadRequest, "组织层级最多支持 8 级")
+					return common.NewCodedError(common.CodeBadRequest, "部门层级最多支持 8 级")
 				}
 				parentDept = &parent
 				department.ParentID = &newParentID
@@ -291,7 +278,7 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 			return err
 		}
 		if existing > 0 {
-			return common.NewCodedError(common.CodeConflict, "该团队空间已存在同名部门")
+			return common.NewCodedError(common.CodeConflict, "该企业空间已存在同名部门")
 		}
 
 		if departmentID == "" {
@@ -359,7 +346,7 @@ func (s *TenantService) SaveWorkspaceDepartment(ctx context.Context, tenantID, d
 			}).Error
 	})
 	if dao.IsDuplicateKeyErr(err) {
-		return nil, common.NewCodedError(common.CodeConflict, "该团队空间已存在同名部门")
+		return nil, common.NewCodedError(common.CodeConflict, "该企业空间已存在同名部门")
 	}
 	return department, err
 }
@@ -410,6 +397,15 @@ func (s *TenantService) DeleteWorkspaceDepartment(ctx context.Context, tenantID,
 		}
 		if err := tx.Model(&entity.UserTenant{}).Where("tenant_id = ? AND workspace_department_id = ?", tenantID, departmentID).Update("workspace_department_id", nil).Error; err != nil {
 			return err
+		}
+		var links int64
+		if tx.Migrator().HasTable(&entity.ResourceGrant{}) {
+			if err := tx.Model(&entity.ResourceGrant{}).Where("tenant_id=? AND subject_type=? AND subject_id=? AND (expires_at IS NULL OR expires_at > ?) AND (resource_kind <> ? OR EXISTS (SELECT 1 FROM knowledgebase k WHERE k.id=resource_grant.resource_id AND k.status=?))", tenantID, entity.GrantSubjectDepartment, departmentID, time.Now().UnixMilli(), permission.ResourceKindDataset, entity.StatusValid).Count(&links).Error; err != nil {
+				return err
+			}
+			if links > 0 {
+				return common.NewCodedError(common.CodeConflict, "请先解除部门资源共享")
+			}
 		}
 		return tx.Where("tenant_id = ? AND id = ?", tenantID, departmentID).Delete(&entity.WorkspaceDepartment{}).Error
 	})

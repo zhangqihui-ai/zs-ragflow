@@ -552,7 +552,7 @@ func TestDatasetServiceUpdateDatasetRejectsTeamMemberPermissionChange(t *testing
 	}
 }
 
-func TestWorkspaceDatasetMadePrivateBelongsToTheEditor(t *testing.T) {
+func TestWorkspaceDatasetMadePrivateRetainsOwner(t *testing.T) {
 	db := setupDatasetUpdateTestDB(t)
 	pushServiceDB(t, db)
 	if err := db.Create(&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise}).Error; err != nil {
@@ -573,13 +573,13 @@ func TestWorkspaceDatasetMadePrivateBelongsToTheEditor(t *testing.T) {
 		t.Fatalf("make dataset private: code=%v err=%v", code, err)
 	}
 	kb, err := dao.NewKnowledgebaseDAO().GetByID(ownerCtx, db, "kb-1")
-	if err != nil || kb.CreatedBy != "team" || kb.UserID != "team" || kb.Permission != private {
+	if err != nil || kb.CreatedBy != "creator" || kb.UserID != "creator" || kb.Permission != private {
 		t.Fatalf("saved private dataset = %+v, %v", kb, err)
 	}
 	for _, test := range []struct {
 		ctx  context.Context
 		want int64
-	}{{ownerCtx, 1}, {creatorCtx, 0}} {
+	}{{ownerCtx, 0}, {creatorCtx, 1}} {
 		rows, total, code, err := testDatasetListService(t).ListDatasets(test.ctx, "", "", 1, 30, nil, "", nil, "", nil, "")
 		if err != nil || code != common.CodeSuccess || total != test.want || int64(len(rows)) != test.want {
 			t.Fatalf("list for %q: len=%d total=%d code=%v err=%v", permission.UserIDFromContext(test.ctx), len(rows), total, code, err)

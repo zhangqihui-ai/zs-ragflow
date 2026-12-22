@@ -39,7 +39,7 @@ func TestExtractionPersistence(t *testing.T) {
 	ctx := documentTestContext(t.Context())
 	stranger := documentTestActorContext(ctx, "user-2", "tenant-1")
 	store := ExtractionStore{DB: db}
-	cfg := ExtractionRequest{Mode: "prompt", Prompt: "抽取编号", Evidence: true}
+	cfg := ExtractionRequest{Mode: "prompt", Prompt: "抽取编号", Evidence: true, ModelID: "chat-model"}
 	tpl, err := store.SaveTemplate(ctx, "合同", cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +73,10 @@ func TestExtractionPersistence(t *testing.T) {
 	batch, err := store.CreateBatch(ctx, "kb", []string{"a", "b"}, cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var queued ExtractionRequest
+	if err := json.Unmarshal(batch.Config, &queued); err != nil || queued.ModelID != cfg.ModelID {
+		t.Fatalf("batch lost selected model: %q, %v", queued.ModelID, err)
 	}
 	if err = store.DeleteTemplate(ctx, tpl.ID); err != nil {
 		t.Fatal(err)

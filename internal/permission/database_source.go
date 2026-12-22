@@ -59,6 +59,9 @@ func (s *databaseSource) GetMembership(ctx context.Context, userID, tenantID str
 	if s == nil || s.db == nil {
 		return nil, ErrSourceUnavailable
 	}
+	if HasManagementAccess(ctx, userID, tenantID) {
+		return &Membership{ID: "management", UserID: userID, TenantID: tenantID, Role: RoleOwner, Active: true}, nil
+	}
 	query := s.db.WithContext(ctx).Where("user_id = ? AND tenant_id = ? AND status = ?", userID, tenantID, string(entity.StatusValid))
 	if s.lockRows {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
@@ -1073,6 +1076,9 @@ func datasetResource(dataset *entity.Knowledgebase, ownerIDsByTenant map[string]
 	ownerUserID := ownerIDsByTenant[dataset.TenantID]
 	visibility := VisibilityPrivate
 	switch dataset.Permission {
+	case string(entity.TenantPermissionDepartment):
+		visibility = VisibilityShared
+		ownerUserID = dataset.CreatedBy
 	case string(entity.TenantPermissionMe):
 		visibility = VisibilityPrivate
 	case string(entity.TenantPermissionTeam):

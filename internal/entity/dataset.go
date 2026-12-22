@@ -43,7 +43,8 @@ const (
 	// TenantPermissionMe indicates only the creator can access
 	TenantPermissionMe TenantPermission = "me"
 	// TenantPermissionTeam indicates all team members can access
-	TenantPermissionTeam TenantPermission = "team"
+	TenantPermissionTeam       TenantPermission = "team"
+	TenantPermissionDepartment TenantPermission = "department"
 )
 
 // ParserType represents the document parser type

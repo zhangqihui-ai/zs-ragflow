@@ -129,6 +129,7 @@ export function extractionWorkspace(root: string, original: string): Plugin {
         );
       } else if (id === resolve(panel, 'index.tsx')) {
         source =
+          `import { ExtractionModelSelect } from ${JSON.stringify(resolve(root, 'src/settings/extraction/model-select.tsx'))};\n` +
           `import { useReviewSave } from ${JSON.stringify(reviewSave)};\n` +
           `import { hasConflict, normalizeResult, traceLocations, revise } from ${JSON.stringify(review)};\n` +
           `import { EmptyExtraction } from ${JSON.stringify(traces)};\n` +
@@ -138,6 +139,16 @@ export function extractionWorkspace(root: string, original: string): Plugin {
           `import { extractDocumentStream, type ExtractionProgress } from ${JSON.stringify(extractStream)};\n` +
           `import { ExtractionProgressView } from ${JSON.stringify(extractProgress)};\n` +
           source;
+        replace('type Config = {', 'type Config = {\n  model_id?: string;');
+        replace(
+          "  function change(patch: Partial<Config>) {",
+          `  function changeModel(model_id?: string) {
+    change({ model_id });
+  }
+
+  function change(patch: Partial<Config>) {`,
+        );
+        replace(" : '使用当前空间默认对话模型'", " : null");
         replace(
           "const [review, setReview] = useState('待校对');",
           `const [review, setReview] = useState('待校对');
@@ -285,7 +296,7 @@ export function extractionWorkspace(root: string, original: string): Plugin {
     open('');
     try {
       const { data } = generate
-        ? await extractDocument(id, { mode, prompt: customPrompt ?? text }, signal)
+        ? await extractDocument(id, { mode, prompt: customPrompt ?? text, model_id: cfg.model_id }, signal)
         : await extractDocumentStream<Result>(
             api.documentExtract(id),
             body,
@@ -424,6 +435,7 @@ export function extractionWorkspace(root: string, original: string): Plugin {
           `            ) : (
               <PromptModeEditor
                 docId={id}
+                modelId={cfg.model_id}
                 endpoint={api.documentExtract(id)}
                 value={cfg.prompt}
                 controlClassName={control}
@@ -451,6 +463,7 @@ export function extractionWorkspace(root: string, original: string): Plugin {
       <AiGenerateDialog
         open={aiGenerateOpen}
         docId={id}
+        modelId={cfg.model_id}
         endpoint={api.documentExtract(id)}
         onOpenChange={setAiGenerateOpen}
         onGenerate={handleRunAiGenerate}
@@ -488,7 +501,8 @@ export function extractionWorkspace(root: string, original: string): Plugin {
         );
         replace(
           '<span className="ml-auto" />\n              {fields &&',
-          `{fields && <strong>抽取字段 <small>{cfg.fields.length} / 100</small></strong>}
+          `<ExtractionModelSelect value={cfg.model_id} onChange={changeModel} disabled={!!busy} />
+              {fields && <strong>抽取字段 <small>{cfg.fields.length} / 100</small></strong>}
               {fields &&`,
         );
         replace(

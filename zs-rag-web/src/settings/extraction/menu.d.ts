@@ -1,13 +1,13 @@
 declare module '@/components/ui/dropdown-menu' {
   import type { ComponentType, PropsWithChildren } from 'react';
   type Styled = PropsWithChildren<{ className?: string }>;
-  export const DropdownMenu: ComponentType<PropsWithChildren>;
-  export const DropdownMenuTrigger: ComponentType<Styled & { title?: string }>;
+  export const DropdownMenu: ComponentType<PropsWithChildren<{ modal?: boolean }>>;
+  export const DropdownMenuTrigger: ComponentType<Styled & { title?: string; asChild?: boolean }>;
   export const DropdownMenuContent: ComponentType<
-    Styled & { align: 'start' | 'end' }
+    Styled & { align: 'start' | 'end'; onCloseAutoFocus?: (event: Event) => void }
   >;
   export const DropdownMenuItem: ComponentType<
-    Styled & { onSelect: () => void }
+    Styled & { onSelect: () => void; disabled?: boolean; title?: string }
   >;
   export const DropdownMenuSub: ComponentType<PropsWithChildren>;
   export const DropdownMenuPortal: ComponentType<PropsWithChildren>;

@@ -10,12 +10,11 @@ import {
   type Pipeline,
 } from "./datasets-api";
 import { FormDialog } from "./form-dialog";
-import { readSession } from "./session";
+import { api, readSession } from "./session";
 
 export type DatasetAction =
   | { kind: "create" }
   | { kind: "edit"; dataset: DatasetRow; canChangePermission: boolean }
-  | { kind: "permissions"; dataset: DatasetRow }
   | { kind: "delete"; dataset: DatasetRow };
 export type ParserCatalog = {
   builtins: BuiltinParser[];
@@ -53,7 +52,7 @@ export function DatasetDialog({
   onError,
   modelsHref,
 }: {
-  action: Exclude<DatasetAction, { kind: "permissions" }>;
+  action: DatasetAction;
   token: string;
   catalog: ParserCatalog | null;
   close: () => void;
@@ -62,6 +61,24 @@ export function DatasetDialog({
   modelsHref: string;
 }) {
   const pending = useRef(false);
+  const [departmentsChanged, setDepartmentsChanged] = useState(false);
+  const [scope, setScope] = useState(action.kind === "edit" ? action.dataset.permission : "me");
+  const [departments, setDepartments] = useState<{ id: string; name: string; mine: boolean }[]>([]);
+  useEffect(() => {
+    const id = sessionStorage.getItem("ragflow.activeWorkspace");
+    if (!id || action.kind === "delete") return;
+    const controller = new AbortController();
+    api<{ departments: typeof departments }>(
+      "/api/v1/tenants/" + encodeURIComponent(id) + "/departments",
+      { signal: controller.signal },
+      token,
+    )
+      .then((r) => setDepartments(r.departments.filter((d) => d.mine)))
+      .catch(() => {
+        if (!controller.signal.aborted) setError("部门列表加载失败，请重试");
+      });
+    return () => controller.abort();
+  }, [token, action.kind]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [models, setModels] = useState<Awaited<ReturnType<typeof embeddingOptions>> | null>(null);
@@ -107,7 +124,8 @@ export function DatasetDialog({
     try {
       if (action.kind === "create") {
         const embedding_model = String(fields.get("model") ?? "");
-        const permission: DatasetPermission = fields.get("permission") === "team" ? "team" : "me";
+        const permission = scope as DatasetPermission;
+        const department_ids = fields.getAll("department_ids").map(String);
         const [kind, id, version] = String(fields.get("parser") ?? "").split(":");
         if (!embedding_model || !id || (kind === "pipeline" && !version)) {
           setError("请选择 Embedding 模型和解析方式。");
@@ -119,11 +137,12 @@ export function DatasetDialog({
                 name,
                 embedding_model,
                 permission,
+                department_ids,
                 parse_type: 2,
                 pipeline_id: id,
                 pipeline_version_id: version,
               }
-            : { name, embedding_model, permission, parse_type: 1, parser_id: id },
+            : { name, embedding_model, permission, department_ids, parse_type: 1, parser_id: id },
           token,
         );
         if (!created?.id) throw new Error("后端未返回知识库 ID，请刷新列表核对创建结果。");
@@ -138,9 +157,13 @@ export function DatasetDialog({
               name,
               description,
               ...(action.canChangePermission &&
-              (permission === "me" || permission === "team") &&
-              permission !== action.dataset.permission
-                ? { permission }
+              (permission === "me" || permission === "team" || permission === "department") &&
+              (permission !== action.dataset.permission ||
+                (permission === "department" &&
+                  departmentsChanged &&
+                  fields.getAll("department_ids").map(String).sort().join() !==
+                    [...(action.dataset.department_ids ?? [])].sort().join()))
+                ? { permission, department_ids: fields.getAll("department_ids").map(String) }
                 : {}),
             },
             token,
@@ -161,7 +184,9 @@ export function DatasetDialog({
   const title = { create: "新建知识库", edit: "修改知识库", delete: "删除知识库" }[action.kind];
   const currentPermission = action.kind === "edit" ? action.dataset.permission : "me";
   const selectedPermission =
-    currentPermission === "me" || currentPermission === "team" ? currentPermission : "";
+    currentPermission === "department" || currentPermission === "me" || currentPermission === "team"
+      ? currentPermission
+      : "";
   const parserOptions = catalog?.builtins ?? [];
   const pipelineOptions = catalog?.pipelines.filter((pipeline) => pipeline.versions?.length) ?? [];
   const selectedParser =
@@ -205,6 +230,7 @@ export function DatasetDialog({
           <select
             name="permission"
             defaultValue={selectedPermission}
+            onChange={(event) => setScope(event.currentTarget.value)}
             disabled={action.kind === "edit" && !action.canChangePermission}
           >
             {!selectedPermission && (
@@ -213,7 +239,30 @@ export function DatasetDialog({
               </option>
             )}
             <option value="me">个人 · 仅自己可见</option>
-            <option value="team">团队共享 · 空间成员可见</option>
+            <option value="department" disabled={!departments.length}>
+              部门共享 · {departments.length ? "包含下级部门" : "暂无所属部门"}
+            </option>
+            <option value="team">企业共享 · 企业全员可见</option>
+          </select>
+        </label>
+      )}
+      {scope === "department" && action.kind !== "delete" && (
+        <label>
+          共享部门（可多选，包含下级部门）
+          <select
+            multiple
+            required={currentPermission !== "department" || departmentsChanged}
+            onChange={() => setDepartmentsChanged(true)}
+            name="department_ids"
+            key={departments.length}
+            disabled={action.kind === "edit" && !action.canChangePermission}
+            defaultValue={action.kind === "edit" ? (action.dataset.department_ids ?? []) : []}
+          >
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
           </select>
         </label>
       )}

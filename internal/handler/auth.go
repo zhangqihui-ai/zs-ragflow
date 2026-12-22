@@ -23,7 +23,7 @@ import (
 	"strings"
 
 	"ragflow/internal/common"
-	"ragflow/internal/entity"
+
 	"ragflow/internal/permission"
 	"ragflow/internal/server/local"
 	"ragflow/internal/service"
@@ -84,18 +84,18 @@ type AuthHandler struct {
 
 // ResolveMCPUser applies the same API-key and user-token resolution used by
 // the protected MCP routes, for the standalone native MCP transport.
-func (h *AuthHandler) ResolveMCPUser(ctx context.Context, authorization string) (*entity.User, error) {
+func (h *AuthHandler) ResolveMCPUser(ctx context.Context, authorization string) (*service.AuthIdentity, error) {
 	if authorization == "" {
 		return nil, fmt.Errorf("missing authorization header")
 	}
 	if identity, code, err := h.userService.ResolveAccessToken(ctx, authorization); err == nil && code == common.CodeSuccess {
-		return identity.User, nil
+		return identity, nil
 	}
 	if identity, code, err := h.userService.ResolveAPIToken(ctx, authorization); err == nil && code == common.CodeSuccess {
 		if !billingAllowsAPIToken(ctx, identity.TenantID) {
 			return nil, fmt.Errorf("API key requires a Starter or Pro plan")
 		}
-		return identity.User, nil
+		return identity, nil
 	}
 	return nil, fmt.Errorf("invalid authorization")
 }
@@ -184,8 +184,7 @@ func (h *AuthHandler) BetaAuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// AuthMiddleware authenticates API requests and rejects system admins from
-// using the tenant API surface.
+// AuthMiddleware validates interactive sessions and enterprise credentials.
 func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -226,7 +225,7 @@ func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 			}
 		}
 
-		if identity.User.IsSuperuser != nil && *identity.User.IsSuperuser {
+		if authViaAPIToken && identity.User.IsSuperuser != nil && *identity.User.IsSuperuser {
 			common.Respond(c, http.StatusForbidden, common.CodeForbidden, nil, "Super user shouldn't access the URL")
 			c.Abort()
 			return
@@ -241,18 +240,29 @@ func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		expectedWorkspaceID := c.GetHeader("X-RAGFlow-Workspace")
-		activeWorkspaceID := identity.TenantID
-		if activeWorkspaceID == "" {
-			activeWorkspaceID = identity.User.ID
-		}
-		switch c.Request.Method {
-		case http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete:
-			if expectedWorkspaceID != "" && expectedWorkspaceID != activeWorkspaceID {
-				common.RespondError(c, common.CodeConflict, "The active workspace changed. Reload this page before editing.")
-				c.Abort()
+		if !authViaAPIToken && identity.User.IsSuperuser != nil && *identity.User.IsSuperuser {
+			if !resolveManagement(c, identity) {
 				return
 			}
+		}
+		if identity.User.MustChangePassword && c.Request.URL.Path != "/api/v1/platform/password" && c.FullPath() != "/api/v1/users/me/workspace-teams" && c.FullPath() != "/api/v1/auth/logout" && !(c.FullPath() == "/api/v1/users/me" && c.Request.Method == "GET") {
+			common.RespondError(c, common.CodeForbidden, "请先修改初始密码")
+			c.Abort()
+			return
+		}
+		expectedWorkspaceID := c.GetHeader("X-RAGFlow-Workspace")
+		activeWorkspaceID := identity.TenantID
+		path := strings.TrimPrefix(c.FullPath(), "/api/v1/")
+		account := (path == "pipelines" && c.Request.Method == "GET" && c.Query("type") == "builtin") || path == "users/me" || path == "auth/logout" || strings.HasPrefix(path, "users/me/workspace-teams") || strings.HasPrefix(path, "platform/") || (path == "tenants" && c.Request.Method == "POST")
+		if !account && activeWorkspaceID == "" {
+			common.RespondError(c, common.CodeForbidden, "请先选择企业空间")
+			c.Abort()
+			return
+		}
+		if !account && expectedWorkspaceID != "" && expectedWorkspaceID != activeWorkspaceID {
+			common.RespondError(c, common.CodeConflict, "企业空间已切换，请刷新页面")
+			c.Abort()
+			return
 		}
 		setAuthIdentity(c, identity)
 		c.Set("email", identity.User.Email)

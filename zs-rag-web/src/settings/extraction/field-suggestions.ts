@@ -1,3 +1,4 @@
+import { useFetchDefaultModels } from '@/hooks/use-llm-request';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAuthorization, redirectToLogin } from '../authorization';
 
@@ -16,6 +17,7 @@ const SuggestionCache = new Map<string, CachedSuggestions>();
 async function fetchDocumentSuggestions(
   url: string,
   signal: AbortSignal,
+  modelId?: string,
 ): Promise<CachedSuggestions> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -27,7 +29,7 @@ async function fetchDocumentSuggestions(
   const response = await fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ mode: 'suggest' }),
+    body: JSON.stringify({ mode: 'suggest', model_id: modelId }),
     signal,
   });
   if (response.status === 401) {
@@ -52,7 +54,12 @@ export function useDocumentSuggestions(
   docId: string,
   endpoint: string,
   active: boolean,
+  modelId?: string,
 ) {
+  const { data, loading: loadingDefaults } = useFetchDefaultModels();
+  const chat = data.find((model) => model.model_type === 'chat' && model.enable);
+  const cacheKey = JSON.stringify([docId, modelId || chat?.model_id || chat?.model_name]);
+  const waiting = !modelId && !chat && loadingDefaults;
   const [summary, setSummary] = useState('');
   const [suggestions, setSuggestions] = useState<SuggestedField[]>([]);
   const [loading, setLoading] = useState(false);
@@ -61,10 +68,10 @@ export function useDocumentSuggestions(
 
   const load = useCallback(
     (forceRefresh: boolean) => {
-      if (!docId || !endpoint) return;
+      if (!docId || !endpoint || waiting) return;
       abortRef.current?.abort();
       if (!forceRefresh) {
-        const cached = SuggestionCache.get(docId);
+        const cached = SuggestionCache.get(cacheKey);
         if (cached) {
           setSummary(cached.summary);
           setSuggestions(cached.suggestions);
@@ -75,12 +82,14 @@ export function useDocumentSuggestions(
       }
       const controller = new AbortController();
       abortRef.current = controller;
+      setSummary('');
+      setSuggestions([]);
       setLoading(true);
       setError('');
-      void fetchDocumentSuggestions(endpoint, controller.signal)
+      void fetchDocumentSuggestions(endpoint, controller.signal, modelId)
         .then((res) => {
           if (controller.signal.aborted) return;
-          SuggestionCache.set(docId, res);
+          SuggestionCache.set(cacheKey, res);
           setSummary(res.summary);
           setSuggestions(res.suggestions);
         })
@@ -96,19 +105,16 @@ export function useDocumentSuggestions(
           }
         });
     },
-    [docId, endpoint],
+    [docId, endpoint, cacheKey, modelId, waiting],
   );
 
   useEffect(() => {
-    if (active) {
-      load(false);
-    } else {
+    if (active) load(false);
+    return () => {
       abortRef.current?.abort();
       abortRef.current = null;
     }
   }, [active, load]);
-
-  useEffect(() => () => abortRef.current?.abort(), []);
 
   const refresh = useCallback(() => {
     load(true);

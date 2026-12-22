@@ -31,6 +31,10 @@ func setupUserBetaServiceDB(t *testing.T) {
 		t.Fatalf("failed to migrate api token: %v", err)
 	}
 	pushServiceDB(t, db)
+	status := "1"
+	if err := db.Create(&entity.Tenant{ID: "tenant-1", WorkspaceType: entity.WorkspaceEnterprise, Status: &status}).Error; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestUserServiceResolveBetaAPIToken(t *testing.T) {
@@ -71,10 +75,7 @@ func TestUserServiceResolveBetaAPIToken(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("failed to create api token: %v", err)
 	}
-	expectedTenantID, err := resolveUserAuthTenant(ctx, &entity.User{ID: "user-1"}, "tenant-1")
-	if err != nil {
-		t.Fatalf("resolveUserAuthTenant() failed: %v", err)
-	}
+	expectedTenantID := "tenant-1"
 
 	svc := NewUserService()
 	for _, auth := range []string{"Bearer " + beta, beta, "Bearer    " + beta} {

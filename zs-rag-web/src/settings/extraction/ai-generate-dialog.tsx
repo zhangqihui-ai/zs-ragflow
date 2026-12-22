@@ -20,6 +20,7 @@ import './workspace.css';
 export interface AiGenerateDialogProps {
   open: boolean;
   docId: string;
+  modelId?: string;
   endpoint: string;
   onOpenChange: (open: boolean) => void;
   onGenerate: (prompt: string) => void;
@@ -28,6 +29,7 @@ export interface AiGenerateDialogProps {
 export function AiGenerateDialog({
   open,
   docId,
+  modelId,
   endpoint,
   onOpenChange,
   onGenerate,
@@ -41,7 +43,7 @@ export function AiGenerateDialog({
     loading: loadingSuggest,
     error: suggestError,
     refresh: handleRefreshSuggestions,
-  } = useDocumentSuggestions(docId, endpoint, open);
+  } = useDocumentSuggestions(docId, endpoint, open, modelId);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {

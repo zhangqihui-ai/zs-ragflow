@@ -111,8 +111,8 @@ func (d *DatasetService) CreateDataset(ctx context.Context, req *service.CreateD
 
 	if req.Permission != nil {
 		visibility = strings.TrimSpace(*req.Permission)
-		if visibility != "me" && visibility != "team" {
-			return nil, common.CodeDataError, errors.New("Input should be 'me' or 'team'")
+		if visibility != "me" && visibility != "team" && visibility != "department" {
+			return nil, common.CodeDataError, errors.New("无效的知识库可见范围")
 		}
 	}
 	if req.ParserID != nil {
@@ -306,7 +306,7 @@ func (d *DatasetService) CreateDataset(ctx context.Context, req *service.CreateD
 		if err := d.kbDAO.Create(ctx, tx, kb); err != nil {
 			return err
 		}
-		return permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: kb.ID})
+		return service.SetDatasetVisibility(ctx, tx, kb, visibility, req.DepartmentIDs)
 	}); err != nil {
 		if code, normalized := permissionresponse.Normalize(err); code == common.CodeForbidden || code == common.CodeUnauthorized {
 			return nil, code, normalized
@@ -770,6 +770,18 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 			datasetIDs = append(datasetIDs, kb.ID)
 		}
 	}
+	departmentNames := map[string][]string{}
+	departments := map[string][]string{}
+	if len(datasetIDs) > 0 && dao.DB.Migrator().HasTable(&entity.ResourceGrant{}) {
+		var grants []struct{ ResourceID, SubjectID, Name string }
+		if err := dao.DB.WithContext(ctx).Table("resource_grant g").Select("g.resource_id,g.subject_id,d.name").Joins("JOIN workspace_department d ON d.id=g.subject_id AND d.tenant_id=g.tenant_id").Where("g.resource_kind=? AND g.resource_id IN ? AND g.subject_type=? AND (g.expires_at IS NULL OR g.expires_at>?)", permission.ResourceKindDataset, datasetIDs, entity.GrantSubjectDepartment, time.Now().UnixMilli()).Order("d.name").Scan(&grants).Error; err != nil {
+			return nil, 0, common.CodeServerError, err
+		}
+		for _, g := range grants {
+			departmentNames[g.ResourceID] = append(departmentNames[g.ResourceID], g.Name)
+			departments[g.ResourceID] = append(departments[g.ResourceID], g.SubjectID)
+		}
+	}
 	parsingSummaries, err := dao.NewDocumentDAO().ParsingSummaries(ctx, dao.DB, datasetIDs)
 	if err != nil {
 		return nil, 0, common.CodeServerError, err
@@ -781,6 +793,8 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 		item := datasetListItemToMap(latestVersionByCanvas, kb)
 		item["parsing_summary"] = parsingSummaries[kb.ID]
 		item["operator_permission"] = operatorPermissions[kb.ID]
+		item["department_ids"] = departments[kb.ID]
+		item["department_names"] = departmentNames[kb.ID]
 		// Mirror the memory list: surface the concrete model display name
 		// (modelName@instance@provider) instead of a raw tenant_model ID.
 		tenantEmbdID := ptrStringValue(kb.TenantEmbdID)

@@ -23,6 +23,32 @@ export function pipelineModels(root: string, original: string): Plugin {
         return 'import { ' + names + ' } from ' + module + ';\n' + source;
       };
       switch (file) {
+        case 'pages/agents/create-agent-form.tsx':
+          return extend(
+            'PipelineModelScope, pipelineDefault',
+            ["import { useCallback } from 'react';", "import { Fragment, useCallback } from 'react';"],
+            [
+              'const form = useForm<FormSchemaType>({',
+              `const isPipeline = selectedType === FlowType.Flow;
+  const ModelScope = isPipeline ? PipelineModelScope : Fragment;
+  const form = useForm<FormSchemaType>({`,
+            ],
+            [
+              "defaultValues: { name: '', type: selectedType },",
+              "defaultValues: { name: '', type: selectedType, ...(isPipeline && modelBindings?.modelCount ? { llm_id: pipelineDefault } : {}) },",
+            ],
+            [
+              '<ModelTreeSelectFormField',
+              '<ModelScope><ModelTreeSelectFormField',
+            ],
+            [
+              'modelTypes={modelBindings?.modelTypes}\n            required\n          />',
+              'modelTypes={modelBindings?.modelTypes} required /></ModelScope>',
+            ],
+          );
+        case 'pages/agents/template-retrieval-binding.ts':
+          // Bind both the graph form and executable parameters of empty nodes.
+          return source.replace('  Operator.Extractor,', '  Operator.Extractor,\n  Operator.Compiler,');
         case 'pages/agent/form/extractor-form/index.tsx':
         case 'pages/agent/form/compilation-form/index.tsx': {
           const field = file.includes('extractor-form')

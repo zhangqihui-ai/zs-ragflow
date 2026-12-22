@@ -73,11 +73,11 @@ func TestSDKTransportsAndTools(t *testing.T) {
 						return json.RawMessage(`{"answer":"grounded [1]","session_id":"session","citations":[{"number":1}]}`), nil
 					})
 			}
-			h := NewHandler(func(_ context.Context, key string) (string, error) {
+			h := NewHandler(func(ctx context.Context, key string) (context.Context, error) {
 				if key == "" || key == "invalid" {
-					return "", fmt.Errorf("denied")
+					return nil, fmt.Errorf("denied")
 				}
-				return key, nil
+				return permission.WithIdentity(ctx, key, "org"), nil
 			}, factory, Options{SSE: true, StreamableHTTP: true, JSONResponse: mode == "json"})
 			hs := httptest.NewServer(h)
 			defer hs.Close()
@@ -164,7 +164,9 @@ func TestSDKTransportsAndTools(t *testing.T) {
 }
 func TestQuestionAnsweringEndpointExposesOnlyChatTools(t *testing.T) {
 	var asked AskRequest
-	h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil }, func() Connector {
+	h := NewHandler(func(ctx context.Context, key string) (context.Context, error) {
+		return permission.WithIdentity(ctx, key, "org"), nil
+	}, func() Connector {
 		return NewServiceConnector(nil, func(context.Context, int, int, string, bool) ([]map[string]any, int64, error) {
 			return []map[string]any{{"id": "chosen-chat", "name": "Example"}}, 1, nil
 		}, nil, func(_ context.Context, req AskRequest) (json.RawMessage, error) {
@@ -211,7 +213,9 @@ func TestQuestionAnsweringEndpointExposesOnlyChatTools(t *testing.T) {
 func TestPublishedMCPExposesOnlyBoundAsk(t *testing.T) {
 	const answerJSON = `{"chat_id":"chat","session_id":"session","message_id":"message","answer":"example [1]","citations":[{"number":1,"document_name":"source.txt","chunk_id":"chunk","excerpt":"example","url":"https://example.com/chunk?a=1&b=2"}]}`
 	var calls int
-	h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil },
+	h := NewHandler(func(ctx context.Context, key string) (context.Context, error) {
+		return permission.WithIdentity(ctx, key, "org"), nil
+	},
 		func() Connector { return nil }, Options{
 			StreamableHTTP: true, JSONResponse: true,
 			PublishedAssistant: &PublishedAssistant{
@@ -284,7 +288,9 @@ func TestPublishedMCPToolDescriptionUsesCurrentAssistant(t *testing.T) {
 		{name: "without description", description: "  "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil },
+			h := NewHandler(func(ctx context.Context, key string) (context.Context, error) {
+				return permission.WithIdentity(ctx, key, "org"), nil
+			},
 				func() Connector { return nil }, Options{
 					StreamableHTTP: true,
 					JSONResponse:   true,
@@ -349,11 +355,14 @@ func TestConnectorPaginationAndNulls(t *testing.T) {
 }
 
 func TestConcurrentTenantsAndSSEOwnership(t *testing.T) {
-	h := NewHandler(func(_ context.Context, key string) (string, error) {
-		if key != "alice" && key != "bob" {
-			return "", fmt.Errorf("denied")
+	h := NewHandler(func(ctx context.Context, key string) (context.Context, error) {
+		if key == "alice-other" {
+			return permission.WithIdentity(ctx, "alice", "other"), nil
 		}
-		return key, nil
+		if key != "alice" && key != "bob" {
+			return nil, fmt.Errorf("denied")
+		}
+		return permission.WithIdentity(ctx, key, "org"), nil
 	}, func() Connector {
 		return NewServiceConnector(func(ctx context.Context, _, _ int, _ string, _ bool) ([]map[string]any, int64, error) {
 			user := permission.UserIDFromContext(ctx)
@@ -414,7 +423,7 @@ func TestConcurrentTenantsAndSSEOwnership(t *testing.T) {
 			endpoint = strings.TrimSpace(strings.TrimPrefix(line, "data: "))
 		}
 	}
-	for _, key := range []string{"bob", "invalid", "alice"} {
+	for _, key := range []string{"bob", "invalid", "alice-other", "alice"} {
 		request, _ := http.NewRequestWithContext(t.Context(), "POST", hs.URL+endpoint, strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
 		request.Header.Set("Authorization", "Bearer "+key)
 		request.Header.Set("Content-Type", "application/json")
@@ -423,7 +432,7 @@ func TestConcurrentTenantsAndSSEOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.Body.Close()
-		want := map[string]int{"bob": 404, "invalid": 401, "alice": 202}[key]
+		want := map[string]int{"bob": 404, "invalid": 401, "alice-other": 404, "alice": 202}[key]
 		if r.StatusCode != want {
 			t.Fatalf("%s got %d want %d", key, r.StatusCode, want)
 		}
@@ -440,7 +449,9 @@ func TestConcurrentTenantsAndSSEOwnership(t *testing.T) {
 
 func TestProtocolErrorsAndCancellation(t *testing.T) {
 	started := make(chan context.Context, 1)
-	h := NewHandler(func(_ context.Context, key string) (string, error) { return key, nil }, func() Connector {
+	h := NewHandler(func(ctx context.Context, key string) (context.Context, error) {
+		return permission.WithIdentity(ctx, key, "org"), nil
+	}, func() Connector {
 		return NewServiceConnector(func(context.Context, int, int, string, bool) ([]map[string]any, int64, error) {
 			return nil, 0, nil
 		}, func(context.Context, int, int, string, bool) ([]map[string]any, int64, error) {
@@ -515,7 +526,10 @@ func TestTransportsRejectLoopbackDNSRebinding(t *testing.T) {
 		} {
 			t.Run(path+tc.local+tc.host, func(t *testing.T) {
 				called := false
-				h := NewHandler(func(context.Context, string) (string, error) { called = true; return "", fmt.Errorf("no credentials") }, nil, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
+				h := NewHandler(func(context.Context, string) (context.Context, error) {
+					called = true
+					return nil, fmt.Errorf("no credentials")
+				}, nil, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
 				defer h.Close()
 				r := httptest.NewRequest(http.MethodGet, "http://"+tc.host+path, nil)
 				r.Header.Set("Origin", "http://"+tc.host)
@@ -535,7 +549,9 @@ func TestTransportsRejectLoopbackDNSRebinding(t *testing.T) {
 }
 
 func BenchmarkMCPLoopbackRequest(b *testing.B) {
-	h := NewHandler(func(context.Context, string) (string, error) { return "user", nil }, nil, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
+	h := NewHandler(func(ctx context.Context, _ string) (context.Context, error) {
+		return permission.WithIdentity(ctx, "user", "org"), nil
+	}, nil, Options{SSE: true, StreamableHTTP: true, JSONResponse: true})
 	defer h.Close()
 	r := httptest.NewRequest(http.MethodGet, "http://localhost/unknown", nil)
 	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9382}))

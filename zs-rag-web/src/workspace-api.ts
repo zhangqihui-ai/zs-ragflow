@@ -20,6 +20,9 @@ export type Workspace = {
 
 export type WorkspaceTeams = {
   current_id: string;
+  platform_admin?: boolean;
+  management_until?: number;
+  must_change_password?: boolean;
   teams: Workspace[];
 };
 
@@ -33,7 +36,21 @@ export function switchWorkspace(id: string) {
 
 export async function loadWorkspaces(signal?: AbortSignal) {
   const selection = await api<WorkspaceTeams>(teamsEndpoint, { signal }, readSession());
+  if (
+    !signal?.aborted &&
+    !selection.must_change_password &&
+    !selection.current_id &&
+    selection.teams.length &&
+    !selection.platform_admin
+  ) {
+    const last = localStorage.getItem("zs.lastEnterprise");
+    const next = selection.teams.find((t) => t.id === last) ?? selection.teams[0];
+    await switchWorkspace(next.id);
+    selection.current_id = next.id;
+  }
   if (!signal?.aborted) {
+    if (selection.current_id && !selection.management_until)
+      localStorage.setItem("zs.lastEnterprise", selection.current_id);
     const active = selection.teams.find(({ id }) => id === selection.current_id);
     sessionStorage.setItem("ragflow.activeWorkspace", selection.current_id);
     sessionStorage.setItem("ragflow.activeWorkspaceType", active?.workspace_type ?? "");

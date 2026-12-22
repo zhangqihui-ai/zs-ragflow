@@ -14,7 +14,7 @@ type GrantItem = {
   expires_at?: number | null;
 };
 
-type DeptOption = { id: string; name: string; parent_id: string | null; kind?: string };
+type DeptOption = { id: string; name: string; parent_id: string | null };
 type MemberOption = { user_id: string; nickname: string; email: string };
 
 const MaskLabels: Record<number, string> = {
@@ -161,7 +161,7 @@ export function ResourceAclDialog({
       <div className="space-y-3">
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <ShieldCheck size={14} />
-          <span>支持按空间全员、组织部门（含下级继承）或具体成员独立授权；只读权限禁止下载原件。</span>
+          <span>支持按空间全员、部门（含下级继承）或具体成员独立授权；只读权限禁止下载原件。</span>
         </div>
 
         <label>
@@ -174,7 +174,7 @@ export function ResourceAclDialog({
             }}
             disabled={busy}
           >
-            <option value="department">组织部门 / 项目组</option>
+            <option value="department">部门</option>
             <option value="user">空间成员</option>
             <option value="tenant">空间全员</option>
           </select>
@@ -182,12 +182,12 @@ export function ResourceAclDialog({
 
         {subjectType === "department" && (
           <label>
-            选择部门或项目组
+            选择部门
             <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} disabled={busy}>
               <option value="">请选择…</option>
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} {d.kind === "project" ? "(项目组)" : ""}
+                  {d.name}
                 </option>
               ))}
             </select>
@@ -230,7 +230,7 @@ export function ResourceAclDialog({
                   <div className="truncate font-medium">
                     {g.subject_name || g.subject_id}
                     <span className="ml-1.5 text-text-secondary">
-                      [{g.subject_type === "tenant" ? "全员" : g.subject_type === "department" ? "组织" : "成员"}]
+                      [{g.subject_type === "tenant" ? "全员" : g.subject_type === "department" ? "部门" : "成员"}]
                     </span>
                   </div>
                   {g.subject_detail && <div className="truncate text-text-secondary">{g.subject_detail}</div>}

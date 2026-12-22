@@ -30,6 +30,7 @@ import {
   type RefObject,
 } from "react";
 import { AccountAvatar, accountName, type AccountProfile } from "./account-avatar";
+import { EnterpriseGate, PlatformPage, ManagementBanner, PlatformNav } from "./platform";
 import { DashboardContent } from "./dashboard";
 import { DatasetContentShell } from "./dataset-content-shell";
 import {
@@ -354,11 +355,18 @@ export function App() {
       !isSettingsPage &&
       !isDatasetDetail &&
       !library &&
-      Boolean(workspace?.current_id || workspaceLoadError),
+      Boolean(
+        workspace?.current_id &&
+        !workspace.must_change_password &&
+        !location.search.includes("platform="),
+      ),
     workspace?.current_id,
   );
   const accountProfile = useAccountProfile(hasSession);
 
+  const platform = workspace?.platform_admin
+    ? new URLSearchParams(location.search).get("platform")
+    : null;
   const activeWorkspace = workspace?.teams.find(({ id }) => id === workspace.current_id);
   const workspaceName = activeWorkspace?.name;
   const viewer = activeWorkspace?.role === "viewer";
@@ -379,6 +387,16 @@ export function App() {
       loadWorkspaces(request.signal)
         .then((selection) => {
           if (!request.signal.aborted) {
+            if (
+              workspace &&
+              (selection.current_id !== workspace.current_id ||
+                selection.management_until !== workspace.management_until ||
+                selection.teams.find((t) => t.id === selection.current_id)?.role !==
+                  activeWorkspace?.role)
+            ) {
+              location.replace("/");
+              return;
+            }
             setWorkspace(selection);
             setWorkspaceLoadError("");
           }
@@ -392,7 +410,7 @@ export function App() {
       request.abort();
       window.removeEventListener("focus", refresh);
     };
-  }, [hasSession]);
+  }, [hasSession, workspace?.current_id, workspace?.management_until, activeWorkspace?.role]);
 
   function navigate(href: string) {
     const next = new URL(href, location.origin);
@@ -493,6 +511,14 @@ export function App() {
     return () => window.removeEventListener("keydown", handleShortcut);
   }, [navOpen]);
 
+  if (
+    hasSession &&
+    (!workspace ||
+      workspace.must_change_password ||
+      (!activeWorkspace && !workspace.platform_admin))
+  )
+    return <EnterpriseGate workspace={workspace} error={workspaceLoadError} />;
+  const onPlatform = workspace?.platform_admin && (platform || !activeWorkspace);
   return (
     <div className="app-shell" data-nav-open={navOpen} onClick={followWorkspaceLink}>
       <aside ref={menu} className="sidebar" id="workspace-menu">
@@ -501,31 +527,39 @@ export function App() {
           <strong>ZS-RAG</strong>
         </a>
         <nav className="sidebar-nav" aria-label="工作区导航">
-          <div className="nav-group primary-nav">
-            <button className="nav-link search-trigger" onClick={openSearch}>
-              <Search size={16} />
-              <span>快速搜索</span>
-              <kbd className="key">Ctrl K</kbd>
-            </button>
-            <NavLink
-              item={home}
-              active={!isSettingsPage && !isDatasetsPage && !isDatasetDetail && !library}
-            />
-          </div>
-          {navigation.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <h2>{group.label}</h2>
-              {group.items.map((item) => (
+          {(!onPlatform || activeWorkspace) && (
+            <>
+              <div className="nav-group primary-nav">
+                <button className="nav-link search-trigger" onClick={openSearch}>
+                  <Search size={16} />
+                  <span>快速搜索</span>
+                  <kbd className="key">Ctrl K</kbd>
+                </button>
                 <NavLink
-                  key={item.href}
-                  item={item}
-                  active={
-                    item.href === (library?.href ?? path) || (isDatasetDetail && item === datasets)
-                  }
+                  item={home}
+                  active={!isSettingsPage && !isDatasetsPage && !isDatasetDetail && !library}
                 />
+              </div>
+              {navigation.map((group) => (
+                <div className="nav-group" key={group.label}>
+                  <h2>{group.label}</h2>
+                  {group.items.map((item) => (
+                    <NavLink
+                      key={item.href}
+                      item={item}
+                      active={
+                        item.href === (library?.href ?? path) ||
+                        (isDatasetDetail && item === datasets)
+                      }
+                    />
+                  ))}
+                </div>
               ))}
-            </div>
-          ))}
+            </>
+          )}
+          {workspace?.platform_admin && (
+            <PlatformNav tab={platform || (!activeWorkspace ? "teams" : "")} />
+          )}
         </nav>
         <SidebarAccount
           hasSession={hasSession}
@@ -547,7 +581,9 @@ export function App() {
             >
               <PanelLeft size={17} />
             </button>
-            {section ? (
+            {onPlatform ? (
+              <h1>平台管理</h1>
+            ) : section ? (
               <nav className="dataset-toolbar-crumb" aria-label="面包屑">
                 <a href={home.href}>工作台</a>
                 <span aria-hidden="true">/</span>
@@ -588,117 +624,126 @@ export function App() {
             )}
           </div>
         </header>
-        {keepList && (
-          <div hidden={!isDatasetsPage}>
-            <DatasetsPage
-              key={datasetListRevision}
-              active={isDatasetsPage}
-              profile={accountProfile}
-              workspaceName={workspaceName}
-              readOnly={!activeWorkspace || viewer}
-              detailHref={datasetFiles}
-              onOpen={navigate}
-              modelsHref={settingsPath + "/model"}
-            />
-          </div>
-        )}
-        {isSettingsPage ? (
-          <SettingsShell
-            viewer={viewer}
-            key={workspaceRevision + String(viewer)}
-            onNavigate={setRoute}
-          />
-        ) : isDatasetDetail || library ? (
-          <DatasetContentShell
-            key={workspaceRevision}
-            title={library?.label ?? "知识库详情"}
-            onNavigate={setRoute}
-            onDatasetTitle={setDatasetTitle}
-          />
+        {workspace?.management_until ? (
+          <ManagementBanner until={workspace.management_until} name={workspaceName} />
+        ) : null}
+        {onPlatform ? (
+          <PlatformPage tab={platform || "teams"} />
         ) : (
-          !isDatasetsPage && (
-            <main id="dashboard" className="dashboard" aria-busy={data.status === "loading"}>
-              {data.status === "demo" && (
-                <div className="demo-notice">
-                  <Info size={15} />
-                  <span>当前展示演示数据。</span>
-                  <a href={LoginPath}>登录查看工作区</a>
-                </div>
-              )}
-              <div className="overview-bar">
-                <div className="space-summary">
-                  <h2>{workspaceName || (hasSession ? "空间概览" : "演示空间")}</h2>
-                  {activeWorkspace && (
-                    <>
-                      <span>
-                        {activeWorkspace.workspace_type === "personal" ? "个人空间" : "团队空间"}
-                      </span>
-                      <a href="/user-setting/team">{activeWorkspace.member_count ?? "—"} 位成员</a>
-                    </>
-                  )}
-                </div>
-                <div className="overview-controls">
-                  {loggedIn && (
-                    <time className="updated-time" dateTime={data.summary.updated_at}>
-                      更新于{" "}
-                      {new Date(data.summary.updated_at).toLocaleTimeString("zh-CN", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </time>
-                  )}
-                  <button
-                    className="icon-button refresh"
-                    title="刷新数据"
-                    aria-label="刷新数据"
-                    onClick={() => {
-                      refresh();
-                      if (hasSession)
-                        void loadWorkspaces()
-                          .then(setWorkspace)
-                          .catch(() => setWorkspaceLoadError("空间列表加载失败"));
-                    }}
-                    disabled={data.status === "loading"}
-                  >
-                    <RefreshCw size={15} />
-                  </button>
-                </div>
-              </div>
-              {hasData ? (
-                <DashboardContent
-                  metric={metric}
-                  setMetric={setMetric}
-                  key={workspace?.current_id}
-                  workspace={activeWorkspace}
-                  setPeriod={setPeriod}
-                  summary={data.summary}
-                  datasets={data.datasets}
-                  period={period}
-                  datasetHref={loggedIn ? datasetFiles : () => datasets.href}
-                  datasetsHref={datasets.href}
-                  assistantsHref={chatsPath}
+          <>
+            {keepList && (
+              <div hidden={!isDatasetsPage}>
+                <DatasetsPage
+                  key={datasetListRevision}
+                  active={isDatasetsPage}
+                  profile={accountProfile}
+                  workspaceName={workspaceName}
+                  readOnly={!activeWorkspace || viewer}
+                  detailHref={datasetFiles}
+                  onOpen={navigate}
+                  modelsHref={settingsPath + "/model"}
                 />
-              ) : data.status === "loading" ? (
-                <div className="dash-loading panel" role="status">
-                  正在加载空间统计…
-                </div>
-              ) : (
-                <div className="panel dashboard-feedback" role="status">
-                  <MessageCircle size={20} />
-                  <p>
-                    {data.status === "forbidden"
-                      ? "当前账户没有查看工作区统计的权限。"
-                      : "工作区数据加载失败，请刷新重试。"}
-                  </p>
-                  {data.status === "error" && (
-                    <button className="button" onClick={refresh}>
-                      重试
-                    </button>
+              </div>
+            )}
+            {isSettingsPage ? (
+              <SettingsShell
+                viewer={viewer}
+                key={workspaceRevision + String(viewer)}
+                onNavigate={setRoute}
+              />
+            ) : isDatasetDetail || library ? (
+              <DatasetContentShell
+                key={workspaceRevision}
+                title={library?.label ?? "知识库详情"}
+                onNavigate={setRoute}
+                onDatasetTitle={setDatasetTitle}
+              />
+            ) : (
+              !isDatasetsPage && (
+                <main id="dashboard" className="dashboard" aria-busy={data.status === "loading"}>
+                  {data.status === "demo" && (
+                    <div className="demo-notice">
+                      <Info size={15} />
+                      <span>当前展示演示数据。</span>
+                      <a href={LoginPath}>登录查看工作区</a>
+                    </div>
                   )}
-                </div>
-              )}
-            </main>
-          )
+                  <div className="overview-bar">
+                    <div className="space-summary">
+                      <h2>{workspaceName || (hasSession ? "空间概览" : "演示空间")}</h2>
+                      {activeWorkspace && (
+                        <>
+                          <span>企业空间</span>
+                          <a href="/user-setting/team">
+                            {activeWorkspace.member_count ?? "—"} 位成员
+                          </a>
+                        </>
+                      )}
+                    </div>
+                    <div className="overview-controls">
+                      {loggedIn && (
+                        <time className="updated-time" dateTime={data.summary.updated_at}>
+                          更新于{" "}
+                          {new Date(data.summary.updated_at).toLocaleTimeString("zh-CN", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </time>
+                      )}
+                      <button
+                        className="icon-button refresh"
+                        title="刷新数据"
+                        aria-label="刷新数据"
+                        onClick={() => {
+                          refresh();
+                          if (hasSession)
+                            void loadWorkspaces()
+                              .then(setWorkspace)
+                              .catch(() => setWorkspaceLoadError("空间列表加载失败"));
+                        }}
+                        disabled={data.status === "loading"}
+                      >
+                        <RefreshCw size={15} />
+                      </button>
+                    </div>
+                  </div>
+                  {hasData ? (
+                    <DashboardContent
+                      metric={metric}
+                      setMetric={setMetric}
+                      key={workspace?.current_id}
+                      workspace={activeWorkspace}
+                      setPeriod={setPeriod}
+                      summary={data.summary}
+                      datasets={data.datasets}
+                      period={period}
+                      datasetHref={loggedIn ? datasetFiles : () => datasets.href}
+                      datasetsHref={datasets.href}
+                      assistantsHref={chatsPath}
+                    />
+                  ) : data.status === "loading" ? (
+                    <div className="dash-loading panel" role="status">
+                      正在加载空间统计…
+                    </div>
+                  ) : (
+                    <div className="panel dashboard-feedback" role="status">
+                      <MessageCircle size={20} />
+                      <p>
+                        {data.status === "forbidden"
+                          ? "当前账户没有查看工作区统计的权限。"
+                          : "工作区数据加载失败，请刷新重试。"}
+                      </p>
+                      {data.status === "error" && (
+                        <button className="button" onClick={refresh}>
+                          重试
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </main>
+              )
+            )}
+          </>
         )}
       </div>
       <SearchDialog

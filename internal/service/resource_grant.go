@@ -166,6 +166,9 @@ func (s *TenantService) UpsertResourceGrants(ctx context.Context, tenantID strin
 		return common.NewCodedError(common.CodeBadRequest, "请提供有效的资源及 1 至 100 条授权项")
 	}
 
+	if ref.Kind == permission.ResourceKindDataset {
+		return common.NewCodedError(common.CodeConflict, "请在知识库修改弹窗中调整可见范围")
+	}
 	actorID := permission.UserIDFromContext(ctx)
 	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		checker := permission.NewLockingDatabaseChecker(tx)
@@ -269,6 +272,9 @@ func (s *TenantService) DeleteResourceGrant(ctx context.Context, tenantID, grant
 			}
 			return err
 		}
+		if grant.ResourceKind == string(permission.ResourceKindDataset) {
+			return permission.ErrPermissionDenied
+		}
 		ref := permission.ResourceRef{Kind: permission.ResourceKind(grant.ResourceKind), ID: grant.ResourceID}
 		if err := permission.NewLockingDatabaseChecker(tx).CheckResource(ctx, ref, permission.OperationShare); err != nil {
 			return err
@@ -311,19 +317,21 @@ func (s *TenantService) TransferResourceOwner(ctx context.Context, tenantID stri
 
 		var memberCount int64
 		if err := tx.Model(&entity.UserTenant{}).
-			Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, newOwnerID, entity.TenantMembershipStatusJoined).
+			Where("tenant_id = ? AND user_id = ? AND status = ? AND role <> ?", tenantID, newOwnerID, entity.TenantMembershipStatusJoined, TenantRoleViewer).
 			Count(&memberCount).Error; err != nil {
 			return err
 		}
 		if memberCount == 0 {
-			return common.NewCodedError(common.CodeBadRequest, "新所有者必须是当前空间的正式成员")
+			return common.NewCodedError(common.CodeBadRequest, "新所有者必须是当前企业中有编辑权限的正式成员")
 		}
 
-		// Demote existing owner grant(s) to Manage so ownership remains unique.
-		if err := tx.Model(&entity.ResourceGrant{}).
-			Where("tenant_id = ? AND resource_kind = ? AND resource_id = ? AND permission_mask >= ?",
-				tenantID, string(ref.Kind), ref.ID, permission.ResourcePermissionOwner).
-			Update("permission_mask", permission.ResourcePermissionManage).Error; err != nil {
+		prior := tx.Model(&entity.ResourceGrant{}).Where("tenant_id = ? AND resource_kind = ? AND resource_id = ? AND permission_mask >= ?", tenantID, string(ref.Kind), ref.ID, permission.ResourcePermissionOwner)
+		if ref.Kind == permission.ResourceKindDataset {
+			err = prior.Delete(&entity.ResourceGrant{}).Error
+		} else {
+			err = prior.Update("permission_mask", permission.ResourcePermissionManage).Error
+		}
+		if err != nil {
 			return err
 		}
 

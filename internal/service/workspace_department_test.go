@@ -120,11 +120,16 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	if _, err := svc.SaveWorkspaceDepartment(owner, "team", department.ID, DepartmentInput{Name: "Platform", ParentID: &grandchild.ID}); err == nil {
 		t.Fatal("allowed cyclic department move")
 	}
-	// Project group kind + multi-department membership (member belongs to both child and project).
-	projectKind := entity.DepartmentKindProject
-	projectGroup, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "AI Taskforce", Kind: &projectKind})
-	if err != nil || projectGroup.Kind != entity.DepartmentKindProject {
-		t.Fatalf("create project group: %+v, %v", projectGroup, err)
+	projectKind := "project"
+	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Unsupported", Kind: &projectKind}); err == nil {
+		t.Fatal("project creation allowed")
+	}
+	if _, err := svc.SaveWorkspaceDepartment(owner, "team", child.ID, DepartmentInput{Name: child.Name, Kind: &projectKind}); err == nil {
+		t.Fatal("department changed to project")
+	}
+	otherDepartment, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Research"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Foreign", ParentID: &foreign.ID}); err == nil {
 		t.Fatal("allowed foreign parent")
@@ -132,26 +137,26 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	if err := svc.AssignWorkspaceDepartment(owner, "team", &grandchild.ID, []string{"member"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, "team", &projectGroup.ID, []string{"member"}, nil); err != nil {
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &otherDepartment.ID, []string{"member"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Member belongs to department (direct), grandchild (depth 3), and projectGroup (depth 1):
+	// Member belongs to department (direct), grandchild (depth 3), and otherDepartment (depth 1):
 	// department ancestor filter must still find member once without double counting.
 	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{DepartmentID: department.ID, Role: "normal", Status: joined}, 1, 20)
 	if err != nil || total != 1 || rows[0].UserID != "member" || len(rows[0].DepartmentIDs) < 2 {
 		t.Fatalf("parent filter with multi-dept: total=%d rows=%+v err=%v", total, rows, err)
 	}
-	// Clean up extra groups before continuing existing lifecycle checks.
+	// Clean up extra departments before continuing existing lifecycle checks.
 	if err := svc.AssignWorkspaceDepartment(owner, "team", &grandchild.ID, nil, []string{"member"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.AssignWorkspaceDepartment(owner, "team", &projectGroup.ID, nil, []string{"member"}); err != nil {
+	if err := svc.AssignWorkspaceDepartment(owner, "team", &otherDepartment.ID, nil, []string{"member"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.DeleteWorkspaceDepartment(owner, "team", grandchild.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteWorkspaceDepartment(owner, "team", projectGroup.ID); err != nil {
+	if err := svc.DeleteWorkspaceDepartment(owner, "team", otherDepartment.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.AssignWorkspaceDepartment(owner, "team", &child.ID, []string{"member"}, nil); err != nil {
@@ -188,13 +193,6 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	}
 	if _, code, err := svc.AddMember(owner, "team", &AddMemberRequest{Email: "member@example.test", Role: TenantRoleViewer, DepartmentID: &child.ID}); err != nil || code != common.CodeSuccess {
 		t.Fatalf("invite former member: %v, %v", code, err)
-	}
-	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{Status: entity.TenantMembershipStatusInvited, DepartmentID: child.ID}, 1, 20)
-	if err != nil || total != 1 || rows[0].JoinedAt != nil {
-		t.Fatalf("filtered invite: %+v, %d, %v", rows, total, err)
-	}
-	if code, err := svc.AcceptInvite(member, "team"); err != nil || code != common.CodeSuccess {
-		t.Fatalf("former member rejoins: %v, %v", code, err)
 	}
 	rows, total, err = svc.ListWorkspaceMembers(owner, "team", WorkspaceMemberFilter{Keywords: "member@", DepartmentID: child.ID}, 1, 20)
 	if err != nil || total != 1 || len(rows) != 1 || rows[0].Role != TenantRoleViewer || rows[0].JoinedAt == nil || rows[0].DepartmentID == nil || *rows[0].DepartmentID != child.ID {

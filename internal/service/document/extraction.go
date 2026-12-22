@@ -43,6 +43,7 @@ type ExtractionField struct {
 	Children    []ExtractionField `json:"children,omitempty"`
 }
 type ExtractionRequest struct {
+	ModelID    string            `json:"model_id,omitempty"`
 	Mode       string            `json:"mode"`
 	Fields     []ExtractionField `json:"fields,omitempty"`
 	Prompt     string            `json:"prompt,omitempty"`
@@ -557,6 +558,7 @@ func buildDocumentDigest(blocks []entity.ParsedMarkdownBlock, maxRunes int) stri
 }
 
 func (req *ExtractionRequest) validate() error {
+	req.ModelID = strings.TrimSpace(req.ModelID)
 	req.Stream = false
 	switch req.Mode {
 	case "fields":
@@ -578,8 +580,7 @@ func (req *ExtractionRequest) validate() error {
 	return nil
 }
 
-// Extract runs a structured request against the knowledge base's default chat
-// model and persists the latest single-document extraction for the caller.
+// Extract uses the selected chat model or the workspace default.
 func (s *DocumentService) Extract(ctx context.Context, id string, req ExtractionRequest) (*ExtractionResult, error) {
 	return s.extractWithProgress(ctx, id, req, true, nil)
 }
@@ -607,10 +608,22 @@ func (s *DocumentService) extractWithProgress(ctx context.Context, id string, re
 		return nil, ErrPreviewDocumentNotFound
 	}
 	tenantCtx := permission.WithTenantID(ctx, kb.TenantID)
-	model, err := service.NewModelFactory().NewDefaultChatModel(tenantCtx)
-	if err != nil {
-		return nil, errors.New("无法使用默认对话模型，请检查模型配置和权限")
+	factory := service.NewModelFactory()
+	var model *models.ChatModel
+	if req.ModelID == "" {
+		model, err = factory.NewDefaultChatModel(tenantCtx)
+		if err != nil {
+			return nil, errors.New("无法使用默认对话模型，请检查模型配置和权限")
+		}
+	} else {
+		model, err = factory.NewChatModel(tenantCtx, req.ModelID)
+		if err != nil {
+			return nil, errors.New("所选对话模型不可用，请重新选择模型或检查权限")
+		}
 	}
+	// Keep routing metadata in the saved configuration, out of model prompts.
+	config := req
+	req.ModelID = ""
 
 	off, zero := false, 0.0
 	callModel := func(callCtx context.Context, systemInstruction, userPayload string) (string, error) {
@@ -728,7 +741,7 @@ func (s *DocumentService) extractWithProgress(ctx context.Context, id string, re
 		if dao.DB == nil {
 			return nil, errStorage
 		}
-		if _, saveErr := (ExtractionStore{DB: dao.DB}).SaveDocumentExtraction(ctx, doc.ID, doc.KbID, req.TemplateID, "待校对", req, result); saveErr != nil {
+		if _, saveErr := (ExtractionStore{DB: dao.DB}).SaveDocumentExtraction(ctx, doc.ID, doc.KbID, config.TemplateID, "待校对", config, result); saveErr != nil {
 			return nil, errors.New("抽取结果保存失败，请稍后重试")
 		}
 	}

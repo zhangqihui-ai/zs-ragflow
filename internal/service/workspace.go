@@ -25,6 +25,7 @@ import (
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
+	"ragflow/internal/server"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -73,6 +74,16 @@ func (s *TenantService) CreateWorkspace(ctx context.Context, name, description s
 			ID:       common.GenerateToken(), UserID: userID, TenantID: tenant.ID,
 			Role: TenantRoleOwner, InvitedBy: userID, Status: &status,
 		}
+		if cfg := server.GetConfig(); cfg != nil {
+			owner.LLMID = cfg.GetDefaultChatModel().Name
+			owner.EmbdID = cfg.GetDefaultEmbeddingModel().Name
+			owner.ASRID = cfg.GetDefaultASRModel().Name
+			owner.Img2TxtID = cfg.GetDefaultVisionModel().Name
+			owner.RerankID = cfg.GetDefaultRerankModel().Name
+			tts, ocr := cfg.GetDefaultTTSModel().Name, cfg.GetDefaultOCRModel().Name
+			owner.TTSID = &tts
+			owner.OCRID = &ocr
+		}
 		if err := tx.Create(&owner).Error; err != nil {
 			return err
 		}
@@ -109,11 +120,7 @@ func (s *TenantService) UpdateWorkspace(ctx context.Context, tenantID string, na
 	if len(updates) == 0 {
 		return common.NewCodedError(common.CodeBadRequest, "请输入要修改的空间信息。")
 	}
-	types := []string{entity.WorkspaceEnterprise}
-	if name == nil {
-		types = append(types, entity.WorkspacePersonal)
-	}
-	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, types, func(tx *gorm.DB) error {
+	return withManagedWorkspace(ctx, tenantID, permission.TenantAdmin, func(tx *gorm.DB) error {
 		return dao.NewTenantDAO().Update(ctx, tx, tenantID, updates)
 	})
 }
@@ -133,7 +140,7 @@ func (s *TenantService) SetWorkspaceStorageQuota(ctx context.Context, tenantID s
 	if user.IsSuperuser == nil || !*user.IsSuperuser {
 		return common.NewCodedError(common.CodeForbidden, "仅平台超级管理员可调整空间存储配额。")
 	}
-	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, []string{entity.WorkspaceEnterprise, entity.WorkspacePersonal}, func(tx *gorm.DB) error {
+	return withManagedWorkspace(ctx, tenantID, permission.TenantAdmin, func(tx *gorm.DB) error {
 		return dao.NewTenantDAO().Update(ctx, tx, tenantID, map[string]interface{}{"storage_quota_bytes": quotaBytes})
 	})
 }
@@ -165,12 +172,18 @@ type WorkspaceLeaveDetails struct {
 }
 
 // WorkspaceLeaveDetails returns the caller's private dataset count and eligible recipients.
-func (s *TenantService) WorkspaceLeaveDetails(ctx context.Context, tenantID string) (*WorkspaceLeaveDetails, error) {
+func (s *TenantService) WorkspaceLeaveDetails(ctx context.Context, tenantID string, target ...string) (*WorkspaceLeaveDetails, error) {
 	members, _, err := s.ListWorkspaceMembers(ctx, tenantID, WorkspaceMemberFilter{}, 0, 0)
 	if err != nil {
 		return nil, err
 	}
 	userID := permission.UserIDFromContext(ctx)
+	if len(target) > 0 && target[0] != "" && target[0] != userID {
+		if err := permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			return nil, err
+		}
+		userID = target[0]
+	}
 	details := &WorkspaceLeaveDetails{UserID: userID, Recipients: make([]workspaceDatasetRecipient, 0, len(members))}
 	for _, member := range members {
 		if member.UserID == userID {
@@ -179,7 +192,7 @@ func (s *TenantService) WorkspaceLeaveDetails(ctx context.Context, tenantID stri
 			}
 			continue
 		}
-		if member.Status == entity.TenantMembershipStatusJoined && member.IsActive == string(entity.StatusValid) {
+		if member.Role != TenantRoleViewer && member.Status == entity.TenantMembershipStatusJoined && member.IsActive == string(entity.StatusValid) {
 			details.Recipients = append(details.Recipients, workspaceDatasetRecipient{UserID: member.UserID, Nickname: member.Nickname, Email: member.Email})
 		}
 	}
@@ -207,6 +220,9 @@ func transferPrivateDatasets(ctx context.Context, tx *gorm.DB, tenantID, userID,
 	}
 
 	invalidRecipient := common.NewCodedError(common.CodeBadRequest, "请选择空间内的其他正式成员接收个人知识库。")
+	if role, err := permission.WorkspaceRole(ctx, tx, recipientID, tenantID); err != nil || role == permission.RoleViewer {
+		return 0, invalidRecipient
+	}
 	if recipientID == userID {
 		return 0, invalidRecipient
 	}
@@ -218,7 +234,7 @@ func transferPrivateDatasets(ctx context.Context, tx *gorm.DB, tenantID, userID,
 		return 0, err
 	}
 	user, err := dao.NewUserDAO().GetByID(ctx, tx, recipientID)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (user.Status == nil || *user.Status != string(entity.StatusValid))) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (user.IsActive == "0" || user.Status == nil || *user.Status != string(entity.StatusValid))) {
 		return 0, invalidRecipient
 	}
 	if err != nil {
@@ -238,8 +254,7 @@ func transferPrivateDatasets(ctx context.Context, tx *gorm.DB, tenantID, userID,
 		return 0, result.Error
 	}
 	if tx.Migrator().HasTable(&entity.ResourceGrant{}) {
-		if err := tx.Where("tenant_id = ? AND resource_kind = ? AND resource_id IN ? AND subject_type = ? AND subject_id = ?",
-			tenantID, string(permission.ResourceKindDataset), kbIDs, entity.GrantSubjectUser, userID).
+		if err := tx.Where("tenant_id = ? AND resource_kind = ? AND resource_id IN ?", tenantID, string(permission.ResourceKindDataset), kbIDs).
 			Delete(&entity.ResourceGrant{}).Error; err != nil {
 			return 0, err
 		}
@@ -273,11 +288,7 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 	if role != TenantRoleOwner && role != TenantRoleAdmin && role != TenantRoleNormal && role != TenantRoleViewer {
 		return common.NewCodedError(common.CodeBadRequest, "invalid workspace member role")
 	}
-	workspaceTypes := []string{entity.WorkspaceEnterprise}
-	if role != TenantRoleOwner {
-		workspaceTypes = append(workspaceTypes, entity.WorkspacePersonal)
-	}
-	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, workspaceTypes, func(tx *gorm.DB) error {
+	return withManagedWorkspace(ctx, tenantID, permission.TenantAdmin, func(tx *gorm.DB) error {
 		var target entity.UserTenant
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, targetUserID, entity.TenantMembershipStatusJoined).
@@ -302,7 +313,7 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 		updates := map[string]interface{}{"role": role}
 		if role == TenantRoleOwner {
 			var owner entity.UserTenant
-			if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, permission.UserIDFromContext(ctx)).
+			if err := tx.Where("tenant_id = ? AND role = ? AND status=?", tenantID, TenantRoleOwner, entity.TenantMembershipStatusJoined).
 				Take(&owner).Error; err != nil {
 				return err
 			}
@@ -327,14 +338,10 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 }
 
 func withManagedWorkspace(ctx context.Context, tenantID string, requirement permission.TenantRequirement, update func(*gorm.DB) error) error {
-	return withManagedWorkspaceTypes(ctx, tenantID, requirement, []string{entity.WorkspaceEnterprise}, update)
-}
-
-func withManagedWorkspaceTypes(ctx context.Context, tenantID string, requirement permission.TenantRequirement, workspaceTypes []string, update func(*gorm.DB) error) error {
 	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var tenant entity.Tenant
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND workspace_type IN ? AND status = ?", tenantID, workspaceTypes, string(entity.StatusValid)).
+			Where("id = ? AND workspace_type = ? AND status = ?", tenantID, entity.WorkspaceEnterprise, string(entity.StatusValid)).
 			Take(&tenant).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return permission.ErrResourceNotFound
@@ -347,4 +354,20 @@ func withManagedWorkspaceTypes(ctx context.Context, tenantID string, requirement
 		}
 		return update(tx)
 	})
+}
+
+// releaseMembershipResources runs under the tenant lock and after private handover.
+func releaseMembershipResources(tx *gorm.DB, tenantID, userID string) error {
+	grants := tx.Migrator().HasTable(&entity.ResourceGrant{})
+	if grants {
+		if err := tx.Where("tenant_id=? AND subject_type=? AND subject_id=?", tenantID, entity.GrantSubjectUser, userID).Delete(&entity.ResourceGrant{}).Error; err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasTable(&entity.APIToken{}) {
+		if err := tx.Where("tenant_id=? AND user_id=?", tenantID, userID).Delete(&entity.APIToken{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

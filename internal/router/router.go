@@ -232,6 +232,8 @@ func (r *Router) Setup(engine *gin.Engine) {
 		// API v1 route group
 		v1 := authorized.Group("/api/v1")
 		{
+			v1.GET("/platform/overview", handler.PlatformOverview)
+			v1.POST("/platform/:action", handler.PlatformAction)
 			// Auth routes
 			auth := v1.Group("/auth")
 			{
@@ -270,7 +272,6 @@ func (r *Router) Setup(engine *gin.Engine) {
 				tenants.PATCH("/:tenant_id/storage-quota", r.tenantHandler.SetWorkspaceStorageQuota)
 				tenants.DELETE("/:tenant_id/workspace", r.tenantHandler.ArchiveWorkspace)
 				tenants.PATCH("/:tenant_id/users/:user_id", r.tenantHandler.SetWorkspaceMemberRole)
-				tenants.PATCH("/:tenant_id", r.tenantHandler.AcceptTenantInvite)
 				tenants.GET("/:tenant_id/users", r.tenantHandler.ListTenantMembers)
 				tenants.GET("/:tenant_id/leave", r.tenantHandler.GetWorkspaceLeaveDetails)
 				tenants.GET("/:tenant_id/departments", r.tenantHandler.ListWorkspaceDepartments)
@@ -289,7 +290,8 @@ func (r *Router) Setup(engine *gin.Engine) {
 				tenants.GET("/:tenant_id/audit/permissions", r.tenantHandler.ListPermissionAuditLogs)
 				tenants.GET("/:tenant_id/audit/requests", r.tenantHandler.ListRequestAuditLogs)
 				tenants.GET("/:tenant_id/audit/export", r.tenantHandler.ExportAuditLogs)
-				tenants.POST("/:tenant_id/users", r.tenantHandler.AddTenantMember)
+				tenants.POST("/:tenant_id/members", r.tenantHandler.AddTenantMember)
+				tenants.GET("/:tenant_id/members/:user_id/leave", r.tenantHandler.GetWorkspaceLeaveDetails)
 				tenants.DELETE("/:tenant_id/users", r.tenantHandler.RemoveTenantMember)
 			}
 

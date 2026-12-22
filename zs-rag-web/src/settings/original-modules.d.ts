@@ -364,7 +364,18 @@ declare module '@/components/ui/input' {
 
 declare module '@/hooks/use-llm-request' {
   export function useFetchDefaultModels(): {
-    data: { model_type: string; model_name: string; enable: boolean }[];
+    data: { model_id?: string; model_type: string; model_name: string; enable: boolean }[];
     loading: boolean;
   };
+}
+
+declare module '@/components/model-tree-select' {
+  export const ModelTreeSelect: import('react').ComponentType<{
+    modelTypes: string[];
+    value: string;
+    disabled?: boolean;
+    className?: string;
+    testId?: string;
+    onChange: (value: string) => void;
+  }>;
 }

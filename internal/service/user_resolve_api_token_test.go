@@ -41,7 +41,7 @@ func newAPITokenTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&entity.User{}); err != nil {
+	if err := db.AutoMigrate(&entity.User{}, &entity.UserTenant{}, &entity.Tenant{}); err != nil {
 		t.Fatalf("migrate user: %v", err)
 	}
 	return db
@@ -68,6 +68,12 @@ func TestResolveAPITokenIdentityResolvesUserByStringID(t *testing.T) {
 	t.Cleanup(func() { dao.DB = orig })
 
 	uid := apiTokenUserIDHex
+	status := "1"
+	for _, row := range []any{&entity.Tenant{ID: "tenant-1", WorkspaceType: entity.WorkspaceEnterprise, Status: &status}, &entity.UserTenant{ID: "ut", TenantID: "tenant-1", UserID: uid, Role: "owner", Status: &status}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	apiToken := &entity.APIToken{UserID: &uid, TenantID: "tenant-1"}
 	identity, code, err := (&UserService{}).resolveAPITokenIdentity(context.Background(), apiToken)
 	if err != nil {
@@ -78,6 +84,15 @@ func TestResolveAPITokenIdentityResolvesUserByStringID(t *testing.T) {
 	}
 	if identity == nil || identity.User == nil || identity.User.ID != apiTokenUserIDHex {
 		t.Fatalf("resolveAPITokenIdentity() identity user id = %v, want %q", identityUserID(identity), apiTokenUserIDHex)
+	}
+	if identity.TenantID != "tenant-1" || identity.WorkspaceTeamID != identity.TenantID {
+		t.Fatal("missing enterprise context")
+	}
+	if err := db.Model(&entity.Tenant{}).Where("id=?", "tenant-1").Update("status", "0").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, code, err := (&UserService{}).resolveAPITokenIdentity(t.Context(), apiToken); err == nil || code != common.CodeUnauthorized {
+		t.Fatal("archived enterprise token accepted")
 	}
 }
 
