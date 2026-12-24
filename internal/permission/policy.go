@@ -36,12 +36,15 @@ type membershipResult struct {
 }
 
 type evaluation struct {
-	source       Source
-	memberships  map[string]membershipResult
-	resources    map[ResourceRef]Resource
-	resourceErr  map[ResourceRef]error
-	workspaces   map[string]workspaceState
-	subjectDepts map[string][]string
+	source         Source
+	memberships    map[string]membershipResult
+	resources      map[ResourceRef]Resource
+	resourceErr    map[ResourceRef]error
+	workspaces     map[string]workspaceState
+	subjectDepts   map[string][]string
+	resourceGrants map[ResourceRef][]resourceGrantRow
+	docACLModes    map[string]string
+	missingTables  map[string]bool
 }
 
 func newPolicy(source Source) policy {
@@ -52,14 +55,7 @@ func newPolicy(source Source) policy {
 }
 
 func (p *communityPolicy) CheckFeature(ctx context.Context, feature Feature, action Action) error {
-	if strings.TrimSpace(UserIDFromContext(ctx)) == "" {
-		return ErrUnauthenticated
-	}
-	if strings.TrimSpace(string(feature)) == "" || !validAction(action) {
-		return ErrInvalidPermission
-	}
-	// Community edition has no role-based feature restrictions.
-	return nil
+	return newEvaluation(p.source).checkFeature(ctx, feature, action)
 }
 
 func (p *communityPolicy) CheckTenant(ctx context.Context, tenantID string, requirement TenantRequirement) error {
@@ -117,6 +113,9 @@ func (p *communityPolicy) Scope(ctx context.Context, query ScopeQuery) (Scope, e
 		resourcesToLoad = append(resourcesToLoad, *query.Entry)
 	}
 	if err := evaluation.loadResources(ctx, resourcesToLoad); err != nil {
+		return Scope{}, err
+	}
+	if err := evaluation.preloadWorkspaceResources(ctx, resourcesToLoad); err != nil {
 		return Scope{}, err
 	}
 
@@ -435,6 +434,9 @@ func (p *communityPolicy) ResolveAccesses(ctx context.Context, refs []ResourceRe
 	if err := evaluation.loadResources(ctx, refs); err != nil {
 		return nil, err
 	}
+	if err := evaluation.preloadWorkspaceResources(ctx, refs); err != nil {
+		return nil, err
+	}
 	accesses := make(map[ResourceRef]Access, len(refs))
 	for _, ref := range refs {
 		access, err := evaluation.resolveAccess(ctx, ref)
@@ -530,6 +532,9 @@ func (p *communityPolicy) CheckDependencies(ctx context.Context, entryRef Resour
 	refs = append(refs, dependencies...)
 	evaluation := newEvaluation(p.source)
 	if err := evaluation.loadResources(ctx, refs); err != nil {
+		return err
+	}
+	if err := evaluation.preloadWorkspaceResources(ctx, refs); err != nil {
 		return err
 	}
 	for _, dependencyRef := range dependencies {

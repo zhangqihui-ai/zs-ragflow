@@ -169,11 +169,12 @@ const (
 
 // Membership is the normalized active membership fact returned by Source.
 type Membership struct {
-	ID       string
-	UserID   string
-	TenantID string
-	Role     TenantRole
-	Active   bool
+	ID           string
+	UserID       string
+	TenantID     string
+	Role         TenantRole
+	CustomRoleID string
+	Active       bool
 }
 
 // Visibility describes how a resource is exposed in the community edition.

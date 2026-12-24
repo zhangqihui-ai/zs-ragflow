@@ -33,6 +33,8 @@ type WorkspaceTeam struct {
 	Name              string `json:"name"`
 	WorkspaceType     string `json:"workspace_type"`
 	Role              string `json:"role"`
+	RoleID            string `json:"role_id,omitempty"`
+	RoleName          string `json:"role_name,omitempty"`
 	DepartmentName    string `json:"department_name,omitempty"`
 	Description       string `json:"description,omitempty"`
 	CreateTime        *int64 `json:"create_time,omitempty"`
@@ -72,6 +74,7 @@ func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, erro
 	checker := permission.NewDatabaseChecker(db)
 	teams := make([]WorkspaceTeam, 0, len(candidates))
 	ids := make([]string, 0, len(candidates))
+	hasTenantRoleTable := db.Migrator().HasTable(&entity.TenantRole{})
 	for _, team := range candidates {
 		err := checker.CheckTenant(ctx, team.ID, permission.TenantMember)
 		if errors.Is(err, permission.ErrMembershipNotFound) {
@@ -82,6 +85,15 @@ func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, erro
 		}
 		if team.WorkspaceType == "" && team.ID == permission.UserIDFromContext(ctx) {
 			team.WorkspaceType = entity.WorkspacePersonal
+		}
+		if hasTenantRoleTable && team.Role != TenantRoleOwner && team.Role != TenantRoleAdmin && team.Role != TenantRoleNormal && team.Role != TenantRoleViewer {
+			var tr entity.TenantRole
+			if err := db.WithContext(ctx).Select("id", "name", "base_role").
+				Where("tenant_id = ? AND id = ?", team.ID, team.Role).Take(&tr).Error; err == nil {
+				team.RoleID = tr.ID
+				team.RoleName = tr.Name
+				team.Role = tr.BaseRole
+			}
 		}
 		teams = append(teams, team)
 		ids = append(ids, team.ID)
@@ -140,15 +152,23 @@ func checkWorkspaceTeam(ctx context.Context, db *gorm.DB, tenantID string) error
 }
 
 func workspaceRole(ctx context.Context, db *gorm.DB, userID, tenantID string) (permission.TenantRole, error) {
-	role, err := permission.WorkspaceRole(ctx, db, userID, tenantID)
+	member, err := workspaceMembership(ctx, db, userID, tenantID)
 	if err != nil {
 		return "", err
 	}
+	return member.Role, nil
+}
+
+func workspaceMembership(ctx context.Context, db *gorm.DB, userID, tenantID string) (*permission.Membership, error) {
+	member, err := permission.WorkspaceMembership(ctx, db, userID, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	_, err = dao.NewTenantDAO().GetByID(ctx, db, tenantID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", permission.ErrMembershipNotFound
+		return nil, permission.ErrMembershipNotFound
 	}
-	return role, err
+	return member, err
 }
 
 func requireCurrentTenantID(ctx context.Context) (string, error) {

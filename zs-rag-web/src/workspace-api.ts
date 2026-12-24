@@ -7,6 +7,8 @@ export type Workspace = {
   name: string;
   workspace_type: string;
   role: string;
+  role_id?: string;
+  role_name?: string;
   department_name?: string;
   description?: string;
   create_time?: number;

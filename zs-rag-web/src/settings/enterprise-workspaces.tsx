@@ -26,7 +26,7 @@ import {
   type Department,
 } from "./department-directory";
 import { WorkspaceAuditPanel } from "./workspace-audit-panel";
-import { WorkspaceRolesPanel } from "./workspace-roles-panel";
+import { WorkspaceRolesPanel, type TenantRoleItem } from "./workspace-roles-panel";
 import { FormDialog } from "../form-dialog";
 import { api, apiEnvelope, readSession } from "../session";
 import {
@@ -68,6 +68,7 @@ const InputDialogs = {
   createDepartment: { title: "新建部门", field: "部门名称", submit: "创建" },
   renameDepartment: { title: "修改或移动部门", field: "部门名称", submit: "保存" },
   changeRole: { title: "修改角色", submit: "保存" },
+  removeMember: { title: "移除成员", submit: "确认移除" },
   invite: { title: "邀请成员", field: "成员邮箱", submit: "发送邀请" },
   assign: { title: "分配部门", submit: "确认分配" },
 } as const;
@@ -77,6 +78,8 @@ type Membership = {
   nickname: string;
   email: string;
   role: string;
+  base_role?: string;
+  role_name?: string;
   status: string;
   joined_at?: number;
   is_self?: boolean;
@@ -89,6 +92,7 @@ type Invitation = { tenant_id: string; nickname: string; status: string };
 type LeaveDetails = {
   user_id: string;
   private_dataset_count: number;
+  grant_count?: number;
   recipients: Pick<Membership, "user_id" | "nickname" | "email">[];
 };
 type TeamTab = (typeof TeamTabs)[number]["id"];
@@ -96,19 +100,26 @@ type FormMode =
   | { kind: "createTeam" | "invite" | "assign" | "createDepartment"; parentID?: string }
   | { kind: "renameTeam" | "quota" | "archive" | "ownerLeave"; team: Workspace }
   | { kind: "leave"; team: Workspace; details: LeaveDetails }
+  | { kind: "removeMember"; member: Membership; details: LeaveDetails }
   | { kind: "changeRole"; member: Membership }
   | { kind: "renameDepartment"; department: Department };
 
 function RoleField({
   owner,
   initial = "normal",
+  customRoles = [],
   busy,
 }: {
   owner: boolean;
   initial?: string;
+  customRoles?: TenantRoleItem[];
   busy: boolean;
 }) {
+  const assignableCustom = customRoles.filter(
+    (r) => !r.is_builtin && (r.base_role !== "admin" || owner),
+  );
   const [role, setRole] = useState(initial);
+  const selectedCustom = assignableCustom.find((r) => r.id === role);
   return (
     <label>
       角色
@@ -119,16 +130,30 @@ function RoleField({
         disabled={busy}
         required
       >
-        {owner && <option value="admin">{RoleLabels.admin}</option>}
-        <option value="normal">{RoleLabels.normal}</option>
-        <option value="viewer">{RoleLabels.viewer}</option>
+        <optgroup label="内置角色">
+          {owner && <option value="admin">{RoleLabels.admin}</option>}
+          <option value="normal">{RoleLabels.normal}</option>
+          <option value="viewer">{RoleLabels.viewer}</option>
+        </optgroup>
+        {assignableCustom.length > 0 && (
+          <optgroup label="自定义角色">
+            {assignableCustom.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}（{RoleLabels[r.base_role] ?? r.base_role}）
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
       <small>
-        {role === "admin"
-          ? "管理空间、成员、模型及共享资源。"
-          : role === "viewer"
-            ? "可查看资源、问答、搜索和使用智能体，不能上传、下载或修改资源。"
-            : "可创建和编辑资源，不能管理空间、模型或 MCP。"}
+        {selectedCustom
+          ? selectedCustom.description ||
+            `自定义角色，能力上界为 ${RoleLabels[selectedCustom.base_role] ?? selectedCustom.base_role}。`
+          : role === "admin"
+            ? "管理空间、成员、模型及共享资源。"
+            : role === "viewer"
+              ? "可查看资源、问答、搜索和使用智能体，不能上传、下载或修改资源。"
+              : "可创建和编辑资源，不能管理空间、模型或 MCP。"}
       </small>
     </label>
   );
@@ -175,6 +200,7 @@ export default function EnterpriseWorkspaces() {
   const [workspace, setWorkspace] = useState<WorkspaceTeams>();
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [directory, setDirectory] = useState<DepartmentData>();
+  const [tenantRoles, setTenantRoles] = useState<TenantRoleItem[]>([]);
   const [members, setMembers] = useState<Membership[]>([]);
   const [total, setTotal] = useState(0);
   const [requestedTab, setTab] = useState<TeamTab>(() => {
@@ -249,10 +275,21 @@ export default function EnterpriseWorkspaces() {
   }, [revision]);
 
   useEffect(() => {
-    if (!teamID || !hasDepartments) return;
+    if (!teamID || !hasDepartments) {
+      setTenantRoles([]);
+      return;
+    }
     const request = new AbortController();
-    api<DepartmentData>(teamPath + "/departments", { signal: request.signal }, readSession())
-      .then(setDirectory)
+    Promise.all([
+      api<DepartmentData>(teamPath + "/departments", { signal: request.signal }, readSession()),
+      api<TenantRoleItem[]>(teamPath + "/roles", { signal: request.signal }, readSession()).catch(
+        () => [] as TenantRoleItem[],
+      ),
+    ])
+      .then(([deptData, roleList]) => {
+        setDirectory(deptData);
+        setTenantRoles(roleList ?? []);
+      })
       .catch((reason) => {
         if (!request.signal.aborted) showError(reason);
       });
@@ -477,6 +514,14 @@ export default function EnterpriseWorkspaces() {
           window.parent.location.reload();
           break;
         }
+        case "removeMember": {
+          const recipient = data.get("recipient");
+          await workspaceRequest(teamPath + "/users", "DELETE", {
+            user_id: form.member.user_id,
+            recipient_user_id: typeof recipient === "string" && recipient ? recipient : undefined,
+          });
+          break;
+        }
         case "changeRole":
           await workspaceRequest(
             teamPath + "/users/" + encodeURIComponent(form.member.user_id),
@@ -582,9 +627,32 @@ export default function EnterpriseWorkspaces() {
     if (action === "owner" && !window.confirm("确定将团队空间所有权转让给此成员？")) return;
     if (action === "remove") {
       const member = members.find((item) => item.user_id === id);
-      const verb =
-        member?.status === "2" ? "撤销邀请" : member?.status === "4" ? "拒绝申请" : "移除成员";
-      if (!window.confirm("确定" + verb + "「" + (member?.nickname || member?.email) + "」？"))
+      if (!member) return;
+      if (member.status === "1" && current) {
+        void (async () => {
+          if (pending.current) return;
+          pending.current = true;
+          setBusy(true);
+          setError("");
+          try {
+            const details = await api<LeaveDetails>(
+              teamPath + "/leave?user_id=" + encodeURIComponent(member.user_id),
+              {},
+              readSession(),
+            );
+            setFormError("");
+            setForm({ kind: "removeMember", member, details });
+          } catch (reason) {
+            showError(reason);
+          } finally {
+            pending.current = false;
+            setBusy(false);
+          }
+        })();
+        return;
+      }
+      const verb = member.status === "2" ? "撤销邀请" : "拒绝申请";
+      if (!window.confirm("确定" + verb + "「" + (member.nickname || member.email) + "」？"))
         return;
     }
     void submit(() =>
@@ -700,17 +768,19 @@ export default function EnterpriseWorkspaces() {
             submitLabel={
               form.kind === "leave" && form.details.private_dataset_count > 0
                 ? "转交并退出"
-                : inputDialog.submit
+                : form.kind === "removeMember" && form.details.private_dataset_count > 0
+                  ? "转交并移除"
+                  : inputDialog.submit
             }
             busy={busy}
             submitDisabled={
               archiveBlocked ||
               (form.kind === "assign" && !selected.length) ||
-              (form.kind === "leave" &&
+              ((form.kind === "leave" || form.kind === "removeMember") &&
                 form.details.private_dataset_count > 0 &&
                 !form.details.recipients.length)
             }
-            danger={form.kind === "archive"}
+            danger={form.kind === "archive" || form.kind === "removeMember"}
             error={formError}
             onSubmit={handleForm}
             onDismiss={closeForm}
@@ -796,6 +866,48 @@ export default function EnterpriseWorkspaces() {
                   确定退出「{form.team.name}」？退出后将无法访问该空间。
                 </p>
               )
+            ) : form.kind === "removeMember" ? (
+              <>
+                <p className="break-words">
+                  确定移除成员「{form.member.nickname || form.member.email}」？
+                  {(form.details.grant_count ?? 0) > 0 &&
+                    `移除时将自动撤销其在当前空间的 ${form.details.grant_count} 条个人资源授权。`}
+                </p>
+                {form.details.private_dataset_count > 0 && (
+                  <>
+                    <p className="break-words">
+                      该成员在当前空间有 {form.details.private_dataset_count}{" "}
+                      个个人知识库，移除前必须指定一位接收成员：
+                    </p>
+                    {form.details.recipients.length > 0 ? (
+                      <label>
+                        接收成员
+                        <select
+                          name="recipient"
+                          className="max-w-full truncate"
+                          defaultValue=""
+                          required
+                          autoFocus
+                          disabled={busy}
+                        >
+                          <option value="" disabled>
+                            选择空间成员
+                          </option>
+                          {form.details.recipients.map((member) => (
+                            <option key={member.user_id} value={member.user_id}>
+                              {member.nickname
+                                ? `${member.nickname} (${member.email})`
+                                : member.email}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <p>当前没有可以接收个人知识库的成员。</p>
+                    )}
+                  </>
+                )}
+              </>
             ) : "field" in inputDialog &&
               !(form.kind === "renameTeam" && form.team.workspace_type === "personal") ? (
               <label>
@@ -847,7 +959,16 @@ export default function EnterpriseWorkspaces() {
             {(form.kind === "invite" || form.kind === "changeRole") && (
               <RoleField
                 owner={current?.role === "owner"}
-                initial={form.kind === "changeRole" ? form.member.role : undefined}
+                initial={
+                  form.kind === "changeRole"
+                    ? form.member.role
+                    : (() => {
+                        const def = tenantRoles.find((r) => r.is_default && (r.base_role !== "admin" || current?.role === "owner"));
+                        if (!def) return "normal";
+                        return def.is_builtin ? def.base_role : def.id;
+                      })()
+                }
+                customRoles={hasDepartments ? tenantRoles : []}
                 busy={busy}
               />
             )}
@@ -1161,6 +1282,13 @@ export default function EnterpriseWorkspaces() {
                     {label}
                   </option>
                 ))}
+                {tenantRoles
+                  .filter((r) => !r.is_builtin)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
               </select>
               {canManage && (
                 <select
@@ -1259,9 +1387,10 @@ export default function EnterpriseWorkspaces() {
                       const memberDepartment = departments.find(
                         ({ id }) => id === member.department_id,
                       );
+                      const memberBaseRole = member.base_role || member.role;
                       const removable =
-                        member.role !== "owner" &&
-                        (member.role !== "admin" || current.role === "owner");
+                        memberBaseRole !== "owner" &&
+                        (memberBaseRole !== "admin" || current.role === "owner");
                       return (
                         <tr key={member.user_id}>
                           {hasDepartments && canManage && (
@@ -1302,12 +1431,17 @@ export default function EnterpriseWorkspaces() {
                             </td>
                           )}
                           <td className="px-3 py-3">
-                            {RoleLabels[member.role] ? (
+                            {member.role_name || RoleLabels[member.role] ? (
                               <span
                                 className="member-role rounded-md px-2 py-0.5 text-xs font-medium"
-                                data-role={member.role}
+                                data-role={memberBaseRole}
+                                title={
+                                  member.role_name
+                                    ? `${member.role_name}（${RoleLabels[memberBaseRole] ?? memberBaseRole}）`
+                                    : undefined
+                                }
                               >
-                                {RoleLabels[member.role]}
+                                {member.role_name || RoleLabels[member.role]}
                               </span>
                             ) : (
                               "—"
@@ -1463,6 +1597,7 @@ export default function EnterpriseWorkspaces() {
             teamPath={teamPath}
             canManage={canManage}
             isOwner={current.role === "owner"}
+            onRolesChanged={() => setRevision((previous) => previous + 1)}
           />
         )}
 

@@ -23,3 +23,31 @@ func TestWorkspaceRoleRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceRouteFeatureMapping(t *testing.T) {
+	cases := []struct {
+		method, path string
+		wantFeat     string
+		wantAction   string
+		wantOK       bool
+	}{
+		{"GET", "datasets", "dataset", "read", true},
+		{"POST", "datasets", "dataset", "write", true},
+		{"POST", "retrieval", "dataset", "read", true},
+		{"POST", "datasets/:dataset_id/documents", "document", "write", true},
+		{"GET", "datasets/:dataset_id/documents/:document_id", "document", "read", true},
+		{"POST", "chat/completions", "chat", "read", true},
+		{"PATCH", "chats/:chat_id", "chat", "write", true},
+		{"POST", "agents/:canvas_id/run", "agent", "read", true},
+		{"POST", "agents", "agent", "write", true},
+		{"POST", "mcp/servers", "mcp", "write", true},
+		{"GET", "tenants/:tenant_id/audit/permissions", "audit", "read", true},
+		{"POST", "auth/logout", "", "", false},
+	}
+	for _, tc := range cases {
+		feat, act, ok := workspaceRouteFeature(tc.method, "/api/v1/"+tc.path)
+		if ok != tc.wantOK || string(feat) != tc.wantFeat || string(act) != tc.wantAction {
+			t.Errorf("%s %s => (%q, %q, %t), want (%q, %q, %t)", tc.method, tc.path, feat, act, ok, tc.wantFeat, tc.wantAction, tc.wantOK)
+		}
+	}
+}

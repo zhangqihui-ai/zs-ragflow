@@ -155,6 +155,25 @@ func resolveTenantInviteRole(tx *gorm.DB, tenantID string) (tenantInviteRole, er
 	if err != nil || handled {
 		return role, err
 	}
+	if tx != nil && tx.Migrator().HasTable(&entity.TenantRole{}) {
+		var defaultRole entity.TenantRole
+		err := tx.Select("id", "name", "base_role", "is_builtin").
+			Where("tenant_id = ? AND is_default = ?", tenantID, true).
+			Order("is_builtin ASC, id ASC").
+			Take(&defaultRole).Error
+		if err == nil {
+			base := strings.TrimSpace(defaultRole.BaseRole)
+			if base == TenantRoleAdmin || base == TenantRoleNormal || base == TenantRoleViewer {
+				value := defaultRole.ID
+				if defaultRole.IsBuiltin {
+					value = base
+				}
+				return tenantInviteRole{value: value, roleName: defaultRole.Name}, nil
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return tenantInviteRole{}, err
+		}
+	}
 	return tenantInviteRole{value: TenantRoleNormal}, nil
 }
 
@@ -337,10 +356,12 @@ type TenantMemberResponse struct {
 	IsSelf          bool     `json:"is_self,omitempty"`
 	DepartmentID    *string  `json:"department_id"`
 	DepartmentIDs   []string `json:"department_ids,omitempty"`
-	ID              string  `json:"id"`
-	UserID          string  `json:"user_id"`
-	Role            string  `json:"role"`
-	Status          string  `json:"status"`
+	ID              string   `json:"id"`
+	UserID          string   `json:"user_id"`
+	Role            string   `json:"role"`
+	BaseRole        string   `json:"base_role,omitempty"`
+	RoleName        string   `json:"role_name,omitempty"`
+	Status          string   `json:"status"`
 	Nickname        string  `json:"nickname"`
 	Email           string  `json:"email"`
 	Avatar          string  `json:"avatar"`
@@ -427,12 +448,14 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 	if req == nil {
 		return nil, common.CodeArgumentError, fmt.Errorf("request is required")
 	}
-	role := req.Role
+	role := strings.TrimSpace(req.Role)
 	if role == "editor" {
 		role = TenantRoleNormal
 	}
-	if role != "" && role != TenantRoleAdmin && role != TenantRoleNormal && role != TenantRoleViewer {
-		return nil, common.CodeBadRequest, errors.New("请选择有效的成员角色")
+	if role != "" {
+		if _, _, err := resolveAssignableWorkspaceRole(dao.DB.WithContext(ctx), tenantID, role, false); err != nil {
+			return nil, common.CodeBadRequest, errors.New("请选择有效的成员角色")
+		}
 	}
 	// Seat quota: inviting one member consumes one seat.
 	if billingService := billing.Get(); billingService != nil && billingService.Enabled() {
@@ -471,7 +494,16 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
 				return err
 			}
-			if role == TenantRoleAdmin {
+			var inviteBaseRole string
+			if role != "" {
+				var resolvedRole string
+				resolvedRole, inviteBaseRole, err = resolveAssignableWorkspaceRole(tx, tenantID, role, false)
+				if err != nil {
+					return common.NewCodedError(common.CodeBadRequest, "请选择有效的成员角色")
+				}
+				role = resolvedRole
+			}
+			if inviteBaseRole == TenantRoleAdmin {
 				if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
 					return common.NewCodedError(common.CodeForbidden, "仅所有者可邀请管理员")
 				}
@@ -566,10 +598,14 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 		if oldStatus == entity.TenantMembershipStatusRemoved || oldStatus == entity.TenantMembershipStatusRejected || oldStatus == entity.TenantMembershipStatusLeft {
 			return nil
 		}
-		if membership.Role == TenantRoleOwner {
+		targetBaseRole, err := resolveEffectiveBaseRole(tx, tenantID, membership.Role)
+		if err != nil {
+			return err
+		}
+		if targetBaseRole == TenantRoleOwner {
 			return common.NewCodedError(common.CodeArgumentError, "cannot remove or leave the tenant owner")
 		}
-		if membership.Role == TenantRoleAdmin && targetUserID != userID {
+		if targetBaseRole == TenantRoleAdmin && targetUserID != userID {
 			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
 				return err
 			}
@@ -639,6 +675,16 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 				return fmt.Errorf("clear department memberships: %w", err)
 			}
 		}
+		var revokedGrants int64
+		if tx.Migrator().HasTable(&entity.ResourceGrant{}) {
+			res := tx.Where("tenant_id = ? AND subject_type = ? AND subject_id = ?",
+				tenantID, entity.GrantSubjectUser, targetUserID).
+				Delete(&entity.ResourceGrant{})
+			if res.Error != nil {
+				return fmt.Errorf("clear member resource grants: %w", res.Error)
+			}
+			revokedGrants = res.RowsAffected
+		}
 		after := map[string]interface{}{
 			"user_id": membership.UserID, "role": "",
 			"invited_by": membership.InvitedBy, "status": newStatus,
@@ -646,6 +692,9 @@ func (s *TenantService) RemoveMember(ctx context.Context, tenantID, targetUserID
 		if transferred > 0 {
 			after["dataset_recipient_user_id"] = recipientID
 			after["transferred_dataset_count"] = transferred
+		}
+		if revokedGrants > 0 {
+			after["revoked_grant_count"] = revokedGrants
 		}
 		return recordTenantPermissionChange(ctx, tx, tenantID, eventType, "user", targetUserID, "tenant_membership", membership.ID, actionType, 0, 0, before, after)
 	})

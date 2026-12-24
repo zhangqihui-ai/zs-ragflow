@@ -44,26 +44,74 @@ var SupportedRoleFeatures = []string{
 // platformFeatureCeiling defines the maximum feature action mask allowed per
 // platform base_role so tenant admins can narrow, never escalate, capabilities.
 func platformFeatureCeiling(baseRole, feature string) int32 {
-	full := entity.FeatureActionEnable | entity.FeatureActionRead | entity.FeatureActionWrite | entity.FeatureActionShare
-	readOnly := entity.FeatureActionEnable | entity.FeatureActionRead
-	switch baseRole {
-	case TenantRoleOwner, TenantRoleAdmin:
-		return full
-	case TenantRoleNormal:
-		switch feature {
-		case "model", "mcp", "audit":
-			return readOnly
-		default:
-			return full
-		}
-	case TenantRoleViewer:
-		if feature == "audit" {
-			return 0
-		}
-		return readOnly
-	default:
-		return 0
+	return permission.PlatformFeatureCeiling(permission.TenantRole(baseRole), feature)
+}
+
+// resolveAssignableWorkspaceRole validates either a built-in role or a custom
+// tenant_role ID belonging to tenantID, returning (storedRoleValue, baseRole, err).
+func resolveAssignableWorkspaceRole(tx *gorm.DB, tenantID, role string, allowOwner bool) (string, string, error) {
+	role = strings.TrimSpace(role)
+	if role == "editor" {
+		role = TenantRoleNormal
 	}
+	switch role {
+	case TenantRoleOwner:
+		if !allowOwner {
+			return "", "", common.NewCodedError(common.CodeBadRequest, "invalid workspace member role")
+		}
+		return role, role, nil
+	case TenantRoleAdmin, TenantRoleNormal, TenantRoleViewer:
+		return role, role, nil
+	}
+	if role != "" && tx != nil && tx.Migrator().HasTable(&entity.TenantRole{}) {
+		var tr entity.TenantRole
+		err := tx.Select("id", "base_role", "is_builtin").
+			Where("tenant_id = ? AND id = ?", tenantID, role).
+			Take(&tr).Error
+		if err == nil {
+			base := strings.TrimSpace(tr.BaseRole)
+			switch base {
+			case TenantRoleOwner:
+				if !allowOwner {
+					return "", "", common.NewCodedError(common.CodeBadRequest, "invalid workspace member role")
+				}
+				return TenantRoleOwner, TenantRoleOwner, nil
+			case TenantRoleAdmin, TenantRoleNormal, TenantRoleViewer:
+				if tr.IsBuiltin {
+					return base, base, nil
+				}
+				return tr.ID, base, nil
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", "", err
+		}
+	}
+	return "", "", common.NewCodedError(common.CodeBadRequest, "invalid workspace member role")
+}
+
+// resolveEffectiveBaseRole maps a stored user_tenant.role (built-in or custom role ID)
+// to its platform base role.
+func resolveEffectiveBaseRole(tx *gorm.DB, tenantID, storedRole string) (string, error) {
+	storedRole = strings.TrimSpace(storedRole)
+	switch storedRole {
+	case TenantRoleOwner, TenantRoleAdmin, TenantRoleNormal, TenantRoleViewer:
+		return storedRole, nil
+	case "":
+		return "", nil
+	}
+	if tx != nil && tx.Migrator().HasTable(&entity.TenantRole{}) {
+		var tr entity.TenantRole
+		err := tx.Select("base_role").
+			Where("tenant_id = ? AND id = ?", tenantID, storedRole).
+			Take(&tr).Error
+		if err == nil {
+			return strings.TrimSpace(tr.BaseRole), nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
+		}
+	}
+	return storedRole, nil
 }
 
 type TenantRolePermissionItem struct {
@@ -222,6 +270,11 @@ func (s *TenantService) UpdateTenantRole(ctx context.Context, tenantID, roleID s
 			}
 			return err
 		}
+		if role.BaseRole == TenantRoleAdmin {
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+				return err
+			}
+		}
 		updates := map[string]interface{}{}
 		if !role.IsBuiltin {
 			name := strings.TrimSpace(input.Name)
@@ -291,9 +344,14 @@ func (s *TenantService) DeleteTenantRole(ctx context.Context, tenantID, roleID s
 		if role.IsBuiltin {
 			return common.NewCodedError(common.CodeConflict, "内置角色不可删除")
 		}
+		if role.BaseRole == TenantRoleAdmin {
+			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+				return err
+			}
+		}
 		var bound int64
 		if err := tx.Model(&entity.UserTenant{}).
-			Where("tenant_id = ? AND role = ? AND status = ?", tenantID, roleID, entity.TenantMembershipStatusJoined).
+			Where("tenant_id = ? AND role = ? AND status IN ?", tenantID, roleID, []string{entity.TenantMembershipStatusJoined, entity.TenantMembershipStatusInvited}).
 			Count(&bound).Error; err != nil {
 			return err
 		}

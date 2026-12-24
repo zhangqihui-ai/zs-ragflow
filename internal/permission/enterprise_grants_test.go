@@ -1,6 +1,8 @@
 package permission
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +120,93 @@ func TestEnterpriseResourceGrantAndNestedDepartmentACL(t *testing.T) {
 	}
 	if len(adminKBs) != 1 || adminKBs[0] != "kb-rd" {
 		t.Fatalf("unexpected QueryScope datasets for admin: %v", adminKBs)
+	}
+}
+
+func TestResolveAccessesBatchPreloadAvoidsNPlusOneAndHasTable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&entity.Tenant{},
+		&entity.UserTenant{},
+		&entity.WorkspaceDepartment{},
+		&entity.WorkspaceDepartmentMember{},
+		&entity.ResourceGrant{},
+		&entity.Knowledgebase{},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	joined := entity.TenantMembershipStatusJoined
+	if err := db.Create(&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise, Status: &joined}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.UserTenant{ID: "ut-owner", TenantID: "team", UserID: "owner", Role: string(RoleOwner), Status: &joined}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.UserTenant{ID: "ut-ed", TenantID: "team", UserID: "editor", Role: string(RoleNormal), Status: &joined}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const totalDatasets = 40
+	refs := make([]ResourceRef, 0, totalDatasets)
+	for i := 0; i < totalDatasets; i++ {
+		kbID := fmt.Sprintf("kb-%02d", i)
+		if err := db.Create(&entity.Knowledgebase{ID: kbID, TenantID: "team", Name: kbID, CreatedBy: "owner", Permission: "team", Status: &joined}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&entity.ResourceGrant{
+			ID: fmt.Sprintf("g-own-%02d", i), TenantID: "team", ResourceKind: "dataset", ResourceID: kbID,
+			SubjectType: entity.GrantSubjectUser, SubjectID: "owner", PermissionMask: ResourcePermissionOwner, GrantedBy: "owner",
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			if err := db.Create(&entity.ResourceGrant{
+				ID: fmt.Sprintf("g-ed-%02d", i), TenantID: "team", ResourceKind: "dataset", ResourceID: kbID,
+				SubjectType: entity.GrantSubjectUser, SubjectID: "editor", PermissionMask: ResourcePermissionRead, GrantedBy: "owner",
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		refs = append(refs, ResourceRef{Kind: ResourceKindDataset, ID: kbID})
+	}
+
+	checker := NewDatabaseChecker(db)
+	editorCtx := WithWorkspaceTeam(WithIdentity(t.Context(), "editor", "team"), "team")
+
+	// Warm up table existence cache once.
+	if _, err := checker.ResolveAccesses(editorCtx, refs[:1]); err != nil {
+		t.Fatal(err)
+	}
+
+	var totalSQL, metadataSQL int
+	if err := db.Callback().Query().Before("gorm:query").Register("test:count_queries", func(tx *gorm.DB) {
+		totalSQL++
+		sql := strings.ToLower(tx.Statement.SQL.String())
+		if strings.Contains(sql, "sqlite_master") || strings.Contains(sql, "information_schema") {
+			metadataSQL++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Callback().Query().Remove("test:count_queries") }()
+
+	accesses, err := checker.ResolveAccesses(editorCtx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accesses) != totalDatasets/2 {
+		t.Fatalf("expected %d accessible datasets, got %d", totalDatasets/2, len(accesses))
+	}
+	if metadataSQL != 0 {
+		t.Fatalf("expected 0 metadata/HasTable queries on hot path, got %d", metadataSQL)
+	}
+	// Constant number of SQL queries (datasets + owners + workspaces + grants + membership + depts),
+	// far below O(N) for 40 resources.
+	if totalSQL > 12 {
+		t.Fatalf("expected constant batched SQL queries (<=12) for %d datasets, got %d", totalDatasets, totalSQL)
 	}
 }

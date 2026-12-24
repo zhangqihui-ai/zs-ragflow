@@ -156,7 +156,12 @@ func parseAuditFilter(c *gin.Context, tenantID string) audit.AuditFilter {
 }
 
 func checkAuditReadAccess(c *gin.Context, tenantID string) bool {
-	if err := permission.NewDatabaseChecker(dao.DB).CheckTenant(c.Request.Context(), tenantID, permission.TenantAdmin); err != nil {
+	checker := permission.NewDatabaseChecker(dao.DB)
+	if err := checker.CheckTenant(c.Request.Context(), tenantID, permission.TenantAdmin); err != nil {
+		respondPermissionError(c, err, false)
+		return false
+	}
+	if err := checker.CheckFeature(c.Request.Context(), "audit", permission.ActionRead); err != nil {
 		respondPermissionError(c, err, false)
 		return false
 	}

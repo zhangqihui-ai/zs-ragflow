@@ -176,6 +176,11 @@ func (s *TenantService) UpsertResourceGrants(ctx context.Context, tenantID strin
 		if access.TenantID != tenantID || !access.Allows(permission.OperationShare) {
 			return permission.ErrPermissionDenied
 		}
+		if feat := permission.NormalizeRoleFeature(permission.Feature(ref.Kind)); feat != "" {
+			if err := checker.CheckFeature(ctx, permission.Feature(feat), permission.ActionShare); err != nil {
+				return err
+			}
+		}
 		callerCeiling := access.PermissionMask
 		if callerCeiling == 0 {
 			callerCeiling = permission.ResourcePermissionManage
@@ -270,8 +275,14 @@ func (s *TenantService) DeleteResourceGrant(ctx context.Context, tenantID, grant
 			return err
 		}
 		ref := permission.ResourceRef{Kind: permission.ResourceKind(grant.ResourceKind), ID: grant.ResourceID}
-		if err := permission.NewLockingDatabaseChecker(tx).CheckResource(ctx, ref, permission.OperationShare); err != nil {
+		checker := permission.NewLockingDatabaseChecker(tx)
+		if err := checker.CheckResource(ctx, ref, permission.OperationShare); err != nil {
 			return err
+		}
+		if feat := permission.NormalizeRoleFeature(permission.Feature(ref.Kind)); feat != "" {
+			if err := checker.CheckFeature(ctx, permission.Feature(feat), permission.ActionShare); err != nil {
+				return err
+			}
 		}
 		if grant.PermissionMask&permission.ResourcePermissionOwner != 0 {
 			return common.NewCodedError(common.CodeConflict, "不能撤销所有权授权，请先转交所有权")

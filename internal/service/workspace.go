@@ -161,21 +161,52 @@ type workspaceDatasetRecipient struct {
 type WorkspaceLeaveDetails struct {
 	UserID              string                      `json:"user_id"`
 	PrivateDatasetCount int64                       `json:"private_dataset_count"`
+	GrantCount          int64                       `json:"grant_count,omitempty"`
 	Recipients          []workspaceDatasetRecipient `json:"recipients"`
 }
 
 // WorkspaceLeaveDetails returns the caller's private dataset count and eligible recipients.
 func (s *TenantService) WorkspaceLeaveDetails(ctx context.Context, tenantID string) (*WorkspaceLeaveDetails, error) {
+	return s.WorkspaceMemberRemovalDetails(ctx, tenantID, permission.UserIDFromContext(ctx))
+}
+
+// WorkspaceMemberRemovalDetails returns the target member's private dataset count,
+// explicit resource grant count, and eligible workspace recipients for handover.
+func (s *TenantService) WorkspaceMemberRemovalDetails(ctx context.Context, tenantID, targetUserID string) (*WorkspaceLeaveDetails, error) {
+	callerID := permission.UserIDFromContext(ctx)
+	targetUserID = strings.TrimSpace(targetUserID)
+	if targetUserID == "" {
+		targetUserID = callerID
+	}
+	self := targetUserID == callerID
+	if !self {
+		if err := permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantAdmin); err != nil {
+			return nil, err
+		}
+	}
 	members, _, err := s.ListWorkspaceMembers(ctx, tenantID, WorkspaceMemberFilter{}, 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	userID := permission.UserIDFromContext(ctx)
-	details := &WorkspaceLeaveDetails{UserID: userID, Recipients: make([]workspaceDatasetRecipient, 0, len(members))}
+	details := &WorkspaceLeaveDetails{UserID: targetUserID, Recipients: make([]workspaceDatasetRecipient, 0, len(members))}
+	foundTarget := false
 	for _, member := range members {
-		if member.UserID == userID {
-			if member.Role == TenantRoleOwner {
-				return nil, common.NewCodedError(common.CodeBadRequest, "空间所有者不能退出空间。")
+		if member.UserID == targetUserID {
+			foundTarget = true
+			baseRole := member.BaseRole
+			if baseRole == "" {
+				baseRole = member.Role
+			}
+			if baseRole == TenantRoleOwner {
+				if self {
+					return nil, common.NewCodedError(common.CodeBadRequest, "空间所有者不能退出空间。")
+				}
+				return nil, common.NewCodedError(common.CodeBadRequest, "不能移出空间所有者。")
+			}
+			if !self && baseRole == TenantRoleAdmin {
+				if err := permission.NewDatabaseChecker(dao.DB).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
+					return nil, err
+				}
 			}
 			continue
 		}
@@ -183,8 +214,19 @@ func (s *TenantService) WorkspaceLeaveDetails(ctx context.Context, tenantID stri
 			details.Recipients = append(details.Recipients, workspaceDatasetRecipient{UserID: member.UserID, Nickname: member.Nickname, Email: member.Email})
 		}
 	}
-	if err := privateWorkspaceDatasets(dao.DB.WithContext(ctx), tenantID, userID).Count(&details.PrivateDatasetCount).Error; err != nil {
+	if !foundTarget {
+		return nil, permission.ErrMembershipNotFound
+	}
+	db := dao.DB.WithContext(ctx)
+	if err := privateWorkspaceDatasets(db, tenantID, targetUserID).Count(&details.PrivateDatasetCount).Error; err != nil {
 		return nil, err
+	}
+	if db.Migrator().HasTable(&entity.ResourceGrant{}) {
+		if err := db.Model(&entity.ResourceGrant{}).
+			Where("tenant_id = ? AND subject_type = ? AND subject_id = ?", tenantID, entity.GrantSubjectUser, targetUserID).
+			Count(&details.GrantCount).Error; err != nil {
+			return nil, err
+		}
 	}
 	return details, nil
 }
@@ -267,10 +309,11 @@ func transferPrivateDatasets(ctx context.Context, tx *gorm.DB, tenantID, userID,
 
 // SetWorkspaceMemberRole changes an active member's role or transfers ownership.
 func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, targetUserID, role string) error {
+	role = strings.TrimSpace(role)
 	if role == "editor" {
 		role = TenantRoleNormal
 	}
-	if role != TenantRoleOwner && role != TenantRoleAdmin && role != TenantRoleNormal && role != TenantRoleViewer {
+	if role == "" {
 		return common.NewCodedError(common.CodeBadRequest, "invalid workspace member role")
 	}
 	workspaceTypes := []string{entity.WorkspaceEnterprise}
@@ -278,8 +321,12 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 		workspaceTypes = append(workspaceTypes, entity.WorkspacePersonal)
 	}
 	return withManagedWorkspaceTypes(ctx, tenantID, permission.TenantAdmin, workspaceTypes, func(tx *gorm.DB) error {
+		storedRole, newBaseRole, err := resolveAssignableWorkspaceRole(tx, tenantID, role, true)
+		if err != nil {
+			return err
+		}
 		var target entity.UserTenant
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, targetUserID, entity.TenantMembershipStatusJoined).
 			Take(&target).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -288,19 +335,23 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 		if err != nil {
 			return err
 		}
-		if role == TenantRoleOwner || role == TenantRoleAdmin || target.Role == TenantRoleAdmin {
+		targetBaseRole, err := resolveEffectiveBaseRole(tx, tenantID, target.Role)
+		if err != nil {
+			return err
+		}
+		if newBaseRole == TenantRoleOwner || newBaseRole == TenantRoleAdmin || targetBaseRole == TenantRoleAdmin {
 			if err := permission.NewLockingDatabaseChecker(tx).CheckTenant(ctx, tenantID, permission.TenantOwner); err != nil {
 				return err
 			}
 		}
-		if target.Role == role {
+		if target.Role == storedRole {
 			return nil
 		}
-		if target.Role == TenantRoleOwner {
+		if targetBaseRole == TenantRoleOwner {
 			return common.NewCodedError(common.CodeConflict, "transfer ownership to another member first")
 		}
-		updates := map[string]interface{}{"role": role}
-		if role == TenantRoleOwner {
+		updates := map[string]interface{}{"role": storedRole}
+		if storedRole == TenantRoleOwner {
 			var owner entity.UserTenant
 			if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, permission.UserIDFromContext(ctx)).
 				Take(&owner).Error; err != nil {
@@ -322,7 +373,7 @@ func (s *TenantService) SetWorkspaceMemberRole(ctx context.Context, tenantID, ta
 		if err := tx.Model(&target).Updates(updates).Error; err != nil {
 			return err
 		}
-		return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.role_changed", "tenant_membership", target.ID, "", "", "update", 0, 0, target.Role, role)
+		return recordTenantPermissionChange(ctx, tx, tenantID, "tenant.member.role_changed", "tenant_membership", target.ID, "", "", "update", 0, 0, target.Role, storedRole)
 	})
 }
 

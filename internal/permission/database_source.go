@@ -45,14 +45,24 @@ func NewLockingDatabaseChecker(tx *gorm.DB) *Checker {
 
 // WorkspaceRole returns the current role of a joined workspace member.
 func WorkspaceRole(ctx context.Context, db *gorm.DB, userID, tenantID string) (TenantRole, error) {
-	member, err := (&databaseSource{db: db}).GetMembership(ctx, userID, tenantID)
+	member, err := WorkspaceMembership(ctx, db, userID, tenantID)
 	if err != nil {
 		return "", err
 	}
-	if member == nil || !membershipSatisfies(member, TenantMember) {
-		return "", ErrMembershipNotFound
-	}
 	return member.Role, nil
+}
+
+// WorkspaceMembership returns the normalized active membership (including any
+// bound custom tenant_role ID) for a joined workspace member.
+func WorkspaceMembership(ctx context.Context, db *gorm.DB, userID, tenantID string) (*Membership, error) {
+	member, err := (&databaseSource{db: db}).GetMembership(ctx, userID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if member == nil || !membershipSatisfies(member, TenantMember) {
+		return nil, ErrMembershipNotFound
+	}
+	return member, nil
 }
 
 func (s *databaseSource) GetMembership(ctx context.Context, userID, tenantID string) (*Membership, error) {
@@ -70,7 +80,7 @@ func (s *databaseSource) GetMembership(ctx context.Context, userID, tenantID str
 		}
 		return nil, err
 	}
-	role, valid, err := s.resolveMembershipRole(ctx, relation.TenantID, relation.Role)
+	role, customRoleID, valid, err := s.resolveMembershipRole(ctx, relation.TenantID, relation.Role)
 	if err != nil {
 		return nil, err
 	}
@@ -78,30 +88,57 @@ func (s *databaseSource) GetMembership(ctx context.Context, userID, tenantID str
 		return nil, nil
 	}
 	return &Membership{
-		ID:       relation.ID,
-		UserID:   relation.UserID,
-		TenantID: relation.TenantID,
-		Role:     role,
-		Active:   relation.Status != nil && *relation.Status == string(entity.StatusValid),
+		ID:           relation.ID,
+		UserID:       relation.UserID,
+		TenantID:     relation.TenantID,
+		Role:         role,
+		CustomRoleID: customRoleID,
+		Active:       relation.Status != nil && *relation.Status == string(entity.StatusValid),
 	}, nil
 }
 
-func (s *databaseSource) resolveMembershipRole(ctx context.Context, tenantID, roleValue string) (TenantRole, bool, error) {
-	role := TenantRole(strings.TrimSpace(roleValue))
+func (s *databaseSource) resolveMembershipRole(ctx context.Context, tenantID, roleValue string) (TenantRole, string, bool, error) {
+	trimmed := strings.TrimSpace(roleValue)
+	role := TenantRole(trimmed)
 	switch role {
 	case RoleOwner, RoleAdmin, RoleNormal, RoleViewer:
-		return role, true, nil
+		return role, "", true, nil
 	}
-	valid, err := isTenantRoleID(ctx, s.db, tenantID, string(role))
+	if trimmed == "" {
+		return "", "", false, nil
+	}
+	if hasTableCached(s.db, entity.TenantRole{}.TableName(), &entity.TenantRole{}) {
+		var tr entity.TenantRole
+		err := s.db.WithContext(ctx).
+			Select("id", "base_role", "is_builtin").
+			Where("tenant_id = ? AND id = ?", tenantID, trimmed).
+			Take(&tr).Error
+		if err == nil {
+			base := TenantRole(strings.TrimSpace(tr.BaseRole))
+			switch base {
+			case RoleOwner, RoleAdmin, RoleNormal, RoleViewer:
+				customID := tr.ID
+				if tr.IsBuiltin {
+					customID = ""
+				}
+				return base, customID, true, nil
+			}
+			return "", "", false, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", "", false, err
+		}
+	}
+	valid, err := isTenantRoleID(ctx, s.db, tenantID, trimmed)
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	if !valid {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	// Feature roles grant capabilities, while tenant membership still denotes
 	// ordinary membership to the shared resource policy.
-	return RoleNormal, true, nil
+	return RoleNormal, "", true, nil
 }
 
 func (s *databaseSource) activeTenantIDsForUser(ctx context.Context, userID string) ([]string, error) {
@@ -127,7 +164,7 @@ func (s *databaseSource) activeTenantIDsForUser(ctx context.Context, userID stri
 		key := membership.TenantID + "\x00" + membership.Role
 		result, ok := resolved[key]
 		if !ok {
-			result.role, result.valid, result.err = s.resolveMembershipRole(ctx, membership.TenantID, membership.Role)
+			result.role, _, result.valid, result.err = s.resolveMembershipRole(ctx, membership.TenantID, membership.Role)
 			resolved[key] = result
 		}
 		if result.err != nil {

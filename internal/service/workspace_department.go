@@ -411,7 +411,22 @@ func (s *TenantService) DeleteWorkspaceDepartment(ctx context.Context, tenantID,
 		if err := tx.Model(&entity.UserTenant{}).Where("tenant_id = ? AND workspace_department_id = ?", tenantID, departmentID).Update("workspace_department_id", nil).Error; err != nil {
 			return err
 		}
-		return tx.Where("tenant_id = ? AND id = ?", tenantID, departmentID).Delete(&entity.WorkspaceDepartment{}).Error
+		var revokedGrants int64
+		if tx.Migrator().HasTable(&entity.ResourceGrant{}) {
+			res := tx.Where("tenant_id = ? AND subject_type = ? AND subject_id = ?",
+				tenantID, entity.GrantSubjectDepartment, departmentID).
+				Delete(&entity.ResourceGrant{})
+			if res.Error != nil {
+				return res.Error
+			}
+			revokedGrants = res.RowsAffected
+		}
+		if err := tx.Where("tenant_id = ? AND id = ?", tenantID, departmentID).Delete(&entity.WorkspaceDepartment{}).Error; err != nil {
+			return err
+		}
+		return recordTenantPermissionChange(ctx, tx, tenantID, "department.deleted", "department", departmentID, "department", departmentID, "delete", 0, 0,
+			map[string]interface{}{"department_id": departmentID},
+			map[string]interface{}{"revoked_grant_count": revokedGrants})
 	})
 }
 
@@ -587,8 +602,12 @@ func (s *TenantService) ListWorkspaceMembers(ctx context.Context, tenantID strin
 	if filter.Role == "editor" {
 		filter.Role = TenantRoleNormal
 	}
-	if filter.Role != "" && filter.Role != TenantRoleViewer && filter.Role != TenantRoleOwner && filter.Role != TenantRoleNormal && filter.Role != TenantRoleAdmin {
-		return nil, 0, common.NewCodedError(common.CodeBadRequest, "角色无效")
+	if filter.Role != "" {
+		resolvedFilterRole, _, err := resolveAssignableWorkspaceRole(dao.DB.WithContext(ctx), tenantID, filter.Role, true)
+		if err != nil {
+			return nil, 0, common.NewCodedError(common.CodeBadRequest, "角色无效")
+		}
+		filter.Role = resolvedFilterRole
 	}
 	rows, total, err := s.userTenantDAO.ListWorkspaceMembers(ctx, dao.DB, tenantID, statuses, strings.TrimSpace(filter.Keywords), filter.DepartmentID, filter.Role, page, size)
 	if err != nil {
@@ -614,10 +633,30 @@ func (s *TenantService) ListWorkspaceMembers(ctx context.Context, tenantID strin
 		}
 	}
 
+	rolesByID := make(map[string]entity.TenantRole)
+	if len(rows) > 0 && dao.DB.Migrator().HasTable(&entity.TenantRole{}) {
+		var customRoles []entity.TenantRole
+		if err := dao.DB.WithContext(ctx).
+			Select("id", "name", "base_role").
+			Where("tenant_id = ?", tenantID).
+			Find(&customRoles).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, tr := range customRoles {
+			rolesByID[tr.ID] = tr
+		}
+	}
+
 	members := make([]*TenantMemberResponse, 0, len(rows))
 	for _, row := range rows {
 		member := tenantMemberFromRow(row)
 		member.IsSelf = row.UserID == permission.UserIDFromContext(ctx)
+		if tr, ok := rolesByID[member.Role]; ok {
+			member.RoleName = tr.Name
+			member.BaseRole = tr.BaseRole
+		} else {
+			member.BaseRole = member.Role
+		}
 		if ids := deptIDsByUser[row.UserID]; len(ids) > 0 {
 			member.DepartmentIDs = ids
 			if member.DepartmentID == nil {

@@ -20,9 +20,6 @@ import (
 	"errors"
 
 	"ragflow/internal/entity"
-
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type workspaceState struct {
@@ -34,23 +31,67 @@ func (e *evaluation) workspace(ctx context.Context, tenantID string) (workspaceS
 	if state, ok := e.workspaces[tenantID]; ok {
 		return state, nil
 	}
-	var state workspaceState
-	if source, ok := e.source.(*databaseSource); ok && source.db != nil {
-		var tenant entity.Tenant
-		query := source.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).
-			Select("workspace_type", "status").Where("id = ?", tenantID)
-		err := query.Limit(1).Find(&tenant).Error
-		switch {
-		case err == nil:
-			state.shared = tenant.SharesResources()
-			state.active = tenant.Status != nil && *tenant.Status == string(entity.StatusValid)
-		case !source.db.Migrator().HasTable(&entity.Tenant{}):
-		default:
-			return workspaceState{}, err
+	if err := e.preloadWorkspaces(ctx, []string{tenantID}); err != nil {
+		return workspaceState{}, err
+	}
+	return e.workspaces[tenantID], nil
+}
+
+func (e *evaluation) preloadWorkspaces(ctx context.Context, tenantIDs []string) error {
+	missing := make([]string, 0, len(tenantIDs))
+	seen := make(map[string]struct{}, len(tenantIDs))
+	for _, id := range tenantIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := e.workspaces[id]; ok {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	db := e.silentDB(ctx)
+	if db == nil {
+		for _, id := range missing {
+			e.workspaces[id] = workspaceState{}
+		}
+		return nil
+	}
+	if !e.hasTable(ctx, entity.Tenant{}.TableName(), &entity.Tenant{}) {
+		for _, id := range missing {
+			e.workspaces[id] = workspaceState{}
+		}
+		return nil
+	}
+	for _, id := range missing {
+		e.workspaces[id] = workspaceState{}
+	}
+	const batchSize = 500
+	for start := 0; start < len(missing); start += batchSize {
+		end := start + batchSize
+		if end > len(missing) {
+			end = len(missing)
+		}
+		var tenants []entity.Tenant
+		if err := db.Select("id", "workspace_type", "status").
+			Where("id IN ?", missing[start:end]).
+			Find(&tenants).Error; err != nil {
+			return err
+		}
+		for _, tenant := range tenants {
+			e.workspaces[tenant.ID] = workspaceState{
+				shared: tenant.SharesResources(),
+				active: tenant.Status != nil && *tenant.Status == string(entity.StatusValid),
+			}
 		}
 	}
-	e.workspaces[tenantID] = state
-	return state, nil
+	return nil
 }
 
 func workspaceResource(kind ResourceKind) bool {

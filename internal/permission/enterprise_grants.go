@@ -17,7 +17,9 @@ package permission
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"ragflow/internal/common"
@@ -27,6 +29,62 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
+
+type tableCacheKey struct {
+	sqlDB any
+	table string
+}
+
+// existingTableCache caches positive HasTable results per underlying *sql.DB
+// so migrated production and test databases never repeatedly query
+// information_schema on the authorization hot path. Negative results are not
+// cached globally so tests that AutoMigrate lazily on the same DB remain safe.
+var existingTableCache sync.Map
+
+func hasTableCached(db *gorm.DB, tableName string, model any) bool {
+	if db == nil {
+		return false
+	}
+	var cacheKey *tableCacheKey
+	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+		key := tableCacheKey{sqlDB: sqlDB, table: tableName}
+		if _, ok := existingTableCache.Load(key); ok {
+			return true
+		}
+		cacheKey = &key
+	}
+	exists := db.Migrator().HasTable(model)
+	if exists && cacheKey != nil {
+		existingTableCache.Store(*cacheKey, struct{}{})
+	}
+	return exists
+}
+
+func (e *evaluation) hasTable(ctx context.Context, tableName string, model any) bool {
+	if e.missingTables != nil && e.missingTables[tableName] {
+		return false
+	}
+	db := e.silentDB(ctx)
+	if db == nil {
+		return false
+	}
+	if hasTableCached(db, tableName, model) {
+		return true
+	}
+	if e.missingTables == nil {
+		e.missingTables = make(map[string]bool)
+	}
+	e.missingTables[tableName] = true
+	return false
+}
+
+type resourceGrantRow struct {
+	ResourceID     string `gorm:"column:resource_id"`
+	SubjectType    string `gorm:"column:subject_type"`
+	SubjectID      string `gorm:"column:subject_id"`
+	PermissionMask int32  `gorm:"column:permission_mask"`
+	ExpiresAt      *int64 `gorm:"column:expires_at"`
+}
 
 func (e *evaluation) silentDB(ctx context.Context) *gorm.DB {
 	source, ok := e.source.(*databaseSource)
@@ -48,13 +106,13 @@ func (e *evaluation) effectiveDepartmentIDs(ctx context.Context, userID, tenantI
 		return cached, nil
 	}
 	db := e.silentDB(ctx)
-	if db == nil || !db.Migrator().HasTable(&entity.WorkspaceDepartment{}) {
+	if db == nil || !e.hasTable(ctx, entity.WorkspaceDepartment{}.TableName(), &entity.WorkspaceDepartment{}) {
 		e.subjectDepts[key] = nil
 		return nil, nil
 	}
 
 	directIDs := make(map[string]struct{})
-	if db.Migrator().HasTable(&entity.WorkspaceDepartmentMember{}) {
+	if e.hasTable(ctx, entity.WorkspaceDepartmentMember{}.TableName(), &entity.WorkspaceDepartmentMember{}) {
 		var rows []string
 		if err := db.Model(&entity.WorkspaceDepartmentMember{}).
 			Where("tenant_id = ? AND user_id = ?", tenantID, userID).
@@ -119,36 +177,213 @@ func (e *evaluation) effectiveDepartmentIDs(ctx context.Context, userID, tenantI
 	return result, nil
 }
 
+// preloadWorkspaceResources batch-loads workspace states, resource_grant rows,
+// and document ACL modes for a set of already-loaded resources so ResolveAccesses,
+// Scope, and CheckDependencies execute constant-number queries instead of N+1.
+func (e *evaluation) preloadWorkspaceResources(ctx context.Context, refs []ResourceRef) error {
+	if len(refs) == 0 || e.silentDB(ctx) == nil {
+		return nil
+	}
+	tenantIDs := make([]string, 0, len(refs))
+	loadedWS := make([]Resource, 0, len(refs))
+	for _, ref := range uniqueRefs(refs) {
+		if !workspaceResource(ref.Kind) {
+			continue
+		}
+		res, ok := e.resources[ref]
+		if !ok || !res.Active || res.TenantID == "" {
+			continue
+		}
+		tenantIDs = append(tenantIDs, res.TenantID)
+		loadedWS = append(loadedWS, res)
+	}
+	if len(loadedWS) == 0 {
+		return nil
+	}
+	if err := e.preloadWorkspaces(ctx, tenantIDs); err != nil {
+		return err
+	}
+
+	type groupKey struct {
+		tenantID string
+		kind     ResourceKind
+	}
+	groups := make(map[groupKey][]string)
+	docCandidates := make([]string, 0)
+	for _, res := range loadedWS {
+		ws := e.workspaces[res.TenantID]
+		if !ws.shared || !ws.active {
+			continue
+		}
+		if res.Ref.Kind == ResourceKindAgentSession || res.Ref.Kind == ResourceKindChatSession {
+			continue
+		}
+		k := groupKey{tenantID: res.TenantID, kind: res.Ref.Kind}
+		groups[k] = append(groups[k], res.Ref.ID)
+	}
+	for k, ids := range groups {
+		if err := e.loadResourceGrants(ctx, k.tenantID, k.kind, ids); err != nil {
+			return err
+		}
+		if k.kind == ResourceKindDocument {
+			for _, id := range ids {
+				if len(e.resourceGrants[ResourceRef{Kind: ResourceKindDocument, ID: id}]) == 0 {
+					docCandidates = append(docCandidates, id)
+				}
+			}
+		}
+	}
+	if len(docCandidates) > 0 {
+		if err := e.loadDocumentACLModes(ctx, docCandidates); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *evaluation) loadResourceGrants(ctx context.Context, tenantID string, kind ResourceKind, resourceIDs []string) error {
+	if e.resourceGrants == nil {
+		e.resourceGrants = make(map[ResourceRef][]resourceGrantRow, len(resourceIDs))
+	}
+	missing := make([]string, 0, len(resourceIDs))
+	seen := make(map[string]struct{}, len(resourceIDs))
+	for _, id := range resourceIDs {
+		if id == "" {
+			continue
+		}
+		ref := ResourceRef{Kind: kind, ID: id}
+		if _, ok := e.resourceGrants[ref]; ok {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	db := e.silentDB(ctx)
+	if db == nil || !e.hasTable(ctx, entity.ResourceGrant{}.TableName(), &entity.ResourceGrant{}) {
+		for _, id := range missing {
+			e.resourceGrants[ResourceRef{Kind: kind, ID: id}] = nil
+		}
+		return nil
+	}
+	for _, id := range missing {
+		e.resourceGrants[ResourceRef{Kind: kind, ID: id}] = []resourceGrantRow{}
+	}
+	const batchSize = 500
+	for start := 0; start < len(missing); start += batchSize {
+		end := start + batchSize
+		if end > len(missing) {
+			end = len(missing)
+		}
+		var rows []resourceGrantRow
+		if err := db.Model(&entity.ResourceGrant{}).
+			Select("resource_id", "subject_type", "subject_id", "permission_mask", "expires_at").
+			Where("tenant_id = ? AND resource_kind = ? AND resource_id IN ?", tenantID, string(kind), missing[start:end]).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			ref := ResourceRef{Kind: kind, ID: row.ResourceID}
+			e.resourceGrants[ref] = append(e.resourceGrants[ref], row)
+		}
+	}
+	return nil
+}
+
+func (e *evaluation) loadDocumentACLModes(ctx context.Context, docIDs []string) error {
+	if e.docACLModes == nil {
+		e.docACLModes = make(map[string]string, len(docIDs))
+	}
+	missing := make([]string, 0, len(docIDs))
+	seen := make(map[string]struct{}, len(docIDs))
+	for _, id := range docIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := e.docACLModes[id]; ok {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	db := e.silentDB(ctx)
+	if db == nil {
+		return nil
+	}
+	for _, id := range missing {
+		e.docACLModes[id] = ""
+	}
+	const batchSize = 500
+	for start := 0; start < len(missing); start += batchSize {
+		end := start + batchSize
+		if end > len(missing) {
+			end = len(missing)
+		}
+		var rows []struct {
+			DocID   string `gorm:"column:doc_id"`
+			ACLMode string `gorm:"column:acl_mode"`
+		}
+		if err := db.Table("document").
+			Select("document.id AS doc_id, knowledgebase.acl_mode AS acl_mode").
+			Joins("JOIN knowledgebase ON knowledgebase.id = document.kb_id").
+			Where("document.id IN ?", missing[start:end]).
+			Scan(&rows).Error; err != nil {
+			// Ignore schema errors in minimal unit tests without document/acl_mode columns.
+			return nil
+		}
+		for _, row := range rows {
+			e.docACLModes[row.DocID] = row.ACLMode
+		}
+	}
+	return nil
+}
+
+func (e *evaluation) documentACLMode(ctx context.Context, docID string) string {
+	if e.docACLModes != nil {
+		if mode, ok := e.docACLModes[docID]; ok {
+			return mode
+		}
+	}
+	_ = e.loadDocumentACLModes(ctx, []string{docID})
+	if e.docACLModes == nil {
+		return ""
+	}
+	return e.docACLModes[docID]
+}
+
 // resolveResourceGrant evaluates explicit resource_grant rows for a resource.
 // Returns (mask, hasAnyGrantRows, error). When hasAnyGrantRows is false, the
 // caller falls back to the workspace default policy.
 func (e *evaluation) resolveResourceGrant(ctx context.Context, userID string, resource Resource) (int32, bool, error) {
-	db := e.silentDB(ctx)
-	if db == nil || !db.Migrator().HasTable(&entity.ResourceGrant{}) {
+	if !e.hasTable(ctx, entity.ResourceGrant{}.TableName(), &entity.ResourceGrant{}) {
 		return 0, false, nil
 	}
-	nowMs := time.Now().UnixMilli()
-	var totalRows int64
-	if err := db.Model(&entity.ResourceGrant{}).
-		Where("tenant_id = ? AND resource_kind = ? AND resource_id = ?", resource.TenantID, string(resource.Ref.Kind), resource.Ref.ID).
-		Count(&totalRows).Error; err != nil {
-		return 0, false, err
+	rows, loaded := e.resourceGrants[resource.Ref]
+	if !loaded {
+		if err := e.loadResourceGrants(ctx, resource.TenantID, resource.Ref.Kind, []string{resource.Ref.ID}); err != nil {
+			return 0, false, err
+		}
+		rows = e.resourceGrants[resource.Ref]
 	}
-	if totalRows == 0 {
+	if len(rows) == 0 {
 		// In document-level ACL mode, a document with zero explicit grants must
 		// fail closed rather than falling back to workspace-wide visibility.
-		if resource.Ref.Kind == ResourceKindDocument {
-			var aclMode string
-			if err := db.Table("document").
-				Select("knowledgebase.acl_mode").
-				Joins("JOIN knowledgebase ON knowledgebase.id = document.kb_id").
-				Where("document.id = ?", resource.Ref.ID).
-				Limit(1).Scan(&aclMode).Error; err == nil && aclMode == entity.DatasetACLModeDocument {
-				if resource.OwnerUserID == userID {
-					return normalizePermissionMask(ResourcePermissionOwner), true, nil
-				}
-				return 0, true, nil
+		if resource.Ref.Kind == ResourceKindDocument && e.documentACLMode(ctx, resource.Ref.ID) == entity.DatasetACLModeDocument {
+			if resource.OwnerUserID == userID {
+				return normalizePermissionMask(ResourcePermissionOwner), true, nil
 			}
+			return 0, true, nil
 		}
 		return 0, false, nil
 	}
@@ -157,35 +392,163 @@ func (e *evaluation) resolveResourceGrant(ctx context.Context, userID string, re
 	if err != nil {
 		return 0, true, err
 	}
-
-	q := db.Model(&entity.ResourceGrant{}).
-		Select("permission_mask").
-		Where("tenant_id = ? AND resource_kind = ? AND resource_id = ?", resource.TenantID, string(resource.Ref.Kind), resource.Ref.ID).
-		Where("expires_at IS NULL OR expires_at > ?", nowMs)
+	var deptSet map[string]struct{}
 	if len(deptIDs) > 0 {
-		q = q.Where(
-			"(subject_type = ? AND subject_id = ?) OR (subject_type = ? AND subject_id IN ?) OR (subject_type = ? AND subject_id = ?)",
-			entity.GrantSubjectUser, userID,
-			entity.GrantSubjectDepartment, deptIDs,
-			entity.GrantSubjectTenant, resource.TenantID,
-		)
-	} else {
-		q = q.Where(
-			"(subject_type = ? AND subject_id = ?) OR (subject_type = ? AND subject_id = ?)",
-			entity.GrantSubjectUser, userID,
-			entity.GrantSubjectTenant, resource.TenantID,
-		)
+		deptSet = make(map[string]struct{}, len(deptIDs))
+		for _, id := range deptIDs {
+			deptSet[id] = struct{}{}
+		}
 	}
 
-	var masks []int32
-	if err := q.Pluck("permission_mask", &masks).Error; err != nil {
-		return 0, true, err
-	}
+	nowMs := time.Now().UnixMilli()
 	var combined int32
-	for _, m := range masks {
-		combined |= m
+	for _, r := range rows {
+		if r.ExpiresAt != nil && *r.ExpiresAt <= nowMs {
+			continue
+		}
+		matched := false
+		switch r.SubjectType {
+		case entity.GrantSubjectUser:
+			matched = r.SubjectID == userID
+		case entity.GrantSubjectDepartment:
+			if deptSet != nil {
+				_, matched = deptSet[r.SubjectID]
+			}
+		case entity.GrantSubjectTenant:
+			matched = r.SubjectID == resource.TenantID
+		}
+		if matched {
+			combined |= r.PermissionMask
+		}
 	}
 	return normalizePermissionMask(combined), true, nil
+}
+
+// NormalizeRoleFeature maps internal service feature names onto the canonical
+// tenant_role_permission feature keys. Returns empty string for features that
+// are not governed by workspace custom roles.
+func NormalizeRoleFeature(feature Feature) string {
+	switch strings.ToLower(strings.TrimSpace(string(feature))) {
+	case "dataset", "knowledgebase":
+		return "dataset"
+	case "document", "file":
+		return "document"
+	case "chat", "dialog":
+		return "chat"
+	case "agent", "canvas":
+		return "agent"
+	case "model", "model_provider", "model_instance":
+		return "model"
+	case "mcp", "mcp_server":
+		return "mcp"
+	case "connector", "sync_task":
+		return "connector"
+	case "audit":
+		return "audit"
+	default:
+		return ""
+	}
+}
+
+// PlatformFeatureCeiling defines the maximum feature action mask allowed per
+// platform base role so workspace admins can narrow, never escalate, capabilities.
+func PlatformFeatureCeiling(baseRole TenantRole, feature string) int32 {
+	full := entity.FeatureActionEnable | entity.FeatureActionRead | entity.FeatureActionWrite | entity.FeatureActionShare
+	readOnly := entity.FeatureActionEnable | entity.FeatureActionRead
+	switch baseRole {
+	case RoleOwner, RoleAdmin:
+		return full
+	case RoleNormal:
+		switch feature {
+		case "model", "mcp", "audit":
+			return readOnly
+		default:
+			return full
+		}
+	case RoleViewer:
+		if feature == "audit" {
+			return 0
+		}
+		return readOnly
+	default:
+		return 0
+	}
+}
+
+func requiredFeatureActionBit(action Action) int32 {
+	switch action {
+	case ActionEnable:
+		return entity.FeatureActionEnable
+	case ActionRead:
+		return entity.FeatureActionRead
+	case ActionWrite:
+		return entity.FeatureActionWrite
+	case ActionShare:
+		return entity.FeatureActionShare
+	default:
+		return 0
+	}
+}
+
+func (e *evaluation) checkFeature(ctx context.Context, feature Feature, action Action) error {
+	userID := strings.TrimSpace(UserIDFromContext(ctx))
+	if userID == "" {
+		return ErrUnauthenticated
+	}
+	if strings.TrimSpace(string(feature)) == "" || !validAction(action) {
+		return ErrInvalidPermission
+	}
+	db := e.silentDB(ctx)
+	if db == nil {
+		return nil
+	}
+	tenantID := strings.TrimSpace(TenantIDFromContext(ctx))
+	if tenantID == "" {
+		return nil
+	}
+	ws, err := e.workspace(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !ws.shared || !ws.active {
+		return nil
+	}
+	if !e.hasTable(ctx, entity.TenantRole{}.TableName(), &entity.TenantRole{}) {
+		return nil
+	}
+	member, err := e.getMembership(ctx, userID, tenantID)
+	if err != nil {
+		return err
+	}
+	if member.Role == RoleOwner {
+		return nil
+	}
+	featureKey := NormalizeRoleFeature(feature)
+	if featureKey == "" {
+		return nil
+	}
+	ceiling := PlatformFeatureCeiling(member.Role, featureKey)
+	effectiveMask := ceiling
+	if member.CustomRoleID != "" && e.hasTable(ctx, entity.TenantRolePermission{}.TableName(), &entity.TenantRolePermission{}) {
+		var row entity.TenantRolePermission
+		err := db.Select("action_mask").
+			Where("tenant_id = ? AND role_id = ? AND feature = ?", tenantID, member.CustomRoleID, featureKey).
+			Take(&row).Error
+		if err == nil {
+			effectiveMask = row.ActionMask & ceiling
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+	// FeatureActionEnable acts as the module master switch.
+	if effectiveMask&entity.FeatureActionEnable == 0 {
+		return ErrPermissionDenied
+	}
+	reqBit := requiredFeatureActionBit(action)
+	if reqBit == 0 || effectiveMask&reqBit == 0 {
+		return ErrPermissionDenied
+	}
+	return nil
 }
 
 // normalizePermissionMask enforces hierarchical inclusion:
@@ -256,7 +619,7 @@ func (p *communityPolicy) GrantResourceOwner(ctx context.Context, ref ResourceRe
 		return ErrInvalidPermission
 	}
 	source, ok := p.source.(*databaseSource)
-	if !ok || source.db == nil || !source.db.Migrator().HasTable(&entity.ResourceGrant{}) {
+	if !ok || source.db == nil || !hasTableCached(source.db, entity.ResourceGrant{}.TableName(), &entity.ResourceGrant{}) {
 		return nil
 	}
 	grant := entity.ResourceGrant{
@@ -293,7 +656,7 @@ func (p *communityPolicy) enterpriseDatasetQueryScope(ctx context.Context, query
 		return QueryScope{}, false, nil
 	}
 	source, ok := p.source.(*databaseSource)
-	if !ok || source.db == nil || !source.db.Migrator().HasTable(&entity.ResourceGrant{}) {
+	if !ok || source.db == nil || !hasTableCached(source.db, entity.ResourceGrant{}.TableName(), &entity.ResourceGrant{}) {
 		return QueryScope{}, false, nil
 	}
 
