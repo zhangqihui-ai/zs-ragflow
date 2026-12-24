@@ -126,3 +126,24 @@ func TestBuiltinCompilationDefaults(t *testing.T) {
 		t.Errorf("restored default differs from system preset: %+v", restored)
 	}
 }
+
+func TestBuiltinCompilerPipelineDefaults(t *testing.T) {
+	db := setupCompilationGroupTestDB(t)
+	if err := db.AutoMigrate(&entity.BuiltinCompilationDefault{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("../..")
+	if err := db.Create(&entity.BuiltinCompilationDefault{TenantID: "a", TemplateID: "wiki", Config: entity.JSONMap{"instruction": "tenant a"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"wiki", "tree", "timeline", "page_index", "knowledge_graph", "mind_map"} {
+		template, err := ResolveBuiltinCompiler(t.Context(), db, "b", kind)
+		if err != nil || template.Kind != kind || template.Config["instruction"] == "tenant a" {
+			t.Fatalf("%s: %v %v", kind, template, err)
+		}
+	}
+	template, err := ResolveBuiltinCompiler(t.Context(), db, "a", "wiki")
+	if err != nil || template.Config["instruction"] != "tenant a" {
+		t.Fatalf("override: %v %v", template, err)
+	}
+}

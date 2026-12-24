@@ -27,6 +27,7 @@ import (
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -64,6 +65,28 @@ func loadConfigurableBuiltins() ([]*BuiltinTemplate, error) {
 		}
 	}
 	return configurable, nil
+}
+
+// ResolveBuiltinCompiler applies only the running pipeline tenant's overrides.
+// Model selection stays on the Compiler node.
+func ResolveBuiltinCompiler(ctx context.Context, db *gorm.DB, tenantID, kind string) (*BuiltinTemplate, error) {
+	templates, err := loadConfigurableBuiltins()
+	if err != nil {
+		return nil, err
+	}
+	for _, template := range templates {
+		if template.Kind != kind {
+			continue
+		}
+		var override entity.BuiltinCompilationDefault
+		err := db.WithContext(ctx).Where("tenant_id = ? AND template_id = ?", tenantID, template.ID).Take(&override).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		applyBuiltinDefaultConfig(template.Config, override.Config)
+		return template, nil
+	}
+	return nil, fmt.Errorf("builtin compiler %q unavailable", kind)
 }
 
 func (s *CompilationTemplateService) ListBuiltinDefaults(ctx context.Context) (*BuiltinCompilationCatalog, error) {

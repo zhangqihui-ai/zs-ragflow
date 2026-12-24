@@ -914,6 +914,10 @@ func (s *DatasetArtifactService) GetWikiAlteration(ctx context.Context, tenantID
 		if documents[i].PipelineID != nil {
 			pipelineID = *documents[i].PipelineID
 		}
+		if pipelineID == "" && documents[i].ParserID == "compile_wiki" {
+			eligible[documents[i].ID] = struct{}{}
+			continue
+		}
 		ok, err := s.documentHasWikiTemplate(ctx, tenantID, documents[i].ParserConfig, pipelineID)
 		if err != nil {
 			return nil, err
@@ -1029,6 +1033,9 @@ func (s *DatasetArtifactService) valueHasWikiTemplate(ctx context.Context, tenan
 }
 
 func (s *DatasetArtifactService) groupHasWikiTemplate(ctx context.Context, tenantID, groupID string) (bool, error) {
+	if groupID == "builtin:wiki" {
+		return true, nil
+	}
 	var group entity.CompilationTemplateGroup
 	if err := dao.DB.WithContext(ctx).
 		Where("id = ? AND tenant_id = ? AND status = ?", groupID, tenantID, string(entity.StatusValid)).

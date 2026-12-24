@@ -327,6 +327,8 @@ function chatAssistantAvatar(): Plugin {
 function compilationWorkspace(): Plugin {
   const file = resolve(original, 'src/hooks/use-agent-request.ts');
   const agents = resolve(original, 'src/pages/agents/index.tsx');
+  const builtinSection = resolve(original, 'src/pages/agents/builtin-pipeline-section.tsx');
+  const compilerGroups = resolve(original, 'src/hooks/use-compilation-template-group-request.ts');
   const compilationCard = resolve(
     original,
     'src/pages/agents/compilation-template-card.tsx',
@@ -637,6 +639,28 @@ const SelectedTemplateIndex = 0;`,
             'name={data.name}\n        />',
             'name={data.name}\n        />}',
           );
+      }
+      if (id === resolve(original, 'src/pages/agent/hooks/use-canvas-checklist.ts')) {
+        return `import { BuiltinCompilerOptions } from ${JSON.stringify(filter)};\n` +
+          source.replace('new Set(templateGroups.map((x) => x.id))',
+            'new Set([...templateGroups.map((x) => x.id), ...BuiltinCompilerOptions.map((item) => item.value)])');
+      }
+      if (id === compilerGroups) {
+        return `import { BuiltinCompilerOptions } from ${JSON.stringify(filter)};\n` +
+          source
+            .replace('groups.map((group) => ({ label: group.name, value: group.id }))',
+              'groups.map((group) => ({ label: group.name, value: group.id })).concat(BuiltinCompilerOptions)')
+            .replace('new Set(groups.map((group) => group.id))',
+              'new Set([...groups.map((group) => group.id), ...BuiltinCompilerOptions.map((item) => item.value)])');
+      }
+      if (id === builtinSection) {
+        const tabs = resolve(root, 'src/settings/builtin-pipeline-tabs.tsx');
+        return `import { BuiltinPipelineTabs, usePipelineTab } from ${JSON.stringify(tabs)};\n` +
+          source
+            .replace('  if (builtinItems.length === 0)', '  const tab = usePipelineTab(builtinItems);\n  if (builtinItems.length === 0)')
+            .replace(/<h2[^>]*>[\s\S]*?<\/h2>/,
+              `<BuiltinPipelineTabs parserLabel={t('knowledgeConfiguration.builtInPipelines')} {...tab} />`)
+            .replace('{builtinItems.map(', '{tab.items.map(');
       }
       if (id === builtinPipelineCard) {
         return (

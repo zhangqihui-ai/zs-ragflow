@@ -623,3 +623,33 @@ func TestDirtyWikiPublishesAfterReleasingReconciliationLock(t *testing.T) {
 		t.Fatalf("completion calls=%d,want 1", publisher.calls)
 	}
 }
+
+func TestBuiltinCompilerResolution(t *testing.T) {
+	t.Chdir("../../..")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&entity.BuiltinCompilationDefault{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"knowledge_graph", "mind_map", "page_index", "timeline", "tree", "wiki"} {
+		id := "builtin:" + kind
+		ids, err := newKnowledgeCompilerGroupResolver()(t.Context(), db, "tenant", []string{id})
+		if err != nil || len(ids) != 1 {
+			t.Fatalf("%s: %v %v", kind, ids, err)
+		}
+		tpl, err := newKnowledgeCompilerTemplateResolver()(t.Context(), db, "tenant", ids[0])
+		if err != nil || tpl.Kind != kind || len(tpl.Config) == 0 {
+			t.Fatalf("%s: %v %v", kind, tpl, err)
+		}
+	}
+	params, err := loadWikiCompilerParams(t.Context(), &entity.Document{ParserID: "compile_wiki"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := resolveWikiTemplateIDs(t.Context(), "tenant", params)
+	if err != nil || len(ids) != 1 || ids[0] != "builtin:wiki" {
+		t.Fatalf("wiki IDs %v, %v", ids, err)
+	}
+}

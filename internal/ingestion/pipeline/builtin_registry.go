@@ -84,6 +84,9 @@ func NewRegistryFromDir(dir string) (*Registry, error) {
 func DefaultRegistry() (*Registry, error) {
 	defaultRegistryOnce.Do(func() {
 		defaultRegistry, defaultRegistryErr = NewRegistryFromFS(builtinTemplateFS, "template")
+		if defaultRegistryErr == nil {
+			defaultRegistryErr = defaultRegistry.addCompilerPipelines()
+		}
 	})
 	return defaultRegistry, defaultRegistryErr
 }

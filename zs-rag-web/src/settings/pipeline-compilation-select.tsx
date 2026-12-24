@@ -37,10 +37,13 @@ export function PipelineCompilationSelect({ ownerTenantId, options = [], loading
       ? [{ label, value: BuiltinPrefix + kind }]
       : [],
   ) : [];
+  const userOptions = options.filter((item) => !item.value.startsWith(BuiltinPrefix));
   const choices = builtins.length ? [
-    { label: '用户创建的编译算子', options },
+    { label: '用户创建的编译算子', options: userOptions },
     { label: '内置编译算子模板', options: builtins },
-  ].filter((group) => group.options.length) : options;
+  ].filter((group) => group.options.length) : options.filter(
+    (item) => !item.value.startsWith(BuiltinPrefix) || item.value === props.value,
+  );
 
   async function select(value: string) {
     if (pending.current) return;

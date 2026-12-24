@@ -25,6 +25,7 @@ const builtinAppearances = new Map([
 ]);
 
 export function builtinPipelineAppearance(id?: string) {
+  if (id?.startsWith('compile_')) return compilationAppearance(id.slice(8));
   return id ? builtinAppearances.get(id === 'naive' ? 'general' : id) : undefined;
 }
 

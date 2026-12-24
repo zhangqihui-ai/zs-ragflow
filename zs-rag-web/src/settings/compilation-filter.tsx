@@ -10,6 +10,11 @@ export const CompilationKinds = [
   ['wiki', 'Wiki (百科)'],
 ] as const;
 
+export const BuiltinCompilerOptions = CompilationKinds.map(([kind, label]) => ({
+  value: 'builtin:' + kind,
+  label,
+}));
+
 export function isStandaloneCompiler(search: URLSearchParams) {
   return standaloneAgentCategory(search.toString()) === 'compilation_template_group';
 }
