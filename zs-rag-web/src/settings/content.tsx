@@ -35,6 +35,7 @@ import {
 } from "../dataset-routes";
 import { FrameReady } from "./frame-ready";
 import { isStandaloneCompiler } from "./compilation-filter";
+import { KnowledgeCompilationTabs } from "./knowledge-compilation-tabs";
 import {
   chatDetailPath,
   chatSharePath,
@@ -90,12 +91,14 @@ const AgentShare = lazy(() => import("@/pages/agent/share"));
 
 function AgentsView() {
   const { search } = useLocation();
+  const standalone = standaloneAgentCategory(search);
   const compiler = isStandaloneCompiler(new URLSearchParams(search));
   return (
     <div
       className={compiler ? "library-page compilation-list" : "library-page"}
-      data-agent-standalone={Boolean(standaloneAgentCategory(search))}
+      data-agent-standalone={Boolean(standalone)}
     >
+      {standalone && <KnowledgeCompilationTabs activeCategory={standalone} />}
       <Agents />
     </div>
   );

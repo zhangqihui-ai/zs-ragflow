@@ -7,10 +7,11 @@ export const searchesPath = '/searches';
 export const searchDetailPath = '/search/:id';
 export const searchSharePath = '/search/share';
 export const agentsPath = '/agents';
-const pipelineCategory = 'dataflow_canvas';
-const compilerCategory = 'compilation_template_group';
+export const pipelineCategory = 'dataflow_canvas';
+export const compilerCategory = 'compilation_template_group';
 export const pipelinesHref = agentsPath + '?canvas_category=' + pipelineCategory + '&view=standalone';
 export const compilationOperatorsHref = agentsPath + '?canvas_category=' + compilerCategory + '&view=standalone';
+export const knowledgeCompilationHref = pipelinesHref;
 export const agentListPath = '/agent-list';
 export const agentTemplatesPath = '/agent-templates';
 export const agentDetailPath = '/agent/:id';
@@ -56,11 +57,14 @@ export function libraryPage(path: string, search = ''): { href: string; label: s
         : category === compilerCategory ? '编译算子' : '智能体';
       return { href: agentsPath, label: '智能体', title };
     }
-    if (category === compilerCategory || path.startsWith(compilationEditorPath)) {
-      return { href: compilationOperatorsHref, label: '编译算子', detail };
-    }
-    if (category === pipelineCategory || path.startsWith('/pipeline/') || path === dataflowResultPath) {
-      return { href: pipelinesHref, label: '数据管道', detail };
+    if (
+      category === compilerCategory ||
+      path.startsWith(compilationEditorPath) ||
+      category === pipelineCategory ||
+      path.startsWith('/pipeline/') ||
+      path === dataflowResultPath
+    ) {
+      return { href: knowledgeCompilationHref, label: '知识编译', detail };
     }
     return { href: agentsPath, label: '智能体', detail };
   }
