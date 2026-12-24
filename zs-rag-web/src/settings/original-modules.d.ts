@@ -379,3 +379,26 @@ declare module '@/components/model-tree-select' {
     onChange: (value: string) => void;
   }>;
 }
+
+declare module '@/components/model-tree-select' {
+  export function useModelTree(options: {modelTypes:string[];ownerTenantId?:string;providers?:string[]}): {
+    models: import('../datasets-api').Model[];
+    isFetched:boolean;
+    isError:boolean;
+  };
+}
+declare module '@/constants/llm' {
+  export const ModelTypeProviderMap: Record<string,string[]>;
+}
+declare module '@/components/llm-select/llm-label' {
+  export const MissingModelLabel: import('react').ComponentType<{value:string;ownerTenantId?:string}>;
+}
+declare module '@/hooks/use-agent-request' {
+  export function useFetchBuiltinPipelines(): {data:{canvas:import('../datasets-api').BuiltinParser[]};loading:boolean};
+}
+declare module '@/hooks/use-pipeline-version-request' {
+  export function useFetchPipelineVersionCatalog(): { data?:import('../datasets-api').Pipeline[];loading:boolean };
+}
+declare module '@/hooks/use-parser-options' {
+  export function parseParserOptionValue(value:string): {kind:string;rawId:string;versionId?:string}|null;
+}

@@ -176,12 +176,17 @@ function SidebarAccount({
   workspace?: Workspace;
 }) {
   const name = accountName(profile);
-  const isWorkspaceAdmin = workspace?.role === "owner" || workspace?.role === "admin";
-  const role = workspace
-    ? isWorkspaceAdmin
-      ? "Admin"
-      : workspace.department_name?.trim() || (workspace.role === "viewer" ? "Viewer" : "Editor")
-    : "—";
+  const department =
+    workspace?.parent_department_name?.trim() || workspace?.department_name?.trim();
+  const subtitle =
+    department ||
+    (workspace
+      ? workspace.role === "owner" || workspace.role === "admin"
+        ? "Admin"
+        : workspace.role === "viewer"
+          ? "Viewer"
+          : "Editor"
+      : "—");
   return (
     <div className="sidebar-footer">
       <NavLink item={{ ...settings, label: "设置" }} active={settingsActive} />
@@ -191,8 +196,8 @@ function SidebarAccount({
           {hasSession ? (
             <span className="account-info">
               <span title={name}>{name}</span>
-              <span className="account-role" title={role}>
-                {role}
+              <span className="account-role" title={subtitle}>
+                {subtitle}
               </span>
             </span>
           ) : (
@@ -404,10 +409,16 @@ export function App() {
         .catch(() => {
           if (!request.signal.aborted) setWorkspaceLoadError("空间列表加载失败");
         });
+    function onWorkspaceUpdate(event: MessageEvent) {
+      if (event.origin === location.origin && event.data?.type === "zs-workspace-updated")
+        void refresh();
+    }
     void refresh();
+    window.addEventListener("message", onWorkspaceUpdate);
     window.addEventListener("focus", refresh);
     return () => {
       request.abort();
+      window.removeEventListener("message", onWorkspaceUpdate);
       window.removeEventListener("focus", refresh);
     };
   }, [hasSession, workspace?.current_id, workspace?.management_until, activeWorkspace?.role]);
@@ -631,13 +642,13 @@ export function App() {
           <PlatformPage tab={platform || "teams"} />
         ) : (
           <>
-            {keepList && (
+            {keepList && (!hasSession || accountProfile !== undefined) && (
               <div hidden={!isDatasetsPage}>
                 <DatasetsPage
-                  key={datasetListRevision}
+                  key={JSON.stringify([datasetListRevision, accountProfile?.id, activeWorkspace?.id])}
+                  workspaceId={activeWorkspace?.id}
                   active={isDatasetsPage}
                   profile={accountProfile}
-                  workspaceName={workspaceName}
                   readOnly={!activeWorkspace || viewer}
                   detailHref={datasetFiles}
                   onOpen={navigate}

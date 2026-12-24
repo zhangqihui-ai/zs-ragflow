@@ -1,0 +1,65 @@
+.dataset-card-group + .dataset-card-group {
+  margin-top: 12px;
+}
+.dataset-card-group:has(.dataset-group-toggle[aria-expanded="true"]) + .dataset-card-group {
+  margin-top: 20px;
+}
+.dataset-card-group > h2 {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+}
+.dataset-card-group > h2:has([aria-expanded="true"]) {
+  margin-bottom: 12px;
+}
+
+.dataset-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dataset-group-actions .icon-button {
+  flex: none;
+  border-radius: 50%;
+}
+.dataset-group-toggle {
+  min-width: 0;
+  display: flex;
+  flex-flow: row nowrap;
+  height: 36px;
+  box-sizing: border-box;
+  white-space: nowrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+}
+.dataset-group-toggle:hover {
+  background: var(--nav-active-bg);
+  color: var(--nav-active-text);
+}
+.dataset-group-toggle svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.dataset-group-toggle:focus-visible {
+  outline-offset: -2px;
+}
+.dataset-group-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.dataset-group-toggle span:last-child {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}

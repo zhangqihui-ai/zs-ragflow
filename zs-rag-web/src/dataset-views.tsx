@@ -1,13 +1,16 @@
-import { Database, Ellipsis, FileText, Route, Waypoints } from "lucide-react";
 import { RAGFlowAvatar } from "@/components/ragflow-avatar";
-import type { CSSProperties, MouseEvent } from "react";
-import { parserLabel, type DatasetAction, type ParserCatalog } from "./dataset-dialog";
+import { BookOpen, ChevronRight, UserRound, Ellipsis, FileText } from "lucide-react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import { parserLabel } from "./parser-picker";
+import type { DatasetAction, ParserCatalog } from "./dataset-dialog";
 import type { DatasetRow } from "./datasets-api";
 import {
   CompilationAvatar,
   builtinPipelineAppearance,
   compilationAppearance,
 } from "./settings/compilation-appearance";
+
+import "./dataset-group-toggle.css";
 
 export type DatasetView = "cards" | "list";
 
@@ -131,11 +134,103 @@ function openDatasetRow(
   onOpen(href);
 }
 
+export function DatasetGroupToggle({
+  title,
+  count,
+  expanded,
+  onToggle,
+}: {
+  title: string;
+  count: number | undefined;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      className="dataset-group-toggle"
+      type="button"
+      aria-expanded={expanded}
+      onClick={onToggle}
+      title={title}
+    >
+      <ChevronRight size={15} aria-hidden="true" />
+      <span className="dataset-truncate">{title}</span>
+      <span title="符合当前筛选条件的知识库总数">{count ?? "—"}</span>
+    </button>
+  );
+}
+
+function DatasetIcon() {
+  return (
+    <span className="dataset-row-icon">
+      <BookOpen size={16} aria-hidden="true" />
+    </span>
+  );
+}
+
+function SharedDepartments({ dataset }: { dataset: DatasetRow }) {
+  if (dataset.permission !== "department") return null;
+  const names = dataset.department_names?.length ? dataset.department_names : ["部门共享"];
+  return (
+    <div className="dataset-departments" role="list" aria-label="共享部门">
+      {names.map((name, index) => (
+        <span
+          className="dataset-truncate"
+          role="listitem"
+          key={dataset.department_ids?.[index] ?? index}
+          title={name}
+        >
+          {name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ContentType({ name }: { name: string }) {
+  return (
+    <span className="dataset-truncate dataset-type-badge" title={name}>
+      {name}
+    </span>
+  );
+}
+
+export function DatasetTable({ children }: { children: ReactNode }) {
+  return (
+    <div className="panel dataset-table-scroll" role="region" aria-label="知识库列表" tabIndex={0}>
+      <table className="dataset-table" aria-label="知识库列表">
+        <colgroup>
+          <col />
+          <col className="dataset-type-column" />
+          <col className="dataset-docs-column" />
+          <col className="dataset-status-column" />
+          <col className="dataset-author-column" />
+          <col className="dataset-model-column" />
+          <col className="dataset-date-column" />
+          <col className="dataset-actions-column" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col">知识库名称</th>
+            <th scope="col">内容类型</th>
+            <th scope="col">文档数量</th>
+            <th scope="col">解析状态</th>
+            <th scope="col">创建人</th>
+            <th scope="col">嵌入模型</th>
+            <th scope="col">更新时间</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        {children}
+      </table>
+    </div>
+  );
+}
+
 export function DatasetViews({
   view,
   rows,
   catalog,
-  offset,
   detailHref,
   onOpen,
   onAction,
@@ -143,7 +238,6 @@ export function DatasetViews({
   view: DatasetView;
   rows: DatasetRow[];
   catalog: ParserCatalog | null;
-  offset: number;
   detailHref: (id: string) => string;
   onOpen: (href: string) => void;
   onAction?: (action: DatasetAction) => void;
@@ -162,16 +256,21 @@ export function DatasetViews({
       : dataset.pipeline_id || dataset.parser_id
         ? "pipeline"
         : "unconfigured";
+    const appearance = dataset.pipeline_id
+      ? compilationAppearance(pipeline?.compilation_kind ?? "")
+      : builtinPipelineAppearance(dataset.parser_id);
+    const model = dataset.embedding_model_name || dataset.embedding_model || "未配置";
     return {
       dataset,
-      href: detailHref(dataset.id),
-      description: dataset.description?.trim() || "暂无描述",
-      model: dataset.embedding_model_name || dataset.embedding_model || "未配置",
-      parser,
       pipeline,
-      appearance: dataset.pipeline_id
-        ? compilationAppearance(pipeline?.compilation_kind ?? "")
-        : builtinPipelineAppearance(dataset.parser_id),
+      appearance,
+      colors:
+        appearance &&
+        ({ "--pipeline-from": appearance.from, "--pipeline-to": appearance.to } as CSSProperties),
+      href: detailHref(dataset.id),
+      model,
+      modelLabel: model.split(/@|__/)[0] || model,
+      parser,
       pipelineType,
       documents: number.format(dataset.parsing_summary?.total ?? dataset.document_count ?? 0),
       date: date && Number.isFinite(date.getTime()) ? date : null,
@@ -185,27 +284,21 @@ export function DatasetViews({
           ({
             dataset,
             href,
-            description,
             model,
+            modelLabel,
             parser,
-            pipeline,
-            appearance,
+            colors,
             pipelineType,
             documents,
             date,
+            appearance,
+            pipeline,
           }) => (
             <li
               className="panel dataset-card"
               key={dataset.id}
               data-pipeline-type={pipelineType}
-              data-pipeline-gradient={appearance ? "true" : undefined}
-              style={
-                appearance &&
-                ({
-                  "--pipeline-from": appearance.from,
-                  "--pipeline-to": appearance.to,
-                } as CSSProperties)
-              }
+              style={colors}
             >
               <a className="dataset-card-link" href={href} aria-label={dataset.name}>
                 <div className="dataset-card-heading">
@@ -219,65 +312,44 @@ export function DatasetViews({
                       aria-hidden="true"
                     />
                   ) : (
-                    <span className="row-icon" data-pipeline-type={pipelineType} aria-hidden="true">
-                      {pipelineType === "graph" ? (
-                        <Waypoints size={16} />
-                      ) : pipelineType === "pipeline" ? (
-                        <Route size={16} />
-                      ) : (
-                        <Database size={16} />
-                      )}
-                    </span>
+                    <DatasetIcon />
                   )}
-                  <h2 className="dataset-truncate" title={dataset.name}>
-                    {dataset.name}
-                  </h2>
+                  <div className="dataset-card-title">
+                    <h2 className="dataset-truncate" title={dataset.name}>
+                      {dataset.name}
+                    </h2>
+                    {dataset.description?.trim() && (
+                      <p className="dataset-truncate" title={dataset.description}>
+                        {dataset.description}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <p className="dataset-card-description dataset-truncate" title={description}>
-                  {description}
-                </p>
-                <div className="dataset-card-tags">
-                  {dataset.permission === "department" && (
-                    <span
-                      className="dataset-tag dataset-truncate"
-                      title={dataset.department_names?.join("、")}
-                    >
-                      {dataset.department_names?.[0] || "部门共享"}
-                      {(dataset.department_names?.length ?? 0) > 1
-                        ? " +" + ((dataset.department_names?.length ?? 1) - 1)
-                        : ""}
-                    </span>
-                  )}
-                  <span
-                    className="dataset-tag dataset-truncate dataset-model-tag"
-                    title={"嵌入模型 · " + model}
-                  >
-                    {model.split(/@|__/)[0]}
-                  </span>
-                  <span
-                    className="dataset-tag dataset-truncate dataset-pipeline-tag"
-                    title={"数据处理流程 · " + parser}
-                  >
-                    {parser}
-                  </span>
+                <div className="dataset-card-line">
+                  <ContentType name={parser} />
+                  <DatasetStatus summary={dataset.parsing_summary} />
                 </div>
-                <div className="dataset-card-footer">
+                <SharedDepartments dataset={dataset} />
+                <div className="dataset-card-line dataset-card-meta">
                   <span className="dataset-count">
-                    <FileText size={13} />
+                    <FileText size={14} aria-hidden="true" />
                     {documents} 份文档
                   </span>
-                  <DatasetStatus summary={dataset.parsing_summary} />
-                  {dataset.creator_nickname && (
-                    <span
-                      className="dataset-creator dataset-truncate"
-                      title={"创建人 · " + dataset.creator_nickname}
-                    >
-                      {dataset.creator_nickname}
+                  <span
+                    className="dataset-creator"
+                    title={"创建人 · " + (dataset.creator_nickname || "—")}
+                  >
+                    <UserRound size={14} aria-hidden="true" />
+                    <span className="dataset-truncate">
+                      创建人 {dataset.creator_nickname || "—"}
                     </span>
-                  )}
-                  <span className="dataset-card-update">
-                    <UpdateTime value={date} compact />
                   </span>
+                </div>
+                <div className="dataset-card-line dataset-card-footer">
+                  <span className="dataset-truncate" title={"嵌入模型 · " + model}>
+                    {modelLabel}
+                  </span>
+                  <UpdateTime value={date} compact />
                 </div>
               </a>
               <DatasetActions dataset={dataset} onAction={onAction} />
@@ -289,70 +361,57 @@ export function DatasetViews({
   }
 
   return (
-    <div className="panel dataset-table-scroll" role="region" aria-label="知识库列表" tabIndex={0}>
-      <table className="dataset-table" aria-label="知识库列表">
-        <colgroup>
-          <col />
-          <col />
-          <col />
-          <col />
-          <col />
-          <col />
-          <col />
-          <col />
-          <col />
-        </colgroup>
-        <thead>
-          <tr>
-            <th scope="col">序号</th>
-            <th scope="col">知识库名称</th>
-            <th scope="col">描述</th>
-            <th scope="col">嵌入模型</th>
-            <th scope="col">处理管道</th>
-            <th scope="col">文档数量</th>
-            <th scope="col">状态</th>
-            <th scope="col">更新时间</th>
-            <th scope="col">操作</th>
+    <>
+      {items.map(
+        ({ dataset, href, model, modelLabel, parser, documents, date, colors, pipelineType }) => (
+          <tr
+            key={dataset.id}
+            style={colors}
+            data-pipeline-type={pipelineType}
+            onClick={(event) => openDatasetRow(event, href, onOpen)}
+          >
+            <th scope="row">
+              <div className="dataset-row-name">
+                <DatasetIcon />
+                <div>
+                  <a className="dataset-truncate" href={href} title={dataset.name}>
+                    {dataset.name}
+                  </a>
+                  {dataset.description?.trim() && (
+                    <span className="dataset-truncate" title={dataset.description}>
+                      {dataset.description}
+                    </span>
+                  )}
+                  <SharedDepartments dataset={dataset} />
+                </div>
+              </div>
+            </th>
+            <td>
+              <ContentType name={parser} />
+            </td>
+            <td className="dataset-documents">{documents}</td>
+            <td>
+              <DatasetStatus summary={dataset.parsing_summary} />
+            </td>
+            <td>
+              <span className="dataset-truncate" title={dataset.creator_nickname}>
+                {dataset.creator_nickname || "—"}
+              </span>
+            </td>
+            <td>
+              <span className="dataset-truncate" title={model}>
+                {modelLabel}
+              </span>
+            </td>
+            <td>
+              <UpdateTime value={date} compact />
+            </td>
+            <td>
+              <DatasetActions dataset={dataset} onAction={onAction} />
+            </td>
           </tr>
-        </thead>
-        <tbody>
-          {items.map(({ dataset, href, description, model, parser, documents, date }, index) => (
-            <tr key={dataset.id} onClick={(event) => openDatasetRow(event, href, onOpen)}>
-              <td>{offset + index + 1}</td>
-              <th scope="row">
-                <a className="dataset-truncate" href={href} title={dataset.name}>
-                  {dataset.name}
-                </a>
-              </th>
-              <td>
-                <span className="dataset-truncate" title={description}>
-                  {description}
-                </span>
-              </td>
-              <td>
-                <span className="dataset-truncate" title={model}>
-                  {model}
-                </span>
-              </td>
-              <td>
-                <span className="dataset-truncate" title={parser}>
-                  {parser}
-                </span>
-              </td>
-              <td>{documents}</td>
-              <td>
-                <DatasetStatus summary={dataset.parsing_summary} />
-              </td>
-              <td>
-                <UpdateTime value={date} />
-              </td>
-              <td>
-                <DatasetActions dataset={dataset} onAction={onAction} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ),
+      )}
+    </>
   );
 }

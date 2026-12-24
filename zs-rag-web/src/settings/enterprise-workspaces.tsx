@@ -3,6 +3,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Archive,
+  Check,
+  ChevronDown,
+  Building2,
+  ShieldCheck,
+  ScrollText,
   Ellipsis,
   Network,
   Users,
@@ -20,15 +25,17 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
+import { Pagination, useWorkspacePagination } from "../pagination";
 import { AccountAvatar } from "../account-avatar";
 import {
   DepartmentDirectory,
   DepartmentMembers,
-  departmentPath,
-  type Department,
   RoleLabels,
   type Membership,
 } from "./department-directory";
+import { useDialogDropdown } from "./use-dialog-dropdown";
+import { DepartmentField, departmentPath, type Department } from "../department-field";
+import { DepartmentFilter, MemberChoiceFilter } from "./department-filter";
 import { WorkspaceAuditPanel } from "./workspace-audit-panel";
 import { WorkspaceRolesPanel } from "./workspace-roles-panel";
 import { FormDialog } from "../form-dialog";
@@ -36,19 +43,17 @@ import { api, apiEnvelope, readSession } from "../session";
 import { loadWorkspaces, type Workspace, type WorkspaceTeams } from "../workspace-api";
 
 const TenantEndpoint = "/api/v1/tenants";
-const PageSize = 20;
+const AssignmentLimit = 100;
 const BytesPerGB = 1_000_000_000;
 const FormatNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 const FormatDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
 const StatusLabels: Record<string, string> = { "1": "已加入", "2": "待接受", "4": "待审核" };
-const SelectStyle =
-  "h-9 max-w-full truncate rounded-md border border-border-default bg-bg-base px-3 text-sm";
 const TeamTabs = [
-  { id: "teams", label: "企业概览" },
-  { id: "members", label: "成员" },
-  { id: "departments", label: "部门" },
-  { id: "roles", label: "角色权限" },
-  { id: "audit", label: "审计日志" },
+  { id: "teams", label: "企业概览", icon: Building2 },
+  { id: "members", label: "全部成员", icon: Users },
+  { id: "departments", label: "组织架构", icon: Network },
+  { id: "roles", label: "角色权限", icon: ShieldCheck },
+  { id: "audit", label: "审计日志", icon: ScrollText },
 ] as const;
 const InputDialogs = {
   renameTeam: { title: "修改空间信息", field: "企业空间名称", submit: "保存" },
@@ -63,7 +68,11 @@ const InputDialogs = {
   assign: { title: "分配部门", submit: "确认分配" },
 } as const;
 
-type DepartmentData = { departments: Department[]; member_count: number };
+type DepartmentData = {
+  primary_department_id?: string;
+  departments: Department[];
+  member_count: number;
+};
 type LeaveDetails = {
   user_id: string;
   private_dataset_count: number;
@@ -71,11 +80,18 @@ type LeaveDetails = {
 };
 type TeamTab = (typeof TeamTabs)[number]["id"];
 type FormMode =
-  | { kind: "invite" | "assign" | "createDepartment"; parentID?: string }
+  | { kind: "invite" | "createDepartment"; parentID?: string }
+  | { kind: "assign"; userIds: string[] }
   | { kind: "renameTeam" | "quota" | "archive" | "ownerLeave"; team: Workspace }
   | { kind: "leave"; team: Workspace; details: LeaveDetails; removing?: string }
   | { kind: "changeRole"; member: Membership }
   | { kind: "renameDepartment"; department: Department };
+
+const RoleDescriptions = {
+  admin: "管理空间、成员、模型及共享资源。",
+  normal: "可创建和编辑资源，不能管理空间、模型或 MCP。",
+  viewer: "可查看资源、问答、搜索和使用智能体，不能上传、下载或修改资源。",
+};
 
 function RoleField({
   owner,
@@ -87,29 +103,74 @@ function RoleField({
   busy: boolean;
 }) {
   const [role, setRole] = useState(initial);
+  const { id, trigger, panel, close } = useDialogDropdown();
+  function chooseRole(event: MouseEvent<HTMLButtonElement>) {
+    setRole(event.currentTarget.value);
+    close();
+  }
   return (
-    <label>
-      角色
-      <select
-        name="role"
-        value={role}
-        onChange={(event) => setRole(event.target.value)}
-        disabled={busy}
-        required
-      >
-        {owner && <option value="admin">{RoleLabels.admin}</option>}
-        <option value="normal">{RoleLabels.normal}</option>
-        <option value="viewer">{RoleLabels.viewer}</option>
-      </select>
-      <small>
-        {role === "admin"
-          ? "管理空间、成员、模型及共享资源。"
-          : role === "viewer"
-            ? "可查看资源、问答、搜索和使用智能体，不能上传、下载或修改资源。"
-            : "可创建和编辑资源，不能管理空间、模型或 MCP。"}
-      </small>
-    </label>
+    <div className="role-field">
+      <label htmlFor={id}>角色</label>
+      <input type="hidden" name="role" value={role} />
+      <button type="button" ref={trigger} id={id} className="form-field" disabled={busy}>
+        <span>{RoleLabels[role]}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      <div ref={panel} className="role-options" role="group" aria-label="角色选择">
+        {Object.entries(RoleDescriptions).map(([key, description]) =>
+          key === "admin" && !owner ? null : (
+            <button
+              type="button"
+              key={key}
+              value={key}
+              aria-pressed={role === key}
+              onClick={chooseRole}
+              disabled={busy}
+            >
+              <span>
+                {RoleLabels[key]}
+                <small>{description}</small>
+              </span>
+              {role === key && <Check size={14} aria-hidden="true" />}
+            </button>
+          ),
+        )}
+      </div>
+    </div>
   );
+}
+
+function parentOptions(departments: Department[], editing?: Department) {
+  const options = new Map<string, Department>();
+  for (const item of departments) {
+    if (
+      (item.depth ?? 1) >= 8 ||
+      item.id === editing?.id ||
+      (editing?.path && item.path?.startsWith(editing.path))
+    )
+      continue;
+    options.set(item.id, item);
+  }
+  return options;
+}
+
+function memberDepartmentIds(member: Membership) {
+  const ids = new Set(member.department_id ? [member.department_id] : []);
+  for (const id of member.department_ids ?? []) ids.add(id);
+  return [...ids];
+}
+
+function memberDepartmentPaths(member: Membership, byId: Map<string, Department>) {
+  const ids = memberDepartmentIds(member);
+  const ancestors = new Set<string>();
+  const paths = new Map<string, string>();
+  for (const id of ids) {
+    if (!id) continue;
+    const item = byId.get(id);
+    if (item) paths.set(id, departmentPath(byId, item, ancestors));
+  }
+  for (const id of ancestors) paths.delete(id);
+  return paths;
 }
 
 function canManageTeam(team?: Workspace) {
@@ -132,7 +193,7 @@ function WorkspaceStorage({ workspace }: { workspace: Workspace }) {
         percent >= 100 ? "full" : percent >= 90 ? "high" : percent >= 80 ? "near" : "normal"
       }
     >
-      <div className="flex flex-wrap justify-between gap-x-1 text-xs">
+      <div className="flex flex-wrap justify-between gap-x-1">
         <span>
           {amount} / {FormatNumber.format(quota / BytesPerGB)} GB
         </span>
@@ -160,16 +221,20 @@ export default function EnterpriseWorkspaces() {
   const [directory, setDirectory] = useState<DepartmentData>();
   const [members, setMembers] = useState<Membership[]>([]);
   const [total, setTotal] = useState(0);
-  const [requestedTab, setTab] = useState<TeamTab>(() => {
-    const tab = new URLSearchParams(window.parent.location.search).get("tab");
-    return TeamTabs.find(({ id }) => id === tab)?.id ?? "teams";
-  });
+  const [initialParams] = useState(() => new URLSearchParams(window.parent.location.search));
+  const [requestedTab, setTab] = useState<TeamTab | undefined>(
+    () => TeamTabs.find(({ id }) => id === initialParams.get("tab"))?.id,
+  );
+  const [shortcut, setShortcut] = useState(() =>
+    requestedTab === "members" ? initialParams.get("department") : null,
+  );
   const [keywords, setKeywords] = useState("");
   const [role, setRole] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(() => (requestedTab === "members" && !shortcut ? "" : "1"));
   const [managed, setManaged] = useState<{ department: Department; addOnly: boolean }>();
-  const [department, setDepartment] = useState("");
-  const [page, setPage] = useState(1);
+  const [filterDepartment, setDepartment] = useState("");
+  const pagination = useWorkspacePagination("members");
+  const { page, setPage, pageSize } = pagination;
   const [selected, setSelected] = useState<string[]>([]);
   const [form, setForm] = useState<FormMode>();
   const [revision, setRevision] = useState(0);
@@ -193,9 +258,28 @@ export default function EnterpriseWorkspaces() {
     if (id === "audit") return hasDepartments && canManage;
     return true;
   });
-  const tab = !current
-    ? "teams"
-    : (visibleTabs.find(({ id }) => id === requestedTab)?.id ?? "members");
+  const departments = directory?.departments ?? [];
+  const byId = new Map(departments.map((item) => [item.id, item]));
+  const memberships = departments.filter((item) => item.mine);
+  function departmentFor(item: Department) {
+    return (item.parent_id && byId.get(item.parent_id)) || item;
+  }
+  const mine = [...new Set(memberships.map(departmentFor))];
+  const selectedID = requestedTab ? shortcut : directory?.primary_department_id;
+  const membership =
+    memberships.find((item) => item.id === selectedID) ??
+    (!requestedTab ? memberships[0] : undefined);
+  const ownDepartment =
+    mine.find((item) => item.id === selectedID) ?? (membership && departmentFor(membership));
+  const department = ownDepartment?.id ?? filterDepartment;
+  function activeTab(): TeamTab | undefined {
+    if (!current) return "teams";
+    if (requestedTab && !shortcut)
+      return visibleTabs.find(({ id }) => id === requestedTab)?.id ?? "members";
+    if (hasDepartments && !directory) return undefined;
+    return ownDepartment || !hasDepartments ? "members" : "departments";
+  }
+  const tab = activeTab();
   const currentName =
     form?.kind === "renameDepartment"
       ? form.department.name
@@ -205,8 +289,6 @@ export default function EnterpriseWorkspaces() {
   const teamID = current?.id;
 
   const teamPath = TenantEndpoint + "/" + encodeURIComponent(teamID ?? "");
-  const departments = directory?.departments ?? [];
-  const pageCount = Math.max(1, Math.ceil(total / PageSize));
 
   function showError(reason: unknown) {
     setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
@@ -241,7 +323,7 @@ export default function EnterpriseWorkspaces() {
   useEffect(() => {
     if (!teamID || tab !== "members") return;
     const request = new AbortController();
-    const query = new URLSearchParams({ page: String(page), page_size: String(PageSize) });
+    const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (role) query.set("role", role);
     if (status && canManage) query.set("status", status);
     if (keywords.trim()) query.set("keywords", keywords.trim());
@@ -253,8 +335,9 @@ export default function EnterpriseWorkspaces() {
       readSession(),
     )
       .then((result) => {
+        if (request.signal.aborted) return;
         const matching = result.total ?? result.data.length;
-        const lastPage = Math.max(1, Math.ceil(matching / PageSize));
+        const lastPage = Math.max(1, Math.ceil(matching / pageSize));
         if (page > lastPage) {
           setPage(lastPage);
           return;
@@ -284,6 +367,7 @@ export default function EnterpriseWorkspaces() {
     status,
     canManage,
     page,
+    pageSize,
     revision,
   ]);
 
@@ -297,6 +381,7 @@ export default function EnterpriseWorkspaces() {
       setForm(undefined);
       setSelected([]);
       setRevision((previous) => previous + 1);
+      window.parent.postMessage({ type: "zs-workspace-updated" }, location.origin);
     } catch (reason) {
       reportError(reason);
     } finally {
@@ -305,11 +390,20 @@ export default function EnterpriseWorkspaces() {
     }
   }
 
-  function showTab(next: TeamTab) {
+  function handleNavigation(event: MouseEvent<HTMLButtonElement>) {
+    const next = visibleTabs.find((item) => item.id === event.currentTarget.value);
+    if (next?.id === "members") showDepartmentMembers(event.currentTarget.dataset.department ?? "");
+    else if (next && next.id !== tab) showTab(next.id);
+  }
+
+  function showTab(next: TeamTab, departmentID = "") {
+    window.scrollTo(0, 0);
     const host = window.parent;
     const url = new URL(host.location.href);
-    if (next === "teams") url.searchParams.delete("tab");
-    else url.searchParams.set("tab", next);
+    url.searchParams.set("tab", next);
+    if (departmentID) url.searchParams.set("department", departmentID);
+    else url.searchParams.delete("department");
+    setShortcut(departmentID || null);
     host.history.replaceState(host.history.state, "", url);
     setTab(next);
     setForm(undefined);
@@ -317,36 +411,37 @@ export default function EnterpriseWorkspaces() {
   }
 
   function showDepartmentMembers(id: string) {
-    setDepartment(id);
+    setDepartment("");
     setRole("");
-    setStatus(canManage ? "1" : "");
+    setStatus(id ? "1" : "");
     setKeywords("");
     setPage(1);
-    showTab("members");
+    showTab("members", id);
   }
 
-  function changePage(next: number) {
-    setPage(next);
+  function resetMemberFiltersPage() {
+    setPage(1);
     setSelected([]);
     if (form?.kind === "assign") setForm(undefined);
   }
 
   function handleKeywords(event: ChangeEvent<HTMLInputElement>) {
     setKeywords(event.currentTarget.value);
-    changePage(1);
+    resetMemberFiltersPage();
   }
 
-  function handleDepartmentFilter(event: ChangeEvent<HTMLSelectElement>) {
-    setDepartment(event.currentTarget.value);
-    changePage(1);
+  function handleRoleFilter(value: string) {
+    setRole(value);
+    resetMemberFiltersPage();
   }
-
-  function previousPage() {
-    changePage(page - 1);
+  function handleStatusFilter(value: string) {
+    setStatus(value);
+    resetMemberFiltersPage();
   }
-
-  function nextPage() {
-    changePage(page + 1);
+  function handleDepartmentFilter(id: string) {
+    showTab("members");
+    setDepartment(id);
+    resetMemberFiltersPage();
   }
 
   function handleSelection(event: ChangeEvent<HTMLInputElement>) {
@@ -358,7 +453,10 @@ export default function EnterpriseWorkspaces() {
 
   function openForm(event: MouseEvent<HTMLButtonElement>) {
     const kind = event.currentTarget.value as FormMode["kind"];
-    if (kind === "invite" || kind === "assign" || kind === "createDepartment") {
+    if (kind === "assign") {
+      setFormError("");
+      setForm({ kind, userIds: selected });
+    } else if (kind === "invite" || kind === "createDepartment") {
       setFormError("");
       setForm({ kind });
     }
@@ -379,6 +477,10 @@ export default function EnterpriseWorkspaces() {
     if (!form) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
+    if (form.kind === "assign" && !data.has("department") && !data.has("clearDepartments")) {
+      showFormError(new Error("请选择部门或未分配。"));
+      return;
+    }
     if (data.has("name") && !name) {
       showFormError(new Error("请输入名称。"));
       return;
@@ -460,9 +562,8 @@ export default function EnterpriseWorkspaces() {
         }
         case "assign":
           await workspaceRequest(teamPath + "/departments/assignment", "PATCH", {
-            department_id:
-              data.get("department") === "unassigned" ? null : String(data.get("department")),
-            user_ids: selected,
+            department_ids: data.getAll("department"),
+            user_ids: form.userIds,
           });
           break;
       }
@@ -514,9 +615,8 @@ export default function EnterpriseWorkspaces() {
     const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
     if (!action) return;
     if (action === "assign") {
-      setSelected([id]);
       setFormError("");
-      setForm({ kind: "assign" });
+      setForm({ kind: "assign", userIds: [id] });
       return;
     }
     if (action === "changeRole") {
@@ -580,7 +680,66 @@ export default function EnterpriseWorkspaces() {
 
   return (
     <section className="team-management min-w-0 text-text-primary" aria-label="企业空间">
-      <div className="space-y-4 px-4 pb-4">
+      <nav className="enterprise-nav" aria-label="企业空间视图">
+        <button
+          type="button"
+          value="teams"
+          title={current ? current.name + " · 企业概览" : "企业概览"}
+          onClick={handleNavigation}
+          aria-current={tab === "teams" ? "page" : undefined}
+          disabled={busy}
+        >
+          <Building2 size={16} aria-hidden="true" />
+          <span>{current?.name ?? "企业概览"}</span>
+        </button>
+        {current && (
+          <div className="enterprise-branches">
+            <button
+              type="button"
+              value={hasDepartments ? "departments" : "members"}
+              onClick={handleNavigation}
+              aria-current={
+                tab === "departments" || (tab === "members" && !ownDepartment) ? "page" : undefined
+              }
+              disabled={busy}
+            >
+              <span>{hasDepartments ? "组织架构" : "全部成员"}</span>
+            </button>
+            {mine.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                value="members"
+                data-department={item.id}
+                title={departmentPath(byId, item)}
+                onClick={handleNavigation}
+                aria-current={
+                  tab === "members" && ownDepartment?.id === item.id ? "page" : undefined
+                }
+                disabled={busy}
+              >
+                <span>{item.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {visibleTabs
+          .filter((item) => item.id === "roles" || item.id === "audit")
+          .map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              value={id}
+              onClick={handleNavigation}
+              aria-current={tab === id ? "page" : undefined}
+              disabled={busy || !current}
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+      </nav>
+      <div className="min-w-0 space-y-4 pb-4">
         {error && (
           <p
             role="alert"
@@ -590,37 +749,46 @@ export default function EnterpriseWorkspaces() {
           </p>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-default">
-          <nav className="flex gap-4" aria-label="企业空间视图">
-            {visibleTabs.map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => showTab(id)}
-                aria-current={tab === id ? "page" : undefined}
-                disabled={busy || (id !== "teams" && !current)}
-                className={
-                  tab === id
-                    ? "border-b-2 border-nav-active-text px-3 py-2 font-medium text-nav-active-text"
-                    : "px-3 py-2 text-text-secondary disabled:opacity-50"
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
-          {canManage && (tab === "members" || tab === "departments") && (
-            <CreateButton
-              type="button"
-              value={tab === "members" ? "invite" : "createDepartment"}
-              disabled={busy}
-              className="mb-2"
-              onClick={openForm}
-            >
-              {tab === "members" ? "添加成员" : "新建部门"}
-            </CreateButton>
-          )}
-        </div>
+        {!tab && !error && <p className="text-sm text-text-secondary">正在加载组织架构…</p>}
+        {tab && tab !== "teams" && (
+          <header className="enterprise-panel-header">
+            <h2 title={ownDepartment?.name}>
+              {ownDepartment?.name ?? visibleTabs.find((item) => item.id === tab)?.label}
+            </h2>
+            {tab === "members" && !ownDepartment && current && (
+              <span className="text-sm text-text-secondary">
+                正式成员 {current.member_count ?? directory?.member_count ?? "—"} 人
+                {canManage &&
+                  !!current.requested_count &&
+                  " · 待审核 " + current.requested_count + " 人"}
+              </span>
+            )}
+            {(tab === "members" || tab === "departments") && (
+              <div className="ml-auto flex items-center gap-2">
+                {tab === "departments" && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => showDepartmentMembers("")}
+                  >
+                    <Users size={15} />
+                    全部成员
+                  </Button>
+                )}
+                {canManage && (
+                  <CreateButton
+                    type="button"
+                    value={tab === "members" ? "invite" : "createDepartment"}
+                    disabled={busy}
+                    onClick={openForm}
+                  >
+                    {tab === "members" ? "添加成员" : "新建部门"}
+                  </CreateButton>
+                )}
+              </div>
+            )}
+          </header>
+        )}
         {managed && (
           <DepartmentMembers
             teamPath={teamPath}
@@ -664,7 +832,7 @@ export default function EnterpriseWorkspaces() {
             busy={busy}
             submitDisabled={
               archiveBlocked ||
-              (form.kind === "assign" && !selected.length) ||
+              (form.kind === "assign" && !form.userIds.length) ||
               (form.kind === "leave" &&
                 form.details.private_dataset_count > 0 &&
                 !form.details.recipients.length)
@@ -785,20 +953,23 @@ export default function EnterpriseWorkspaces() {
               </label>
             ) : (
               form.kind === "assign" && (
-                <label>
-                  为 {selected.length} 位成员分配部门
-                  <select name="department" defaultValue="" required autoFocus disabled={busy}>
-                    <option value="" disabled>
-                      选择部门
-                    </option>
-                    <option value="unassigned">未分配</option>
-                    {departments.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {departmentPath(departments, item)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <DepartmentField
+                  mode="assign"
+                  label={
+                    form.userIds.length === 1
+                      ? "所属部门（可多选，首项为主部门）"
+                      : "将覆盖 " + form.userIds.length + " 位成员的所属部门（首项为主部门）"
+                  }
+                  initial={
+                    form.userIds.length === 1
+                      ? members
+                          .filter((item) => item.user_id === form.userIds[0])
+                          .flatMap(memberDepartmentIds)
+                      : undefined
+                  }
+                  byId={byId}
+                  disabled={busy}
+                />
               )
             )}
             {form.kind === "changeRole" && (
@@ -814,50 +985,30 @@ export default function EnterpriseWorkspaces() {
               />
             )}
             {form.kind === "invite" && hasDepartments && (
-              <label>
-                所属部门（可多选，首项为主部门）
-                <select multiple name="department" defaultValue={[]} disabled={busy}>
-                  {departments.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {departmentPath(departments, item)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <DepartmentField
+                label="所属部门（可多选，首项为主部门）"
+                byId={byId}
+                mode="invite"
+                initial={ownDepartment ? [ownDepartment.id] : undefined}
+                disabled={busy}
+              />
             )}
             {(form.kind === "createDepartment" || form.kind === "renameDepartment") && (
               <>
-                <label>
-                  上级部门（最多 8 级）
-                  <select
-                    name="parent"
-                    defaultValue={
-                      form.kind === "renameDepartment"
-                        ? form.department.parent_id || ""
-                        : form.parentID || ""
-                    }
-                    disabled={busy}
-                  >
-                    <option value="">无（一级部门）</option>
-                    {departments
-                      .filter(
-                        (item) =>
-                          (item.depth ?? 1) < 8 &&
-                          (form.kind !== "renameDepartment" ||
-                            (item.id !== form.department.id &&
-                              !(
-                                form.department.path &&
-                                item.path &&
-                                item.path.startsWith(form.department.path)
-                              ))),
-                      )
-                      .map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {departmentPath(departments, item)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                <DepartmentField
+                  mode="parent"
+                  label="上级部门（最多 8 级）"
+                  byId={parentOptions(
+                    departments,
+                    form.kind === "renameDepartment" ? form.department : undefined,
+                  )}
+                  initial={[
+                    form.kind === "renameDepartment"
+                      ? (form.department.parent_id ?? "")
+                      : (form.parentID ?? ""),
+                  ]}
+                  disabled={busy}
+                />
                 <label>
                   部门描述
                   <textarea
@@ -902,7 +1053,7 @@ export default function EnterpriseWorkspaces() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate text-lg font-semibold" title={current.name}>
+                      <h2 className="truncate" title={current.name}>
                         {current.name}
                       </h2>
                       <span
@@ -913,7 +1064,7 @@ export default function EnterpriseWorkspaces() {
                         {RoleLabels[current.role] ?? "—"}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-text-secondary">
+                    <p className="mt-1 enterprise-meta">
                       创建于 {current.create_time ? FormatDate.format(current.create_time) : "—"}
                     </p>
                   </div>
@@ -1002,7 +1153,10 @@ export default function EnterpriseWorkspaces() {
             <div className="enterprise-filters">
               {hasDepartments && canManage && selected.length > 0 ? (
                 <>
-                  <span role="status">已选择 {selected.length} 位成员</span>
+                  <span role="status">
+                    已选择 {selected.length} 位成员
+                    {selected.length >= AssignmentLimit ? "（已达单次上限）" : ""}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
@@ -1025,67 +1179,39 @@ export default function EnterpriseWorkspaces() {
                     aria-label="搜索姓名或邮箱"
                   />
                   {hasDepartments && (
-                    <select
-                      className={SelectStyle + " w-44"}
+                    <DepartmentFilter
+                      byId={byId}
                       value={department}
                       onChange={handleDepartmentFilter}
-                      aria-label="按部门筛选"
-                    >
-                      <option value="">全部部门</option>
-                      <option value="unassigned">未分配</option>
-                      {departments.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {departmentPath(departments, item)}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   )}
-                  <select
-                    className={SelectStyle}
-                    aria-label="按角色筛选"
+                  <MemberChoiceFilter
+                    ariaLabel="按角色筛选"
+                    all="全部角色"
+                    options={RoleLabels}
                     value={role}
-                    onChange={(e) => {
-                      setRole(e.target.value);
-                      changePage(1);
-                    }}
-                  >
-                    <option value="">全部角色</option>
-                    {Object.entries(RoleLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={handleRoleFilter}
+                  />
                   {canManage && (
-                    <select
-                      className={SelectStyle}
-                      aria-label="按状态筛选"
-                      value={status}
-                      onChange={(e) => {
-                        setStatus(e.target.value);
-                        changePage(1);
+                    <MemberChoiceFilter
+                      ariaLabel="按状态筛选"
+                      all="全部状态"
+                      options={{
+                        "1": StatusLabels["1"],
+                        ...(current.requested_count || status === "4"
+                          ? { "4": StatusLabels["4"] }
+                          : {}),
                       }}
-                    >
-                      <option value="">全部状态</option>
-                      <option value="1">已加入</option>
-
-                      {current.requested_count || status === "4" ? (
-                        <option value="4">待审核</option>
-                      ) : null}
-                    </select>
+                      value={status}
+                      onChange={handleStatusFilter}
+                    />
                   )}
                 </>
               )}
-              <span className="ml-auto text-sm text-text-secondary">
-                正式成员 {current.member_count ?? directory?.member_count ?? "—"} 人
-                {canManage &&
-                  !!current.requested_count &&
-                  " · 待审核 " + current.requested_count + " 人"}
-              </span>
             </div>
             <div className="team-table-scroll rounded-lg border border-border-default bg-bg-base">
               <table
-                className="team-members-table w-full table-fixed text-left text-sm"
+                className="team-members-table w-full table-fixed text-left"
                 aria-busy={loadingMembers}
               >
                 <thead className="border-b border-border-default bg-bg-card text-text-secondary">
@@ -1138,10 +1264,7 @@ export default function EnterpriseWorkspaces() {
                   ) : (
                     members.map((member) => {
                       const joined = member.status === "1";
-                      const memberDepartments = departments.filter(
-                        (d) =>
-                          member.department_ids?.includes(d.id) || member.department_id === d.id,
-                      );
+                      const paths = memberDepartmentPaths(member, byId);
                       const removable =
                         member.role !== "owner" &&
                         (member.role !== "admin" || current.role === "owner");
@@ -1156,7 +1279,11 @@ export default function EnterpriseWorkspaces() {
                                   checked={selected.includes(member.user_id)}
                                   onChange={handleSelection}
                                   aria-label={"选择 " + (member.nickname || member.email)}
-                                  disabled={busy}
+                                  disabled={
+                                    busy ||
+                                    (selected.length >= AssignmentLimit &&
+                                      !selected.includes(member.user_id))
+                                  }
                                 />
                               )}
                             </td>
@@ -1166,7 +1293,7 @@ export default function EnterpriseWorkspaces() {
                             className="truncate px-3 py-3"
                             title={member.nickname || member.email}
                           >
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-3">
                               <AccountAvatar profile={{ ...member, id: member.user_id }} />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
@@ -1174,16 +1301,11 @@ export default function EnterpriseWorkspaces() {
                                     {member.nickname || member.email}
                                   </span>
                                   {member.is_self && (
-                                    <span className="shrink-0 text-xs font-normal text-text-secondary">
-                                      我
-                                    </span>
+                                    <span className="shrink-0 enterprise-meta">我</span>
                                   )}
                                 </div>
                                 {member.nickname && (
-                                  <div
-                                    className="truncate text-xs font-normal text-text-secondary"
-                                    title={member.email}
-                                  >
+                                  <div className="truncate enterprise-meta" title={member.email}>
                                     {member.email}
                                   </div>
                                 )}
@@ -1191,22 +1313,12 @@ export default function EnterpriseWorkspaces() {
                             </div>
                           </th>
                           {hasDepartments && (
-                            <td
-                              className="truncate px-3 py-3"
-                              title={memberDepartments
-                                .map((d) => departmentPath(departments, d))
-                                .join("、")}
-                            >
+                            <td className="px-3 py-3">
                               <div className="enterprise-chips">
-                                {memberDepartments.slice(0, 2).map((d) => (
-                                  <span className="truncate" key={d.id}>
-                                    {d.name}
-                                  </span>
+                                {Array.from(paths, ([id, path]) => (
+                                  <span key={id}>{path}</span>
                                 ))}
-                                {memberDepartments.length > 2 && (
-                                  <span className="shrink-0">+{memberDepartments.length - 2}</span>
-                                )}
-                                {!memberDepartments.length && (joined ? "未分配" : "—")}
+                                {!paths.size && (joined ? "未分配" : "—")}
                               </div>
                             </td>
                           )}
@@ -1320,26 +1432,14 @@ export default function EnterpriseWorkspaces() {
                 </tbody>
               </table>
             </div>
-            {pageCount > 1 && (
-              <div className="flex items-center justify-end gap-3 text-sm">
-                <span>
-                  第 {page} / {pageCount} 页，共 {total} 条
-                </span>
-                <Button
-                  variant="outline"
-                  disabled={page <= 1 || loadingMembers || busy}
-                  onClick={previousPage}
-                >
-                  上一页
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={page >= pageCount || loadingMembers || busy}
-                  onClick={nextPage}
-                >
-                  下一页
-                </Button>
-              </div>
+            {total > 0 && (
+              <Pagination
+                {...pagination}
+                total={total}
+                numbered
+                unit="人"
+                disabled={busy || loadingMembers}
+              />
             )}
           </>
         )}

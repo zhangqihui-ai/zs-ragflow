@@ -1,8 +1,8 @@
-import { ChevronLeft, ChevronRight, LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import datasetIcon from "../../web/src/assets/svg/home-icon/datasets-bri.svg";
 import datasetIconDark from "../../web/src/assets/svg/home-icon/datasets.svg";
-import { accountName, type AccountProfile } from "./account-avatar";
+import type { AccountProfile } from "./account-avatar";
 import { DatasetDialog, type DatasetAction, type ParserCatalog } from "./dataset-dialog";
 import {
   builtinParsers,
@@ -10,29 +10,130 @@ import {
   listOwners,
   pipelines,
   type BuiltinParser,
+  type DatasetPermission,
   type DatasetOwner,
   type DatasetRow,
   type Pipeline,
 } from "./datasets-api";
-import { DatasetViews, type DatasetView } from "./dataset-views";
+import { Pagination } from "./pagination";
+import { DatasetTable, DatasetGroupToggle, DatasetViews, type DatasetView } from "./dataset-views";
 import { api, ApiError, clearSession, loginUrl, readSession } from "./session";
 
-const cardPageSizes = [20, 50, 100];
-const defaultCardPageSize = 50;
-const listPageSize = 10;
-const number = new Intl.NumberFormat("zh-CN");
+const DatasetGroupTitles: Record<DatasetPermission, string> = {
+  me: "个人知识库",
+  department: "部门知识库",
+  team: "企业知识库",
+};
+const pageSizes = [10, 20, 50, 100];
+const defaultPageSize = 10;
+
+function readPreferences(key: string | undefined) {
+  try {
+    const saved = key ? JSON.parse(localStorage.getItem(key) ?? "null") : null;
+    return {
+      view: saved?.view === "list" ? ("list" as const) : ("cards" as const),
+      collapsed: {
+        me: saved?.collapsed?.me === true,
+        department: saved?.collapsed?.department === true,
+        team: saved?.collapsed?.team === true,
+      },
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 function initialFilters() {
   const params = new URLSearchParams(window.location.search);
-  const page = Number(params.get("page"));
-  const requestedSize = Number(params.get("page_size"));
-  const hasCardPageSize = cardPageSizes.includes(requestedSize);
   return {
-    page: hasCardPageSize && Number.isSafeInteger(page) && page > 0 ? page : 1,
-    cardPageSize: hasCardPageSize ? requestedSize : defaultCardPageSize,
+    params,
     keywords: params.get("keywords") ?? "",
     owners: params.get("owner_ids")?.split(",").filter(Boolean) ?? [],
     create: params.get("isCreate") === "true",
+  };
+}
+
+function useDatasetGroup(
+  key: DatasetPermission,
+  {
+    token,
+    filters,
+    revision,
+    view,
+    onError,
+    params,
+  }: {
+    token: string | undefined;
+    filters: string;
+    revision: number;
+    view: DatasetView;
+    onError: (reason: unknown) => string;
+    params: URLSearchParams;
+  },
+) {
+  const [retryCount, setRetryCount] = useState(0);
+  function retry() {
+    setRetryCount((n) => n + 1);
+  }
+  const [page, setPage] = useState(() => {
+    const n = Number(params.get(key + "_page"));
+    return Number.isSafeInteger(n) && n > 0 ? n : 1;
+  });
+  const [cardSize, setCardSize] = useState(() => {
+    const n = Number(params.get(key + "_size") ?? params.get("page_size"));
+    return pageSizes.includes(n) ? n : defaultPageSize;
+  });
+  const [listSize, setListSize] = useState(() => {
+    const n = Number(params.get(key + "_list_size"));
+    return pageSizes.includes(n) ? n : defaultPageSize;
+  });
+  const pageSize = view === "list" ? listSize : cardSize;
+  const [result, setResult] = useState<{
+    filters: string;
+    page: number;
+    pageSize: number;
+    rows: DatasetRow[];
+    total: number;
+    error: string;
+  }>();
+  const current = result?.filters === filters ? result : undefined;
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams(filters);
+    query.set("visibility", key);
+    query.set("page", String(page));
+    query.set("page_size", String(pageSize));
+    listDatasets(query, token, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        const rows = response.data ?? [];
+        const total = response.total_datasets ?? rows.length;
+        const last = Math.max(1, Math.ceil(total / pageSize));
+        if (page > last) {
+          setPage(last);
+          return;
+        }
+        setResult({ filters, page, pageSize, rows, total, error: "" });
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted)
+          setResult({ filters, page, pageSize, rows: [], total: 0, error: onError(reason) });
+      });
+    return () => controller.abort();
+  }, [token, key, filters, page, pageSize, revision, retryCount, onError]);
+  return {
+    key,
+    page,
+    pageSize,
+    cardSize,
+    listSize,
+    setPage,
+    setSize: view === "list" ? setListSize : setCardSize,
+    retry,
+    total: current?.error ? undefined : current?.total,
+    error: current?.error,
+    rows: current?.page === page && current.pageSize === pageSize ? current.rows : undefined,
   };
 }
 
@@ -40,7 +141,7 @@ export function DatasetsPage({
   readOnly,
   active,
   profile,
-  workspaceName,
+  workspaceId,
   detailHref,
   onOpen,
   modelsHref,
@@ -48,17 +149,34 @@ export function DatasetsPage({
   readOnly: boolean;
   active: boolean;
   profile: AccountProfile | null | undefined;
-  workspaceName?: string;
+  workspaceId?: string;
   detailHref: (id: string) => string;
   onOpen: (href: string) => void;
   modelsHref: string;
 }) {
   const [token] = useState(readSession);
   const [initial] = useState(initialFilters);
-  const [page, setPage] = useState(initial.page);
-  const [view, setView] = useState<DatasetView>("cards");
-  const [cardPageSize, setCardPageSize] = useState(initial.cardPageSize);
-  const pageSize = view === "cards" ? cardPageSize : listPageSize;
+
+  const preferenceKey =
+    workspaceId && profile?.id ? "zs.datasets." + workspaceId + "." + profile.id : undefined;
+  const [saved] = useState(() => readPreferences(preferenceKey));
+  const requestedView = initial.params.get("view");
+  const [view, setView] = useState<DatasetView>(
+    requestedView === "list" || requestedView === "cards"
+      ? requestedView
+      : (saved?.view ?? "cards"),
+  );
+  const [collapsed, setCollapsed] = useState<Partial<Record<DatasetPermission, boolean>>>(
+    saved?.collapsed ?? {},
+  );
+  useEffect(() => {
+    if (!preferenceKey || !active) return;
+    try {
+      localStorage.setItem(preferenceKey, JSON.stringify({ view, collapsed }));
+    } catch {
+      // The in-memory preferences still work when storage is unavailable.
+    }
+  }, [preferenceKey, active, view, collapsed]);
   const [keywords, setKeywords] = useState(initial.keywords);
   const [search, setSearch] = useState(initial.keywords);
   const [owners, setOwners] = useState(initial.owners);
@@ -71,18 +189,10 @@ export function DatasetsPage({
   const [revision, setRevision] = useState(0);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [notice, setNotice] = useState("");
-  const [result, setResult] = useState<{
-    query: string;
-    rows: DatasetRow[];
-    total: number;
-    error: string;
-  }>();
   const wasActive = useRef(active);
-  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  const query = new URLSearchParams();
   if (search.trim()) query.set("keywords", search.trim());
   if (owners.length) query.set("owner_ids", owners.join(","));
-  const queryString = query.toString();
-  const displayed = result?.query === queryString ? result : undefined;
 
   useEffect(() => {
     if (active && !wasActive.current) setRevision((value) => value + 1);
@@ -103,6 +213,29 @@ export function DatasetsPage({
     [token],
   );
 
+  const options = {
+    token,
+    filters: query.toString(),
+    revision,
+    view,
+    onError,
+    params: initial.params,
+  };
+  const personal = useDatasetGroup("me", options);
+  const department = useDatasetGroup("department", options);
+  const team = useDatasetGroup("team", options);
+  const groups = [personal, department, team];
+  function resetPages() {
+    for (const group of groups) group.setPage(1);
+  }
+  if (!preferenceKey && view === "list") query.set("view", "list");
+  for (const group of groups) {
+    if (group.page > 1) query.set(group.key + "_page", String(group.page));
+    if (group.cardSize !== defaultPageSize) query.set(group.key + "_size", String(group.cardSize));
+    if (group.listSize !== defaultPageSize)
+      query.set(group.key + "_list_size", String(group.listSize));
+  }
+  const queryString = query.toString();
   useEffect(() => {
     if (!token) window.location.replace(loginUrl());
     const sync = () => {
@@ -116,36 +249,17 @@ export function DatasetsPage({
     const timeout = window.setTimeout(() => {
       if (search === keywords) return;
       setSearch(keywords);
-      setPage(1);
+      resetPages();
     }, 400);
     return () => window.clearTimeout(timeout);
   }, [keywords, search]);
-
-  useEffect(() => {
-    if (!token) return;
-    const controller = new AbortController();
-    listDatasets(new URLSearchParams(queryString), token, controller.signal)
-      .then((response) => {
-        if (controller.signal.aborted) return;
-        const rows = response.data ?? [];
-        const total = response.total_datasets ?? rows.length;
-        const last = Math.max(1, Math.ceil(total / pageSize));
-        if (page > last) setPage(last);
-        else setResult({ query: queryString, rows, total, error: "" });
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted)
-          setResult({ query: queryString, rows: [], total: 0, error: onError(reason) });
-      });
-    return () => controller.abort();
-  }, [token, queryString, page, pageSize, revision, onError]);
 
   useEffect(() => {
     if (!active || !token) return;
     const params = new URLSearchParams(queryString);
     if (new URLSearchParams(location.search).get("isCreate") === "true")
       params.set("isCreate", "true");
-    history.replaceState(history.state, "", location.pathname + "?" + params);
+    history.replaceState(history.state, "", location.pathname + (params.size ? "?" + params : ""));
   }, [active, queryString, token]);
 
   useEffect(() => {
@@ -198,13 +312,13 @@ export function DatasetsPage({
 
   function changeOwners(next: string[]) {
     setOwners(next);
-    setPage(1);
+    resetPages();
   }
 
   function changeView(next: DatasetView) {
     if (next === view) return;
     setView(next);
-    setPage(1);
+    resetPages();
   }
 
   function openCreate() {
@@ -238,116 +352,181 @@ export function DatasetsPage({
       </main>
     );
 
-  const pageCount = Math.max(1, Math.ceil((displayed?.total ?? 0) / pageSize));
-  const isEmpty =
-    displayed?.total === 0 && !displayed.error && !search.trim() && owners.length === 0;
-  const userID = profile?.id;
-  const username = accountName(profile ?? undefined);
-  const personalTitle = view === "cards" && userID && !isEmpty ? `${username} 个人知识库` : "";
-  const isPersonalDataset = (dataset: DatasetRow) =>
-    dataset.permission !== "team" && dataset.permission !== "department";
-  const groups =
-    view === "cards" && userID && displayed
-      ? [
-          {
-            key: "personal",
-            title: personalTitle,
-            rows: displayed.rows.filter(isPersonalDataset),
-          },
-          {
-            key: "department",
-            title: "部门共享知识库",
-            rows: displayed.rows.filter((d) => d.permission === "department"),
-          },
-          {
-            key: "team",
-            title: (workspaceName || "") + " 企业知识库",
-            rows: displayed.rows.filter((d) => d.permission === "team"),
-          },
-        ]
-      : null;
+  const loading = groups.some((group) => !group.rows);
+  const error = groups.find((group) => group.error)?.error;
+  const noResults = !loading && !error && groups.every((group) => group.total === 0);
+  const isEmpty = noResults && !search.trim() && !owners.length;
+  function heading({ key, total }: typeof personal) {
+    function toggle() {
+      setCollapsed((current) => ({ ...current, [key]: !current[key] }));
+    }
+    function createInGroup() {
+      setAction({ kind: "create", permission: key });
+    }
+    const label = "新建" + DatasetGroupTitles[key];
+    return (
+      <span className="dataset-group-actions">
+        <DatasetGroupToggle
+          title={DatasetGroupTitles[key]}
+          count={total}
+          expanded={!collapsed[key]}
+          onToggle={toggle}
+        />
+        {!readOnly && (
+          <button
+            className="icon-button"
+            type="button"
+            title={label}
+            aria-label={label}
+            onClick={createInGroup}
+          >
+            <Plus size={16} aria-hidden="true" />
+          </button>
+        )}
+      </span>
+    );
+  }
+  function groupContent(group: typeof personal) {
+    const { key, rows, total, page, pageSize, setPage, setSize } = group;
+    function turnPage(next: number) {
+      setPage(next);
+      document.getElementById("dataset-section-" + key)?.scrollIntoView({ block: "start" });
+    }
+    const list = view === "list";
+    const expanded = !collapsed[key];
+    const hint = group.error ? (
+      <span role="alert">
+        {group.error}{" "}
+        <button type="button" className="button" onClick={group.retry}>
+          重试
+        </button>
+      </span>
+    ) : !rows ? (
+      "加载中…"
+    ) : !rows.length ? (
+      "暂无知识库"
+    ) : null;
+    const content = expanded && !hint && rows && (
+      <DatasetViews
+        view={view}
+        rows={rows}
+        catalog={catalog}
+        detailHref={detailHref}
+        onOpen={onOpen}
+        onAction={readOnly ? undefined : setAction}
+      />
+    );
+    const pager = expanded && total !== undefined && total > pageSizes[0] && (
+      <Pagination
+        page={page}
+        setPage={turnPage}
+        total={total}
+        pageSize={pageSize}
+        sizes={pageSizes}
+        onSizeChange={setSize}
+        disabled={!rows}
+      />
+    );
+    if (list)
+      return (
+        <tbody key={key} id={"dataset-section-" + key} aria-label={DatasetGroupTitles[key]}>
+          <tr>
+            <th scope="rowgroup" colSpan={8} className="dataset-list-heading">
+              {heading(group)}
+            </th>
+          </tr>
+          {expanded && hint && (
+            <tr className="dataset-list-empty">
+              <td colSpan={8}>{hint}</td>
+            </tr>
+          )}
+          {content}
+          {pager && (
+            <tr className="dataset-list-pager">
+              <td colSpan={8}>{pager}</td>
+            </tr>
+          )}
+        </tbody>
+      );
+    return (
+      <section
+        key={key}
+        id={"dataset-section-" + key}
+        className="dataset-card-group"
+        aria-label={DatasetGroupTitles[key]}
+      >
+        <h2>{heading(group)}</h2>
+        {expanded && hint && <p className="dataset-hint">{hint}</p>}
+        {content}
+        {pager}
+      </section>
+    );
+  }
   return (
     <main
       className="dashboard datasets-page"
-      aria-busy={!displayed}
+      aria-busy={loading}
       data-empty={isEmpty}
       data-view={view}
     >
       <div className="dataset-controls">
-        {personalTitle && (
-          <h2
-            className="dataset-personal-heading"
-            id="dataset-group-personal"
-            title={personalTitle}
-          >
-            {personalTitle}
-          </h2>
-        )}
-        <div className="dataset-control-actions">
-          <label className="form-field dataset-search">
-            <Search size={15} />
-            <input
-              aria-label="搜索知识库"
-              placeholder="搜索知识库"
-              value={keywords}
-              onChange={(event) => setKeywords(event.target.value)}
-            />
-          </label>
-          <details className="owner-filter">
-            <summary className="button">
-              所有者{owners.length > 0 ? " · " + owners.length : ""}
-            </summary>
-            <div className="panel owner-options">
-              {ownerError && (
-                <p className="auth-error" role="alert">
-                  {ownerError}
-                </p>
-              )}
-              {!ownerError && !ownerOptions.length && (
-                <p className="dataset-hint">暂无所有者选项</p>
-              )}
-              {ownerOptions.map((owner) => (
-                <label key={owner.id}>
-                  <input
-                    type="checkbox"
-                    checked={owners.includes(owner.id)}
-                    onChange={(event) =>
-                      changeOwners(
-                        event.target.checked
-                          ? [...owners, owner.id]
-                          : owners.filter((id) => id !== owner.id),
-                      )
-                    }
-                  />
-                  <span>
-                    {owner.label || owner.id}（{owner.count}）
-                  </span>
-                </label>
-              ))}
-              {owners.length > 0 && (
-                <button className="button" onClick={() => changeOwners([])}>
-                  清除筛选
-                </button>
-              )}
-            </div>
-          </details>
-          <button className="icon-button refresh" onClick={reload} aria-label="刷新知识库">
-            <RefreshCw size={15} />
-          </button>
-          <div className="segments dataset-view-toggle" role="group" aria-label="知识库视图">
-            <button
-              type="button"
-              aria-pressed={view === "cards"}
-              onClick={() => changeView("cards")}
-            >
-              <LayoutGrid size={14} />
-              卡片视图
-            </button>
-            <button type="button" aria-pressed={view === "list"} onClick={() => changeView("list")}>
-              <List size={14} />
-              列表视图
-            </button>
+        <label className="form-field dataset-search">
+          <Search size={15} />
+          <input
+            aria-label="搜索知识库"
+            placeholder="搜索知识库"
+            value={keywords}
+            onChange={(event) => setKeywords(event.target.value)}
+          />
+        </label>
+        <details className="owner-filter">
+          <summary className="button">
+            所有者{owners.length > 0 ? " · " + owners.length : ""}
+          </summary>
+          <div className="panel owner-options">
+            {ownerError && (
+              <p className="auth-error" role="alert">
+                {ownerError}
+              </p>
+            )}
+            {!ownerError && !ownerOptions.length && <p className="dataset-hint">暂无所有者选项</p>}
+            {ownerOptions.map((owner) => (
+              <label key={owner.id}>
+                <input
+                  type="checkbox"
+                  checked={owners.includes(owner.id)}
+                  onChange={(event) =>
+                    changeOwners(
+                      event.target.checked
+                        ? [...owners, owner.id]
+                        : owners.filter((id) => id !== owner.id),
+                    )
+                  }
+                />
+                <span>
+                  {owner.label || owner.id}（{owner.count}）
+                </span>
+              </label>
+            ))}
+            {owners.length > 0 && (
+              <button className="button" onClick={() => changeOwners([])}>
+                清除筛选
+              </button>
+            )}
           </div>
+        </details>
+        <button className="icon-button refresh" onClick={reload} aria-label="刷新知识库">
+          <RefreshCw size={15} />
+        </button>
+        <div className="segments dataset-view-toggle" role="group" aria-label="知识库视图">
+          <button type="button" aria-pressed={view === "cards"} onClick={() => changeView("cards")}>
+            <LayoutGrid size={14} />
+            卡片视图
+          </button>
+          <button type="button" aria-pressed={view === "list"} onClick={() => changeView("list")}>
+            <List size={14} />
+            列表视图
+          </button>
         </div>
         {!readOnly && (
           <button className="button auth-primary create-dataset" onClick={openCreate}>
@@ -362,14 +541,7 @@ export function DatasetsPage({
         </p>
       )}
       <div className="dataset-results">
-        {!displayed ? null : displayed.error ? (
-          <div className="panel empty-text" role="alert">
-            {displayed.error}{" "}
-            <button className="button" onClick={reload}>
-              重试
-            </button>
-          </div>
-        ) : isEmpty && readOnly ? (
+        {isEmpty && readOnly ? (
           <p className="panel empty-text">暂无可查看的知识库</p>
         ) : isEmpty ? (
           <button
@@ -390,118 +562,14 @@ export function DatasetsPage({
             <span id="dataset-empty-title">尚未创建知识库</span>
             <Plus className="dataset-empty-add" size={24} aria-hidden="true" />
           </button>
-        ) : displayed.rows.length === 0 ? (
+        ) : noResults ? (
           <p className="panel empty-text">没有匹配的知识库</p>
         ) : view === "list" ? (
-          <DatasetViews
-            view="list"
-            rows={displayed.rows}
-            catalog={catalog}
-            offset={(page - 1) * pageSize}
-            detailHref={detailHref}
-            onOpen={onOpen}
-            onAction={readOnly ? undefined : setAction}
-          />
-        ) : profile !== undefined &&
-          (catalog || !displayed.rows.some((dataset) => dataset.pipeline_id)) ? (
-          groups ? (
-            groups.map(({ key, title, rows }) => (
-              <section className="dataset-group" key={key} aria-labelledby={`dataset-group-${key}`}>
-                {key !== "personal" && (
-                  <h2 id={"dataset-group-" + key} title={title}>
-                    {title}
-                  </h2>
-                )}
-                {rows.length > 0 ? (
-                  <DatasetViews
-                    view="cards"
-                    rows={rows}
-                    catalog={catalog}
-                    offset={0}
-                    detailHref={detailHref}
-                    onOpen={onOpen}
-                    onAction={readOnly ? undefined : setAction}
-                  />
-                ) : (
-                  <p className="dataset-hint">本页暂无知识库</p>
-                )}
-              </section>
-            ))
-          ) : (
-            <DatasetViews
-              view="cards"
-              rows={displayed.rows}
-              catalog={catalog}
-              offset={0}
-              detailHref={detailHref}
-              onOpen={onOpen}
-              onAction={readOnly ? undefined : setAction}
-            />
-          )
-        ) : null}
+          <DatasetTable>{groups.map(groupContent)}</DatasetTable>
+        ) : (
+          groups.map(groupContent)
+        )}
       </div>
-      {displayed && !displayed.error && displayed.total > 0 && (
-        <footer className="dataset-pagination">
-          <span>总共 {number.format(displayed.total)} 条</span>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="上一页"
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const target = Number(new FormData(event.currentTarget).get("page"));
-              if (Number.isSafeInteger(target) && target > 0 && target <= pageCount)
-                setPage(target);
-            }}
-          >
-            <input
-              aria-label="跳转页码"
-              key={page}
-              name="page"
-              type="number"
-              min="1"
-              max={pageCount}
-              defaultValue={page}
-              required
-            />
-            {pageCount > 1 && <span> / {pageCount}</span>}
-          </form>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="下一页"
-            disabled={page >= pageCount}
-            onClick={() => setPage(page + 1)}
-          >
-            <ChevronRight size={16} />
-          </button>
-          {view === "cards" ? (
-            <select
-              className="button"
-              aria-label="每页条数"
-              value={pageSize}
-              onChange={(event) => {
-                setCardPageSize(Number(event.target.value));
-                setPage(1);
-              }}
-            >
-              {cardPageSizes.map((size) => (
-                <option key={size} value={size}>
-                  {size}条/页
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span>{pageSize}条/页</span>
-          )}
-        </footer>
-      )}
       {!readOnly && action && (
         <DatasetDialog
           action={action}

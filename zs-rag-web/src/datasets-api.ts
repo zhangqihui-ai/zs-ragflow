@@ -32,7 +32,7 @@ export type Pipeline = {
   compilation_kind?: string;
   versions: { id: string; name: string; alias: string }[];
 };
-type Model = {
+export type Model = {
   model_id?: string;
   name: string;
   provider_name: string;
@@ -68,12 +68,16 @@ export async function listOwners(token: string, signal: AbortSignal) {
   );
 }
 
-export async function embeddingOptions(token: string, signal: AbortSignal) {
-  const [models, defaults] = await Promise.all([
-    api<Model[]>("/api/v1/models", { signal }, token),
-    api<{ models: DefaultModel[] }>("/api/v1/models/default", { signal }, token).catch(() => null),
-  ]);
-  const byId = new Map<string, { id: string; alias: string; label: string }>();
+export type EmbeddingOption = {
+  id: string;
+  name: string;
+  instance: string;
+  provider: string;
+  label: string;
+};
+
+export function buildEmbeddingOptions(models: Model[]) {
+  const byId = new Map<string, EmbeddingOption & { alias: string }>();
   for (const model of models ?? []) {
     if (!model.model_type?.includes("embedding")) continue;
     const name = model.name.split("__")[0];
@@ -82,10 +86,21 @@ export async function embeddingOptions(token: string, signal: AbortSignal) {
     byId.set(id, {
       id,
       alias,
+      name,
+      provider: model.provider_name?.trim() || "其他供应商",
+      instance: model.instance_name || "",
       label: [name, model.instance_name, model.provider_name].filter(Boolean).join(" · "),
     });
   }
-  const options = [...byId.values()];
+  return [...byId.values()];
+}
+
+export async function embeddingOptions(token: string, signal: AbortSignal) {
+  const [models, defaults] = await Promise.all([
+    api<Model[]>("/api/v1/models", { signal }, token),
+    api<{ models: DefaultModel[] }>("/api/v1/models/default", { signal }, token).catch(() => null),
+  ]);
+  const options = buildEmbeddingOptions(models);
   const active = (defaults?.models ?? []).find(
     (model) => model.model_type === "embedding" && model.enable,
   );

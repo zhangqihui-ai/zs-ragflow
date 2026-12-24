@@ -1,0 +1,289 @@
+:root {
+  --chart-green: #78a68f;
+}
+.dataset-truncate {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.role-field,
+.department-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+.role-field button,
+.department-field button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.role-field button > span,
+.department-field button span {
+  flex: 1;
+  min-width: 0;
+}
+.department-field button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.department-field button :is(svg, small) {
+  flex: none;
+}
+.dataset-picker-options,
+.dataset-visibility,
+.role-options,
+.department-options {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.department-columns,
+.department-options:popover-open {
+  display: flex;
+}
+.department-columns > div {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  min-width: 0;
+}
+.department-columns > div + div {
+  border-left: 1px solid var(--border);
+  margin-left: 4px;
+  padding-left: 4px;
+}
+:is(.dataset-picker-options, .dataset-visibility, .role-options, .department-options) button {
+  background: transparent;
+  color: inherit;
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  padding: 6px 8px;
+  line-height: 20px;
+}
+:is(.dataset-picker-options, .dataset-visibility, .role-options, .department-options) button:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
+  background: var(--nav-active-bg, var(--hover));
+  color: var(--nav-active-text, var(--ink));
+}
+
+.parser-picker .compilation-avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 7px;
+  line-height: 8px;
+}
+.parser-picker button > svg {
+  flex: none;
+}
+.dataset-picker-options:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  font-size: 13px;
+}
+.parser-options:popover-open {
+  height: 320px;
+}
+.embedding-results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.embedding-provider {
+  position: sticky;
+  top: 0;
+  padding: 6px 8px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+}
+.embedding-results > div + div {
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+}
+.embedding-results small {
+  max-width: 40%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.embedding-results svg {
+  flex: none;
+}
+.parser-tabs {
+  display: flex;
+  padding: 2px;
+  background: var(--accent-light, var(--bg-card));
+  border-radius: 6px;
+}
+.parser-tabs button {
+  justify-content: center;
+  padding: 4px;
+  color: var(--muted);
+}
+.parser-options .parser-tabs button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px var(--border);
+}
+.parser-options .department-columns {
+  min-height: 0;
+  flex: 1;
+}
+.dataset-picker-options p {
+  text-align: center;
+  color: var(--muted);
+  margin: 16px 0;
+}
+.parser-row {
+  display: flex;
+}
+.parser-row button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.parser-row button[aria-expanded] {
+  width: auto;
+}
+.parser-options small {
+  color: color-mix(in srgb, var(--chart-green) 50%, var(--ink));
+  background: color-mix(in srgb, var(--chart-green) 18%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.dataset-configuration .role-field > button.form-field {
+  width: 100%;
+  color: var(--ink);
+}
+.dataset-configuration .parser-picker > button small {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.department-trigger {
+  position: relative;
+  padding-right: 30px;
+}
+.department-trigger .department-toggle:focus-visible {
+  outline: none;
+}
+.department-trigger > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.department-trigger .department-toggle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  padding: 0 9px;
+  color: inherit;
+}
+.department-trigger:has(.visibility-selection) {
+  padding-block: 6px;
+}
+.department-field .visibility-selection {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.visibility-selection small {
+  max-width: 100%;
+  padding: 2px 7px;
+  position: relative;
+  border-radius: 5px;
+  background: var(--nav-active-bg, var(--hover));
+  color: var(--nav-active-text, var(--ink));
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.visibility-selection small:has(.department-remove) {
+  padding-right: 24px;
+}
+.visibility-selection .department-remove {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+}
+.visibility-selection .department-remove:is(:hover,:focus-visible) {
+  color: var(--ink);
+  background: var(--border);
+}
+.visibility-selection small b {
+  margin-left: 5px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+  color: var(--muted);
+  font-weight: 500;
+}
+.department-branch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: 2px;
+}
+.department-branch button:last-child {
+  justify-content: center;
+}
+.dataset-visibility:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.dataset-visibility > button:disabled {
+  cursor: not-allowed;
+}
+.department-columns {
+  width: 100%;
+}
+.dataset-visibility .department-columns {
+  min-height: 64px;
+}
+
+.visibility-control { min-width:0; }
+.dataset-visibility .department-columns {
+  border-top:1px solid var(--border);
+  margin-top:4px;
+  padding-top:4px;
+}
+.department-field.visibility-horizontal {
+  grid-template-columns: 25% minmax(0, 1fr);
+  align-items:center;
+  gap:0;
+}
+.visibility-horizontal label { font-size:14px; }
+.visibility-horizontal .department-trigger { width:100%;color:var(--ink); }

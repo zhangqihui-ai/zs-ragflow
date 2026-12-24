@@ -16,12 +16,12 @@ const capabilities = [
 
 export function WorkspaceRolesPanel() {
   return (
-    <section className="space-y-3 text-sm">
-      <p className="text-text-secondary">
+    <section className="space-y-3">
+      <p className="enterprise-meta">
         所有角色均遵守知识库的个人、部门和企业可见范围。部门共享默认包含下级部门。只有平台管理员可调整存储配额。
       </p>
       <div className="team-table-scroll rounded-lg border border-border-default">
-        <table className="w-full enterprise-roles text-center text-sm">
+        <table className="w-full enterprise-roles text-center">
           <thead className="bg-bg-card text-text-secondary">
             <tr>
               <th className="p-3 text-left" scope="col">
@@ -53,7 +53,7 @@ export function WorkspaceRolesPanel() {
                     {group}
                   </td>
                 )}
-                <th scope="row" className="p-3 text-left font-normal">
+                <th scope="row" className="p-3 text-left">
                   {label}
                 </th>
                 {roles.map((role, i) => (

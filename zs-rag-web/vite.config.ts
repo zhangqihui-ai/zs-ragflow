@@ -126,28 +126,57 @@ function workspaceLoading(): Plugin {
   };
 }
 
-function datasetLanguageDefaults(): Plugin {
+function datasetSettings(): Plugin {
+  const visibility = JSON.stringify(resolve(root, 'src/settings/configuration-visibility.tsx'));
+  const pickers = JSON.stringify(resolve(root, "src/settings/dataset-pickers.tsx"));
   const setting = resolve(original, 'src/pages/dataset/setting');
   const parser = resolve(original, 'src/pages/agent/form/parser-form');
   return {
-    name: 'dataset-language-defaults',
+    name: 'dataset-settings',
     enforce: 'pre',
     transform(source, id) {
-      if (id === resolve(setting, 'index.tsx'))
-        return source.replace("language: 'English'", "language: 'Chinese'");
+      if (id === resolve(setting, 'index.tsx')) {
+        return 'import { configurationPayload } from ' + visibility + ';\n' + source
+          .replace("language: 'English'", "language: 'Chinese'")
+          .replace('workspaceName={knowledgeDetails.workspace_name}', 'dataset={knowledgeDetails}')
+          .replace('const result = await handleSave(data);', `const payload = configurationPayload(data, knowledgeDetails);
+            if (payload.permission === 'department' && !payload.department_ids?.length) {
+              form.setError('permission', { message: '请至少选择一个共享部门。' });
+              return;
+            }
+            const result = await handleSave(payload);`)
+          .replace('[form, handleSave, knowledgeDetails.document_count,', '[form, handleSave, knowledgeDetails,')
+          .replace("import { ParserTreeSelect } from '@/components/parser-tree-select';",
+            'import { ConfigurationParser as ParserTreeSelect } from ' + pickers + ';');
+      }
+      // Keep the existing embedding compatibility check and rollback in EmbeddingSelect.
+      if (id === resolve(setting, 'embedding-select.tsx')) {
+        return source.replace('  field,', '  Select = ModelTreeSelect,\n  field,')
+          .replace('<ModelTreeSelect', '<Select');
+      }
+      if (id === resolve(setting, 'embedding-model-form-field.tsx')) {
+        return 'import { ConfigurationEmbedding } from ' + pickers + ';\n' +
+          source.replace('<EmbeddingSelect', '<EmbeddingSelect Select={ConfigurationEmbedding}');
+      }
+      if (id === resolve(setting, 'form-schema.ts')) {
+        return source.replace('permission: z.string().optional(),', 'permission: z.string().optional(), department_ids: z.array(z.string()).optional(),');
+      }
       if (id === resolve(setting, 'hooks.ts')) {
         return source
           .replace("        'language',\n", '')
+          .replace('      connectors: sourceData,', '      department_ids: knowledgeDetails.department_ids ?? [],\n      connectors: sourceData,')
           .replace(
             '      embedding_model: knowledgeDetails.embedding_model,',
             "      language: knowledgeDetails.language?.trim() || 'Chinese',\n      embedding_model: knowledgeDetails.embedding_model,",
           );
       }
       if (id === resolve(setting, 'general-form.tsx')) {
-        return source.replace(
-          'label: x,',
-          "label: x === 'Chinese' ? '中文' : x,",
-        );
+        return source
+          .replace('label: x,', "label: x === 'Chinese' ? '中文' : x,")
+          .replace("import { PermissionFormField } from './permission-form-field';",
+            'import { ConfigurationVisibility } from ' + visibility + ';')
+          .replace('{ workspaceName }: { workspaceName?: string }', '{ dataset }')
+          .replace('<PermissionFormField workspaceName={workspaceName} />', '<ConfigurationVisibility dataset={dataset} form={form} />');
       }
       if (id === resolve(setting, 'parser-config.ts')) {
         return source
@@ -873,7 +902,7 @@ export default defineConfig(({ mode }) => {
       settingsRoutes(),
       workspaceLoading(),
       extractionWorkspace(root, original),
-      datasetLanguageDefaults(),
+      datasetSettings(),
       pipelineModels(root, original),
       chatAssistantAvatar(),
       compilationWorkspace(),

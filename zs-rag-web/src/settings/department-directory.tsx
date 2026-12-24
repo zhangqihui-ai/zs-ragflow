@@ -21,19 +21,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { type PointerEvent, type ReactNode, useRef, useEffect, useState } from "react";
+import { Pagination, useWorkspacePagination } from "../pagination";
 import { AccountAvatar } from "../account-avatar";
 import { FormDialog } from "../form-dialog";
 import { apiEnvelope, readSession } from "../session";
 
-export type Department = {
-  id: string;
-  name: string;
-  parent_id: string | null;
-  path?: string;
-  depth?: number;
-  description: string;
-  member_count: number;
-};
+import { departmentPath, type Department } from "../department-field";
 export const RoleLabels: Record<string, string> = {
   owner: "Owner",
   admin: "Admin",
@@ -63,12 +56,13 @@ function MemberRows({
   childrenById: Map<string, Department[]>;
   tree: boolean;
 }) {
-  const [page, setPage] = useState(1);
+  const pagination = useWorkspacePagination("department");
+  const { page, setPage } = pagination;
   const [result, setResult] = useState<{ members: Membership[]; total: number }>();
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const first = useRef<HTMLLIElement>(null);
-  const size = tree ? 8 : 20;
+  const size = tree ? 8 : pagination.pageSize;
   useEffect(() => {
     const request = new AbortController();
     const params = new URLSearchParams({
@@ -86,7 +80,13 @@ function MemberRows({
     )
       .then(({ data, total }) => {
         if (request.signal.aborted) return;
-        setResult({ members: data, total: total ?? data.length });
+        const matching = total ?? data.length;
+        const last = Math.max(1, Math.ceil(matching / size));
+        if (page > last) {
+          setPage(last);
+          return;
+        }
+        setResult({ members: data, total: matching });
       })
       .catch(() => {
         if (!request.signal.aborted) setError(true);
@@ -123,12 +123,10 @@ function MemberRows({
       {result.members.map((member, index) => {
         const name = member.nickname || member.email;
         const ids = new Set([...(member.department_ids ?? []), member.department_id]);
-        const origin = ids.has(department.id)
-          ? "直属"
-          : Array.from(ids)
-              .map((id) => id && descendants.get(id))
-              .filter(Boolean)
-              .join("、");
+        const origin = Array.from(ids)
+          .map((id) => id && descendants.get(id))
+          .filter(Boolean)
+          .join("、");
         return (
           <li key={member.user_id} ref={index === 0 ? first : undefined}>
             <div className="dept-person">
@@ -155,37 +153,29 @@ function MemberRows({
           </li>
         );
       })}
-      {pages > 1 && (
-        <li>
-          <div className="dept-person-pages">
-            <button disabled={page === 1} onClick={() => setPage(page - 1)}>
-              上一页
-            </button>
-            <span>
-              {page} / {pages}
-            </span>
-            <button disabled={page === pages} onClick={() => setPage(page + 1)}>
-              下一页
-            </button>
-          </div>
+      {!tree ? (
+        <li className="department-list-pagination">
+          <Pagination {...pagination} numbered total={result.total} unit="人" />
         </li>
+      ) : (
+        pages > 1 && (
+          <li>
+            <div className="dept-person-pages">
+              <button disabled={page === 1} onClick={() => setPage(page - 1)}>
+                上一页
+              </button>
+              <span>
+                {page} / {pages}
+              </span>
+              <button disabled={page === pages} onClick={() => setPage(page + 1)}>
+                下一页
+              </button>
+            </div>
+          </li>
+        )
       )}
     </>
   );
-}
-
-export function departmentPath(items: Department[], item: Department) {
-  const names: string[] = [item.name];
-  const seen = new Set<string>([item.id]);
-  let parentId = item.parent_id;
-  while (parentId && !seen.has(parentId)) {
-    seen.add(parentId);
-    const parent = items.find((p) => p.id === parentId);
-    if (!parent) break;
-    names.unshift(parent.name);
-    parentId = parent.parent_id;
-  }
-  return names.join(" / ");
 }
 
 const ViewKey = "zs.departmentView";
@@ -512,8 +502,7 @@ export function DepartmentDirectory({
           )}
           {list.map((item) => {
             const nested = children.has(item.id);
-            const detail =
-              search && item.parent_id ? departmentPath(items, item) : item.description;
+            const detail = search && item.parent_id ? departmentPath(byId, item) : item.description;
             function open() {
               openDepartment(item.id);
             }

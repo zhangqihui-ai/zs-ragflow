@@ -47,8 +47,13 @@ export async function apiEnvelope<T>(
   if (response.status === 403) throw new ApiError(403, "当前账户没有访问权限。");
   if (!response.ok) throw new ApiError(response.status, "服务暂时不可用，请重试。");
 
-  const body: { code: number; message?: string; data: T; total?: number; total_datasets?: number } =
-    await response.json();
+  const body: {
+    code: number;
+    message?: string;
+    data: T;
+    total?: number;
+    total_datasets?: number;
+  } = await response.json();
   if (body.code !== 0) throw new ApiError(response.status, body.message || "请求失败，请重试。");
   return body;
 }

@@ -1,0 +1,91 @@
+.dataset-pagination {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.dataset-pagination form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dataset-pagination input[type="number"] {
+  appearance: textfield;
+  field-sizing: content;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--accent-light, var(--bg-card));
+  color: var(--ink);
+  text-align: center;
+}
+.dataset-pagination input::-webkit-inner-spin-button,
+.dataset-pagination input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.dataset-pagination select {
+  margin-left: 6px;
+  font: inherit;
+}
+.dataset-pagination button:disabled {
+  cursor: default;
+}
+.dataset-pagination button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+}
+.dataset-pagination button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover, var(--nav-active-bg));
+}
+.dataset-pagination select {
+  width: auto;
+  height: 32px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  color: var(--ink);
+}
+.dataset-pagination[data-numbered="true"] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--page);
+  padding-block: 10px;
+  margin-top: 0;
+  font-variant-numeric: tabular-nums;
+}
+.dataset-pagination[data-numbered="true"] button:disabled {
+  opacity: 0.45;
+}
+.dataset-pagination[data-numbered="true"] form span {
+  display: none;
+}
+@media (max-width: 660px) {
+  .dataset-pagination[data-numbered="true"] .page-neighbor {
+    display: none;
+  }
+  .dataset-pagination[data-numbered="true"] form span {
+    display: inline;
+  }
+  .dataset-pagination[data-numbered="true"] {
+    gap: 2px;
+    font-size: 13px;
+  }
+}
