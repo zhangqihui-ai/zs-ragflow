@@ -78,7 +78,8 @@ func (h *UserHandler) WorkspaceTeams(c *gin.Context) {
 		common.RespondError(c, code, responseErr.Error())
 		return
 	}
-	common.RespondSuccess(c, gin.H{"current_id": currentID, "teams": teams}, "success")
+	user, _, _ := GetUser(c)
+	common.RespondSuccess(c, gin.H{"must_change_password": user != nil && user.MustChangePassword, "management_until": c.GetInt64("management_until"), "platform_admin": user != nil && user.IsSuperuser != nil && *user.IsSuperuser, "current_id": currentID, "teams": teams}, "success")
 }
 
 // SwitchWorkspaceTeam updates the tenant context of the browser session.
@@ -112,6 +113,10 @@ func (h *UserHandler) SwitchWorkspaceTeam(c *gin.Context) {
 	token, err := common.DumpAccessToken(*user.AccessToken, tenantID, secretKey)
 	if err != nil {
 		common.RespondError(c, common.CodeServerError, "Failed to generate auth token")
+		return
+	}
+	if err := closeManagement(c, user.ID); err != nil {
+		respondWorkspace(c, nil, err)
 		return
 	}
 	setOAuthAuthCookie(c, token)
@@ -298,13 +303,6 @@ func (h *UserHandler) LoginByEmail(c *gin.Context) {
 		return
 	}
 	operationLog.UserID = user.ID
-
-	if user.IsSuperuser != nil && *user.IsSuperuser {
-		common.RespondError(c, common.CodeForbidden, "super admin should not login to this page.")
-		operationLog.Code = int(common.CodeForbidden)
-		operationLog.Error = fmt.Errorf("super admin should not login to this page")
-		return
-	}
 
 	secretKey, err := server.GetSecretKey(ctx, kvrocks.Get())
 	if err != nil {

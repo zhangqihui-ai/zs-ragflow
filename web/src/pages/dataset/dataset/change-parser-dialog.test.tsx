@@ -198,6 +198,7 @@ function Harness({
       {state.reparseVisible && (
         <ReparseConfirmDialog
           visible={state.reparseVisible}
+          loading={state.reparseLoading}
           onOk={state.confirmReparse}
           onCancel={state.hideReparseModal}
         />
@@ -263,6 +264,35 @@ it('re-parses with the saved document settings only after confirmation', async (
     run: 1,
     option: { delete: true, apply_kb: false },
   });
+});
+
+it('disables confirmation buttons and prevents double-submit while re-parse is pending', async () => {
+  let resolveRun!: (value: number) => void;
+  mockRun.mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        resolveRun = resolve;
+      }),
+  );
+  renderHarness({ chunkCount: 5 });
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+  const confirm = await screen.findByRole('button', { name: 'common.yes' });
+  const cancel = screen.getByRole('button', { name: 'common.no' });
+
+  fireEvent.click(confirm);
+  await waitFor(() => expect(confirm).toBeDisabled());
+  expect(cancel).toBeDisabled();
+
+  fireEvent.click(confirm);
+  expect(mockRun).toHaveBeenCalledTimes(1);
+
+  resolveRun(0);
+  await waitFor(() =>
+    expect(
+      screen.queryByText('knowledgeDetails.parserConfigReparseTip'),
+    ).not.toBeInTheDocument(),
+  );
 });
 
 it('does not offer re-parsing when saving fails', async () => {

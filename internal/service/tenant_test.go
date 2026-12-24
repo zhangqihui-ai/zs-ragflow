@@ -233,20 +233,6 @@ func TestRemoveMemberCannotRemoveTenantOwner(t *testing.T) {
 	}
 }
 
-// TestAcceptInviteAuthCheck verifies that AcceptInvite fails when DAO is not initialized.
-func TestAcceptInviteAuthCheck(t *testing.T) {
-	s := &TenantService{}
-	// nil userTenantDAO: nil guard returns CodeServerError.
-	ctx := t.Context()
-	code, err := s.AcceptInvite(ctx, "tenant-xyz")
-	if err == nil {
-		t.Fatal("expected error when userTenantDAO is nil, got nil")
-	}
-	if code != common.CodeServerError {
-		t.Errorf("expected CodeServerError (DAO not initialized), got %v", code)
-	}
-}
-
 // TestTenantRoleConstants verifies the role string values match the Python enums.
 func TestTenantRoleConstants(t *testing.T) {
 	cases := map[string]string{

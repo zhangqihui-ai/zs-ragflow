@@ -124,6 +124,11 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 	if !membershipSatisfies(member, TenantMember) {
 		return Access{}, ErrMembershipNotFound
 	}
+	if HasManagementAccess(ctx, userID, tenantID) {
+		access := resourceAccess(resource, AccessSourceOwner)
+		access.PermissionMask = normalizePermissionMask(ResourcePermissionOwner)
+		return access, nil
+	}
 	switch resource.Ref.Kind {
 	case ResourceKindAgentSession, ResourceKindChatSession:
 		if resource.CreatedBy != userID || (resource.Visibility == VisibilityPrivate && resource.OwnerUserID != userID && resource.Ref.Kind == ResourceKindChatSession) {
@@ -132,6 +137,29 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		return resourceAccessWithOperations(resource, AccessSourceCreator, resource.OwnerOperations), nil
 	}
 
+	if resource.Ref.Kind == ResourceKindDataset && resource.Visibility == VisibilityPrivate && resource.CreatedBy != userID {
+		return Access{}, ErrPermissionDenied
+	}
+	if resource.Ref.Kind == ResourceKindDocument {
+		if db := e.silentDB(ctx); db != nil {
+			var doc entity.Document
+			if err := db.Select("kb_id").Where("id=?", resource.Ref.ID).Take(&doc).Error; err != nil {
+				return Access{}, err
+			}
+			parent, err := e.resolveAccess(ctx, ResourceRef{Kind: ResourceKindDataset, ID: doc.KbID})
+			if err != nil {
+				return Access{}, err
+			}
+			var kb entity.Knowledgebase
+			if err := db.Select("acl_mode").Where("id=?", doc.KbID).Take(&kb).Error; err != nil {
+				return Access{}, err
+			}
+			if kb.ACLMode != entity.DatasetACLModeDocument || parent.Allows(OperationShare) {
+				parent.Resource = resource.Ref
+				return parent, nil
+			}
+		}
+	}
 	// Check explicit resource_grant ACL first (user + nested departments + tenant).
 	if grantMask, hasGrants, err := e.resolveResourceGrant(ctx, userID, resource); err != nil {
 		return Access{}, err
@@ -142,7 +170,7 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		}
 		isAdmin := adminErr == nil
 		// Admins manage non-private workspace resources, but never bypass another user's private resource.
-		if isAdmin && resource.Visibility != VisibilityPrivate && grantMask < ResourcePermissionManage {
+		if isAdmin && (resource.Visibility == VisibilityTenant || (resource.Visibility == VisibilityShared && grantMask != 0)) && grantMask < ResourcePermissionManage {
 			grantMask = normalizePermissionMask(grantMask | ResourcePermissionManage)
 		}
 		if grantMask == 0 {
@@ -173,6 +201,9 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		}
 	}
 
+	if resource.Ref.Kind == ResourceKindDataset && resource.Visibility == VisibilityShared && resource.CreatedBy != userID {
+		return Access{}, ErrPermissionDenied
+	}
 	operations := []Operation{OperationRead, OperationUse, OperationRun}
 	if member.Role == RoleViewer {
 		if resource.Ref.Kind == ResourceKindChat {
@@ -200,4 +231,16 @@ func (e *evaluation) resolveWorkspaceResource(ctx context.Context, userID string
 		operations = append(operations, OperationDelete, OperationShare)
 	}
 	return resourceAccessWithOperations(resource, AccessSourceTenant, operations), nil
+}
+
+type managementKey struct{}
+type managementIdentity struct{ user, tenant string }
+
+// WithManagementAccess is only set after server-side platform session validation.
+func WithManagementAccess(ctx context.Context, user, tenant string) context.Context {
+	return context.WithValue(ctx, managementKey{}, managementIdentity{user, tenant})
+}
+func HasManagementAccess(ctx context.Context, user, tenant string) bool {
+	auth, ok := ctx.Value(managementKey{}).(managementIdentity)
+	return ok && user != "" && tenant != "" && auth.user == user && auth.tenant == tenant
 }

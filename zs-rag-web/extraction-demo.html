@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能抽取 · 采购合同 | ZS-RAG</title>
+<style>
+:root{--surface:#fff;--page:#f3f4f6;--border:#e1e1e1;--ink:#222225;--muted:#65646b;--nav-active-text:var(--ink);--creation-primary:var(--ink);--blue:#2964c4;--green:#18805b;--amber:#ad650d;--soft:color-mix(in srgb,var(--blue) 6%,var(--surface));--split:45%}
+:root.dark{color-scheme:dark;--surface:#202020;--page:#171716;--border:#383838;--ink:#f0f0ef;--muted:#adadad;--blue:#8db9ff;--green:#66cea5;--amber:#f2bd70}
+*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--ink);font:13px/1.55 Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}button,input,select,textarea{color:inherit;background:var(--surface);font:inherit;border:1px solid var(--border);border-radius:6px;padding:5px 9px;min-width:0}button,.flex,label{display:flex;align-items:center;gap:7px}button{cursor:pointer;justify-content:center;white-space:nowrap;min-height:31px;background:transparent}button:hover,.segment{background:var(--page)}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus,textarea:focus,select:focus{outline:2px solid var(--blue)}svg{flex:none;vertical-align:middle}.plain{border-color:transparent;color:var(--muted);padding:4px 6px}.primary{background:var(--creation-primary);color:var(--surface);border-color:transparent;padding-inline:15px}.primary:hover{background:var(--ink);opacity:.85}.push{margin-left:auto}.muted,small{color:var(--muted)}small,.small{font-size:12px}.blue{color:var(--blue)}.green{color:var(--green)}.amber{color:var(--amber)}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.wrap{flex-wrap:wrap}.tag{border-radius:5px;background:color-mix(in srgb,currentColor 9%,transparent);padding:2px 7px;font-size:12px;white-space:nowrap}
+header{height:54px;padding:0 22px;border-bottom:1px solid var(--border)}header.flex{gap:13px}.logo{background:var(--ink);color:var(--surface);border-radius:7px;display:grid;place-items:center;width:28px;height:28px;flex:none}
+main{display:grid;grid-template-columns:var(--split) 1px minmax(0,1fr);height:calc(100dvh - 54px)}
+section{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
+#grip{background:var(--border);position:relative;z-index:2;cursor:col-resize;touch-action:none}#grip:before{content:"";position:absolute;inset:0 -6px}#grip:after{content:"";position:absolute;top:48%;left:-3px;border:1px solid var(--border);border-radius:5px;background:var(--surface);width:5px;height:32px}#grip:hover{background:var(--blue)}
+.bar,footer{min-height:54px;border-bottom:1px solid var(--border);padding:9px 20px;flex:none}.scroll{overflow:auto;flex:1;min-height:0}.stage{background:var(--page);padding:24px 5% 50px}.paper{position:relative;max-width:650px;margin:auto;background:white;color:#233348;box-shadow:0 2px 8px #17263f13,0 0 0 1px #17263f10;padding:7% 8%;font:clamp(11px,2.3cqw,15px)/1.9 "Songti SC",serif;min-height:110cqw;overflow-wrap:anywhere}
+.brand{font:bold 1em system-ui;color:#25486d;border-bottom:2px solid;padding-bottom:1em;letter-spacing:.1em}.paper h1{font-size:2em;letter-spacing:.25em;text-align:center;margin:1.1em 0 .1em}.paper h3{font-size:1.08em;margin:1.4em 0 .4em}.paper p{margin:.4em 0}.paper table{border-collapse:collapse;width:100%;font-size:.94em;margin:.7em 0}.paper td,.paper th{border:1px solid #d4dce5;text-align:center;padding:.48em .2em}.paper th{background:#eff3f8}.paper mark{color:inherit;background:transparent;cursor:pointer;border-radius:2px}.paper mark:hover,.paper mark.active{background:#ffea9e;box-shadow:0 0 0 2px #efbf50}.paper .number{text-align:right;color:#576479;margin:0 0 2em}.stamp{position:absolute;right:10%;bottom:6%;width:8em;aspect-ratio:1;border:3px double;border-radius:50%;color:#c33939b5;transform:rotate(-15deg);display:grid;place-content:center;text-align:center;line-height:1.2;font-weight:bold;pointer-events:none}.stamp b{font-size:2.6em}
+.segment{padding:3px;gap:2px;border-radius:8px}.segment button{border:none;min-height:27px;padding:4px 12px;color:var(--muted)}.segment .on{background:var(--surface);color:var(--nav-active-text);box-shadow:0 1px 4px #0002;font-weight:600}
+.content{padding:18px 22px}.stats{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted);margin-bottom:16px}.stats strong{font-size:19px;font-weight:600;color:var(--ink)}.meter{display:flex;gap:3px;flex:1;max-width:160px}.meter i{height:6px;border-radius:2px;background:var(--green);flex:1}.meter .empty{background:var(--border)}
+.filters{gap:18px;border-bottom:1px solid var(--border)}.filters button{border:none;border-radius:0;padding:8px 0 10px;color:var(--muted)}.filters .on{color:var(--ink);font-weight:600;box-shadow:inset 0 -2px var(--ink)}.filters button:hover{background:transparent;color:var(--ink)}
+.results{width:100%;table-layout:fixed;border-spacing:0;border:1px solid var(--border);border-radius:8px;margin:14px 0;overflow-wrap:anywhere}
+.results th,.results td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border);font-weight:400}
+.results thead th{background:var(--page);position:sticky;top:-18px;z-index:1;color:var(--muted);font-size:12px;font-weight:500}
+.results th:first-child{width:25%;border-right:1px solid var(--border)}
+.results thead th:first-child{border-top-left-radius:8px}
+.results thead th:last-child{border-top-right-radius:8px}
+.results tr:last-child>*{border-bottom:none}
+.results tbody th{background:color-mix(in srgb,var(--page) 65%,transparent);color:var(--muted)}
+.results .source{width:84px;padding-inline:2px;text-align:center}
+.results .action{width:46px;padding-inline:4px;text-align:center}
+.results :is(.action,.source) button{margin:auto}
+.item{cursor:pointer;scroll-margin-top:44px}
+.item:hover{background:var(--page)}
+.item.chosen{background:var(--soft)}
+.item.chosen th{color:var(--blue);box-shadow:inset 3px 0 var(--blue);font-weight:600}
+.item .value{font-size:14px;white-space:pre-wrap}
+.item .value[data-act]:hover{cursor:text;text-decoration:underline dotted var(--muted);text-underline-offset:4px}
+.item .edit{opacity:.58}.item:hover .edit,.chosen .edit,.edit:focus-visible{opacity:1}
+#inline{display:flex;gap:4px;flex-wrap:wrap}#inline input{width:100%;flex:1 1 120px}
+.evidence{margin-top:11px;border-left:2px solid var(--blue);padding-left:11px;font-size:12px}.evidence p{margin:4px 0}footer{border-top:1px solid var(--border);border-bottom:none;min-height:60px;flex-wrap:wrap}
+.box{border:1px solid var(--border);border-radius:8px;overflow:hidden;margin:10px 0 16px}.grid{display:grid;grid-template-columns:minmax(0,1fr) 88px minmax(0,1.5fr) 38px 27px;align-items:center;gap:9px;padding:8px 12px;border-bottom:1px solid var(--border)}.head{background:var(--page);color:var(--muted);font-size:12px}.grid input,.grid select{width:100%}input[type=checkbox]{width:15px;height:15px;accent-color:var(--ink);justify-self:center}.grid input:invalid{border-color:var(--amber)}textarea{width:100%;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--page);padding:14px;border-radius:7px}dialog{background:var(--surface);color:inherit;border:1px solid var(--border);border-radius:12px;width:min(440px,92vw);padding:22px}dialog::backdrop{background:#13182055}dialog h3{margin-top:0}dialog input{width:100%}#toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);border-radius:8px;background:var(--ink);color:var(--surface);padding:9px 16px;z-index:5}#toast:empty{display:none}
+@container(max-width:680px){.grid{grid-template-columns:minmax(0,1fr) 74px minmax(0,1.25fr) 30px 26px;gap:5px;padding:7px}.content,.bar,footer{padding-inline:13px}.filters{gap:12px}.meter{max-width:80px}}
+@container(max-width:500px){.grid{grid-template-columns:minmax(0,1fr) 80px 30px 28px}.head,.meter,.wide{display:none}.grid .desc{grid-row:2;grid-column:1/-1}.filters{gap:11px;font-size:12px}.segment button{padding-inline:7px}.results th,.results td{padding:7px 6px}.results .source{width:52px}.source svg{display:none}.source button{padding:0}.results .action{width:35px;padding:1px}.item .value{font-size:13px}.results thead th{top:-10px}.item .edit{opacity:1}.stats{gap:7px}.bar{flex-wrap:wrap}.stage{padding:16px 4%}}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:35% 0 minmax(0,1fr);height:calc(100dvh - 46px)}header{padding:0 10px;height:46px}header.flex{gap:6px}header .wide,#grip{display:none}section:last-child{grid-row:3;border-top:1px solid var(--border)}.bar,footer{min-height:42px;padding-block:5px}.content{padding-block:10px}.stats{margin-bottom:4px}.stage{padding-block:8px}}
+</style>
+<header class="flex"><div class="logo"><svg viewBox="0 0 24 24" width="19" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg></div><b class="wide">ZS-RAG</b><span class="muted wide"> /　 知识库　 /　 采购管理　 / </span><span class="clip">设备采购合同.pdf</span><span class="muted wide">/</span><b style="white-space:nowrap">智能抽取</b><span class="tag muted push">交互示例</span><div id="tools" class="flex"></div></header>
+<main><section><div class="flex bar" id="docbar"></div>
+<div class="scroll stage"><article class="paper">
+<div class="brand flex"><svg width="26" viewBox="0 0 28 24" fill="currentColor"><path d="M0 22 11 2h6L6 22zm9 0 9-16 9 16h-6l-3-6-3 6z"/></svg> 澄川科技 <span class="push" style="font:9px system-ui">CHENGCHUAN TECHNOLOGY</span></div>
+<h1>设备采购合同</h1><p class="number">合同编号：<mark data-ref="0">CC-2026-0618</mark></p>
+<p>甲方（采购方）：<mark data-ref="1">杭州澄川科技有限公司</mark></p>
+<p>乙方（供应方）：<mark data-ref="2">宁波知禾智能设备有限公司</mark></p>
+<p style="text-indent:2em">甲乙双方经友好协商，就工业设备采购及相关服务事宜达成如下协议，双方共同遵守。</p>
+<h3>一、采购清单及合同金额</h3>
+<table><tr><th>设备名称</th><th>数量</th><th>单价（元）</th><th>小计（元）</th></tr>
+<tr><td>工业视觉相机</td><td>8 台</td><td>12,000.00</td><td>96,000.00</td></tr>
+<tr><td>配套控制器</td><td>4 台</td><td>8,000.00</td><td>32,000.00</td></tr></table>
+<p>本合同含税总金额为人民币 <mark data-ref="3">128,000.00 元</mark>（大写：壹拾贰万捌仟元整），含增值税、运输及安装调试费用。</p>
+<h3>二、交付与验收</h3>
+<p>乙方应在合同生效后 <mark data-ref="4">15 个工作日内</mark> 将设备送达 <mark data-ref="5">杭州市滨江区</mark> 甲方指定地点，并配合完成现场验收。</p>
+<h3>三、付款及质保</h3>
+<p>验收合格后，甲方以 <mark data-ref="6">银行转账</mark> 方式结清货款。设备质保期为验收通过之日起十二个月。</p>
+<br><p>甲方（盖章）：杭州澄川科技有限公司</p><p>乙方（盖章）：宁波知禾智能设备有限公司</p>
+<p>签订日期：<mark data-ref="7">2026 年 6 月 18 日</mark></p><div class="stamp">澄川科技<b>★</b>合同专用章</div>
+</article></div></section>
+<div id="grip" title="拖动调整分栏"></div>
+<section><div class="bar flex" id="tabs"></div><div class="scroll content" id="body"></div><footer class="flex" id="foot"></footer></section></main>
+<dialog><form id="form"></form></dialog><div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)]
+const paths={moon:'M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z',reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7',file:'M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h6',edit:'m4 16 13-13 4 4-13 13-5 1zM14 6l4 4',run:'M6 3l14 9-14 9z',down:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',plus:'M12 5v14M5 12h14',minus:'M5 12h14',check:'m4 12 5 5 11-11',pin:'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',remove:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',spark:'M10 4Q10 13 2 13Q10 13 10 22Q10 13 19 13Q10 13 10 4M19 2v6m-3-3h6',settings:'M4 7h5m4 0h7M4 17h9m4 0h3M9 5h4v4H9zM13 15h4v4h-4z'}
+const ico=k=>k?'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>':''
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const btn=(a,t,k='',c='plain',title=t)=>'<button type="button" data-act="'+a+'" class="'+c+'" title="'+title+'" aria-label="'+title+'">'+ico(k)+t+'</button>'
+const segment=(list,cur)=>'<div class="flex segment">'+list.map(([a,t,k])=>btn(a,t,k,a===cur?'on':'')).join('')+'</div>'
+const sample=[
+ ['合同编号','文本','合同唯一编号','CC-2026-0618'],
+ ['甲方名称','文本','采购方公司全称','杭州澄川科技有限公司'],
+ ['乙方名称','文本','供应方公司全称','宁波知禾智能设备有限公司'],
+ ['合同金额','数字','含税总金额，单位元','128000'],
+ ['交付期限','文本','合同生效后交付时限','15 个工作日内'],
+ ['交付地点','文本','设备交付城市及区域','杭州市滨江区'],
+ ['付款方式','文本','合同约定的结算方式','银行转账'],
+ ['签订日期','日期','格式 YYYY-MM-DD','']
+].map(([name,type,desc,value],id)=>({name,type,desc,value,id,required:id<4||id===7}))
+let fields=structuredClone(sample),result=structuredClone(sample),selected=3,tab='result',view='all',mode='fields',status='待校对',zoom=100,evidence=true,explain=true,hasSource=true,hasExplain=true,promptText='请抽取合同编号、甲乙方名称、含税总金额、交付期限、交付地点、付款方式及签订日期。金额以元为单位，日期格式为 YYYY-MM-DD。',timer,save
+const locked=()=>status!=='待校对',missing=r=>!r.value&&r.required
+function toast(s){$('#toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',2400)}
+$('#tools').innerHTML=btn('reset','','reset','plain','重置示例')+btn('theme','','moon','plain','切换明暗主题')
+function doc(){
+ $('#docbar').innerHTML=ico('file')+'<b>原文预览</b><span class="muted small wide">　1 / 1 页</span><span class="push"></span>'+btn('minus','','minus','plain','缩小')+btn('fit',zoom+'%','','plain','恢复大小')+btn('plus','','plus','plain','放大')
+ $('.paper').style.zoom=zoom/100
+}
+function focusRow(i,scroll=true){
+ selected=i
+ all('mark').forEach(m=>{
+ const active=tab==='result'&&hasSource&&+m.dataset.ref===result[i]?.id
+ m.classList.toggle('active',active)
+ if(active&&scroll)m.scrollIntoView({block:'center',behavior:'smooth'})
+ })
+}
+function render(reset=false){
+ const top=reset?0:$('#body').scrollTop
+ $('#tabs').innerHTML=segment([['config','抽取配置','settings'],['result','抽取结果','file']],tab)+'<span class="push"></span>'+(tab==='result'?btn('run','重新抽取','reset',''):'<span class="tag muted">设备采购模板</span>')
+ if(tab==='config')config();else results()
+ $('#body').scrollTop=top
+ focusRow(selected,false)
+}
+function config(){
+ $('#body').innerHTML='<div class="flex wrap">'+segment([['fields','字段模式'],['prompt','Prompt 模式']],mode)+'</div>'+
+ (mode==='fields'?'<div class="flex wrap" style="margin-top:17px"><b>抽取字段</b><small>'+fields.length+' / 100</small><span class="push"></span>'+btn('bulk','批量编辑')+btn('ai','AI 生成','spark','')+'</div><div class="box"><div class="grid head"><span>字段名称</span><span>类型</span><span>字段说明</span><span>必填</span></div>'+
+ fields.map((f,i)=>'<div class="grid" data-i="'+i+'"><input data-key="name" aria-label="字段名称" required placeholder="字段名" value="'+esc(f.name)+'"><select aria-label="类型" data-key="type">'+['文本','数字','日期'].map(t=>'<option '+(t===f.type?'selected':'')+'>'+t+'</option>').join('')+'</select><input class="desc" data-key="desc" aria-label="说明" placeholder="含义或格式" value="'+esc(f.desc)+'"><input type="checkbox" aria-label="必填" data-key="required" '+(f.required?'checked':'')+'>'+btn('del:'+i,'','remove','plain','删除字段')+'</div>').join('')+btn('add','添加字段','plus','plain blue')+'</div>':
+ '<h3>抽取要求</h3><textarea rows="10" id="promptText">'+esc(promptText)+'</textarea><p class="muted">示例运行将使用预设合同字段。</p>')+
+ '<div class="flex wrap"><label><input type="checkbox" id="evidence" '+(evidence?'checked':'')+'>原文溯源</label>　<label><input type="checkbox" id="explain" '+(explain?'checked':'')+'>抽取说明</label></div>'
+ $('#foot').innerHTML='<small class="wide">'+(mode==='fields'?'已配置 '+fields.length+' 个字段':'Prompt 模式')+'</small><span class="push"></span>'+btn('save','保存模板','','')+btn('run','运行抽取','run','primary')
+}
+function json(full=false){return JSON.stringify(full?result.map(r=>({...r,quote:quote(r)})):Object.fromEntries(result.map(r=>[r.name,r.value?(r.type==='数字'?Number(r.value):r.value):null])),null,2)}
+function quote(r){return hasSource?$('mark[data-ref="'+r.id+'"]')?.parentElement.textContent||'':''}
+function resultTable(rows){
+ const head='<table class="results" aria-label="抽取字段"><thead><tr><th>字段名称</th><th>抽取结果</th>'+(hasSource?'<th class="source">原文</th>':'')+(locked()?'':'<th class="action">编辑</th>')+'</tr></thead><tbody>'
+ if(!rows.length)return '<p class="muted" style="text-align:center;padding:36px">暂无符合条件的字段</p>'
+ return head+rows.map(({r,i})=>{
+ const q=quote(r),on=i===selected
+ const value=r.value?esc(r.id===3&&r.type==='数字'?Number(r.value).toLocaleString('en-US',{minimumFractionDigits:2})+' 元':r.value):'<span class="amber">未提取'+(locked()?'':'，点击补充')+'</span>'
+ const info=on&&q?'<div class="evidence"><span class="blue">原文依据</span><p>'+esc(q)+'</p>'+(hasExplain?'<details class="muted"><summary>抽取说明</summary>'+(r.id===3?'使用含税总额，去除千位分隔符和单位。':esc(r.desc))+'</details>':'')+'</div>':''
+ return '<tr class="item '+(on?'chosen':'')+'" data-act="row:'+i+'" tabindex="0"><th scope="row">'+esc(r.name)+(missing(r)?' <span class="tag amber">必填</span>':'')+'</th>'+
+ '<td><div class="value"'+(locked()?'':' data-act="edit:'+i+'" title="点击修改"')+'>'+value+(r.edited?' <span class="tag blue">已修订</span>':'')+'</div>'+info+'</td>'+
+ (hasSource?'<td class="source">'+(q?btn('loc:'+i,'第 1 页','pin','plain small blue'):'—')+'</td>':'')+
+ (locked()?'':'<td class="action">'+btn('edit:'+i,'','edit','plain edit','编辑字段')+'</td>')+'</tr>'
+ }).join('')+'</tbody></table>'
+}
+function results(){
+ const n=result.length,count=result.filter(r=>r.value).length,bad=result.filter(missing).length
+ const filters=[['all','全部',()=>true],['empty','待补全',r=>!r.value],['edited','已修订',r=>r.edited]]
+ const jsonView=view==='json'||view==='full'
+ const rows=result.map((r,i)=>({r,i})).filter(({r})=>filters.find(f=>f[0]===view)?.[2](r))
+ $('#body').innerHTML='<div class="stats"><span>已提取　<strong>'+count+'</strong> / '+n+'</span><div class="meter">'+Array.from({length:n},(_,i)=>'<i class="'+(i>=count?'empty':'')+'"></i>').join('')+'</div><span class="amber">必填缺失 '+bad+'</span><span class="push"></span>'+btn('export','导出','down','')+'</div>'+
+ '<div class="flex filters">'+filters.map(([k,t,f])=>btn(k,t+' '+result.filter(f).length,'',view===k?'on':'')).join('')+btn('json','JSON','','push '+(jsonView?'on':''))+'</div>'+
+ (jsonView?'<br>'+segment([['json','仅字段值'],['full','含证据']],view)+'<pre>'+esc(json(view==='full'))+'</pre>':resultTable(rows))
+ $('#foot').innerHTML='<span class="tag '+(status==='已确认'?'green':'amber')+'">'+status+'</span>'+(bad?btn('empty',bad+' 项待补全','','plain amber'):'')+'<span class="push"></span>'+(locked()?btn('unlock','重新校对','',''):btn('reject','拒绝')+btn('confirm','确认结果','check','primary'))
+}
+function modal(title,html,cb,label='确定'){
+ $('#form').innerHTML='<h3>'+title+'</h3>'+html+'<p class="amber" id="err"></p><div class="flex">'+btn('close','取消','','push')+'<button class="primary">'+label+'</button></div>'
+ save=cb;$('dialog').showModal()
+}
+$('#form').onsubmit=e=>{e.preventDefault();try{save($('#entry')?.value.trim());$('dialog').close()}catch(err){$('#err').textContent=err.message}}
+function edit(i){
+ if(locked())return
+ const r=result[i]
+ focusRow(i);render()
+ const cell=$('.chosen .value')
+ cell.innerHTML='<form id="inline"><input aria-label="修改字段值" type="'+({日期:'date',数字:'number'}[r.type]||'text')+'" step="any" value="'+esc(r.value)+'"><button class="primary" style="padding:4px 7px" title="保存" aria-label="保存">'+ico('check')+'</button>'+btn('cancel','取消')+'</form>'
+ const form=$('#inline'),input=form.querySelector('input')
+ form.onclick=e=>{e.stopPropagation();if(e.target.closest('[data-act="cancel"]'))render()}
+ form.onkeydown=e=>{if(e.key==='Escape')render()}
+ form.onsubmit=e=>{
+ e.preventDefault()
+ const value=input.value.trim()
+ if(value!==r.value){r.value=value;r.edited=true;toast('已保存修订')}
+ if(view==='empty'&&value&&!result.some(row=>!row.value))view='all'
+ render()
+ }
+ input.focus()
+}
+function validate(){
+ const names=fields.map(f=>f.name.trim())
+ if(mode==='prompt')return !!promptText.trim()
+ return names.length&&names.every(Boolean)&&new Set(names).size===names.length
+}
+function run(){
+ if(!validate())return toast('请补全配置并检查重复字段')
+ const next=(mode==='prompt'?sample:fields).map(f=>{
+ const original=sample.find(s=>s.name===f.name.trim()&&s.type===f.type)
+ return {...f,id:original?.id??-1,value:original?.value||''}
+ })
+ result=next;status='待校对';view='all';tab='result';hasSource=evidence;hasExplain=explain;selected=Math.max(0,result.findIndex(r=>r.id===3));render(true);focusRow(selected);toast('模拟抽取完成 · 使用示例合同数据')
+}
+function download(data,name){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=name+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+function act(action){
+ const [a,k]=action.split(':'),i=Number(k)
+ switch(a){
+ case 'reset':location.reload();break
+ case 'theme':document.documentElement.classList.toggle('dark');break
+ case 'minus':case 'plus':case 'fit':zoom=a==='fit'?100:Math.min(170,Math.max(70,zoom+(a==='plus'?10:-10)));doc();break
+ case 'result':case 'config':tab=a;render(true);break
+ case 'fields':case 'prompt':mode=a;render(true);break
+ case 'empty':case 'edited':case 'all':case 'json':case 'full':view=a;render(true);break
+ case 'run':if(result.some(r=>r.edited)||locked())modal('重新抽取','本次运行会覆盖当前校对结果。',run,'继续');else run();break
+ case 'row':case 'loc':focusRow(i);render();break
+ case 'edit':edit(i);break
+ case 'del':fields.splice(i,1);render();break
+ case 'add':if(fields.length>=100)return toast('最多 100 个字段');fields.push({name:'',type:'文本',desc:'',required:false});render();all('[data-key=name]').at(-1).focus();break
+ case 'save':if(!validate())return toast('请检查配置');download(JSON.stringify({mode,fields,promptText,evidence,explain},null,2),'设备采购模板');break
+ case 'bulk':modal('批量编辑','<p>每行一个字段，使用竖线分隔名称、类型、说明、必填状态。</p><textarea id="entry" rows="10">'+esc(fields.map(f=>[f.name,f.type,f.desc,f.required?'必填':'选填'].join('|')).join('\n'))+'</textarea>',v=>{
+ const rows=v.split('\n').map(line=>{const [name,type='文本',desc='',flag]=line.split('|');if(!name||!['文本','数字','日期'].includes(type))throw Error('请输入名称，类型支持文本、数字、日期');return {name,type,desc,required:flag==='必填'}})
+ if(rows.length>100)throw Error('最多 100 个字段');fields=rows;render()
+ });break
+ case 'ai':modal('AI 生成字段 · 模拟','<p>选择需要识别的信息，生成后会替换当前字段。</p><select id="entry"><option>完整采购合同</option><option>合同主体与金额</option><option>交付与结算</option></select>',v=>{fields=structuredClone(v==='完整采购合同'?sample:v==='交付与结算'?sample.slice(4):sample.slice(0,4));render()},'生成');break
+ case 'close':$('dialog').close();break
+ case 'unlock':status='待校对';render();break
+ case 'reject':case 'confirm':
+ if(a==='confirm'&&result.some(missing)){view='empty';render(true);toast('请先补全必填字段');break}
+ modal(a==='reject'?'拒绝结果':'确认结果','提交后将锁定示例结果，可随时重新校对。',()=>{status=a==='reject'?'已拒绝':'已确认';view='all';render(true)});break
+ case 'export':modal('导出结果','<select id="entry"><option>字段 JSON</option><option>完整证据 JSON</option></select>',v=>download(json(v.startsWith('完整')),'采购合同抽取结果'),'下载');break
+ }
+}
+document.addEventListener('click',e=>{
+ if(e.target.closest('details'))return
+ const mark=e.target.closest('mark')
+ if(mark){
+ const i=result.findIndex(r=>r.id===+mark.dataset.ref)
+ if(i<0||!hasSource)return toast('当前结果没有该处溯源')
+ tab='result';view='all';selected=i;render();$('.chosen').scrollIntoView({block:'center',behavior:'smooth'});return
+ }
+ const el=e.target.closest('[data-act]');if(el)act(el.dataset.act)
+})
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('.item,mark'))e.target.click()})
+document.addEventListener('input',e=>{
+ const el=e.target
+ if(el.dataset.key)fields[+el.closest('.grid').dataset.i][el.dataset.key]=el.type==='checkbox'?el.checked:el.value
+ if(el.id==='promptText')promptText=el.value
+ if(el.id==='evidence')evidence=el.checked
+ if(el.id==='explain')explain=el.checked
+})
+const grip=$('#grip')
+grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId)
+grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))document.documentElement.style.setProperty('--split',Math.max(300,Math.min(innerWidth-345,e.clientX))/innerWidth*100+'%')}
+grip.ondblclick=()=>document.documentElement.style.removeProperty('--split')
+all('mark').forEach(m=>m.tabIndex=0)
+doc();render()
+</script></html>

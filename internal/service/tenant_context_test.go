@@ -52,11 +52,10 @@ func TestWorkspaceTeamsRequireActiveMembership(t *testing.T) {
 	service := NewUserService()
 	current, teams, err := service.WorkspaceTeams(ctx)
 	want := []WorkspaceTeam{
-		{ID: "me", Name: personal, WorkspaceType: entity.WorkspacePersonal, Role: "owner", MemberCount: 1, StorageQuotaBytes: entity.DefaultWorkspaceQuotaBytes, CreateTime: tenants[0].CreateTime},
 		{ID: "shared", Name: shared, WorkspaceType: entity.WorkspaceEnterprise, Role: "normal", DepartmentName: "技术部", MemberCount: 1, StorageQuotaBytes: entity.DefaultWorkspaceQuotaBytes, CreateTime: tenants[1].CreateTime, StorageUsedBytes: 1234, DatasetCount: 1},
 	}
-	if err != nil || current != "me" || !reflect.DeepEqual(teams, want) {
-		t.Fatalf("WorkspaceTeams() = %q, %+v, %v, want %q, %+v", current, teams, err, "me", want)
+	if err != nil || current != "" || !reflect.DeepEqual(teams, want) {
+		t.Fatalf("WorkspaceTeams() = %q, %+v, %v, want %q, %+v", current, teams, err, "", want)
 	}
 	if err := service.CheckWorkspaceTeam(ctx, "shared"); err != nil {
 		t.Fatal(err)
@@ -72,12 +71,12 @@ func TestWorkspaceTeamsRequireActiveMembership(t *testing.T) {
 		t.Fatalf("selected workspace = %q, %v, want shared", current, err)
 	}
 	tenantID, err := requireCurrentTenantID(selected)
-	if err != nil || tenantID != "me" {
-		t.Fatalf("authenticated tenant = %q, %v, want me", tenantID, err)
+	if !errors.Is(err, permission.ErrMembershipNotFound) || tenantID != "" {
+		t.Fatal("missing enterprise must not fall back to the account ID")
 	}
 }
 
-func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
+func TestEnterpriseSharesResourcesAfterDirectAddition(t *testing.T) {
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)
 	if err := db.AutoMigrate(&entity.TenantModelProvider{}, &entity.WorkspaceDepartment{}); err != nil {
@@ -88,7 +87,7 @@ func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
 	for _, row := range []any{
 		&entity.User{ID: tenantID, Nickname: "Owner", Email: "owner@example.test", IsActive: "1"},
 		&entity.User{ID: "guest", Nickname: "Guest", Email: "guest@example.test", IsActive: "1"},
-		&entity.Tenant{ID: tenantID, WorkspaceType: entity.WorkspacePersonal, Status: &joined},
+		&entity.Tenant{ID: tenantID, WorkspaceType: entity.WorkspaceEnterprise, Status: &joined},
 		&entity.UserTenant{ID: "owner-row", UserID: tenantID, TenantID: tenantID, Role: TenantRoleOwner, Status: &joined},
 		&entity.Knowledgebase{ID: "dataset", TenantID: tenantID, CreatedBy: tenantID, Permission: "team", Status: &joined},
 		&entity.UserCanvas{ID: "pipeline", UserID: tenantID, TenantID: &tenantID, CanvasCategory: "dataflow_canvas", Permission: "me"},
@@ -109,14 +108,6 @@ func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
 	}
 	if _, code, err := svc.AddMember(owner, tenantID, &AddMemberRequest{Email: "guest@example.test"}); err != nil || code != common.CodeSuccess {
 		t.Fatalf("invite member: %v, %v", code, err)
-	}
-	for _, ref := range resources {
-		if err := checker.CheckResource(guest, ref, permission.OperationRead); err == nil {
-			t.Fatalf("pending invite gained access to %v", ref)
-		}
-	}
-	if code, err := svc.AcceptInvite(guest, tenantID); err != nil || code != common.CodeSuccess {
-		t.Fatalf("accept invite: %v, %v", code, err)
 	}
 	if err := checkWorkspaceTeam(guest, db, tenantID); err != nil {
 		t.Fatalf("joined member cannot select the workspace: %v", err)
@@ -139,15 +130,6 @@ func TestPersonalWorkspaceSharesResourcesAfterInvitation(t *testing.T) {
 	}
 	if err := checker.CheckResource(guest, resources[2], permission.OperationUpdate); err == nil {
 		t.Fatal("ordinary member can change the workspace model provider")
-	}
-	if _, err := svc.ListWorkspaceDepartments(owner, tenantID); !errors.Is(err, permission.ErrResourceNotFound) {
-		t.Fatalf("list personal workspace departments: %v", err)
-	}
-	if _, err := svc.SaveWorkspaceDepartment(owner, tenantID, "", DepartmentInput{Name: "Operations"}); !errors.Is(err, permission.ErrResourceNotFound) {
-		t.Fatalf("create personal workspace department: %v", err)
-	}
-	if err := svc.AssignWorkspaceDepartment(owner, tenantID, nil, []string{"guest"}, nil); !errors.Is(err, permission.ErrResourceNotFound) {
-		t.Fatalf("assign personal workspace department: %v", err)
 	}
 	if err := svc.SetWorkspaceMemberRole(owner, tenantID, "guest", TenantRoleViewer); err != nil {
 		t.Fatal(err)

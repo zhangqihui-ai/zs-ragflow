@@ -19,6 +19,7 @@ import (
 	"ragflow/internal/permission"
 	"ragflow/internal/storage"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -341,29 +342,113 @@ func (s *DocumentService) clearDocumentParseResults(ctx context.Context, doc *en
 	if !exists {
 		return nil
 	}
-	variants, taskTypes, err := s.documentKnowledgeCompileTypes(ctx, tenantID, doc.KbID, doc.ID)
+	scan, err := s.scanDocumentChunksForCleanup(ctx, indexName, doc.KbID, doc.ID)
 	if err != nil {
-		return fmt.Errorf("resolve generated products for document %s: %w", doc.ID, err)
+		return fmt.Errorf("scan chunks for document %s cleanup: %w", doc.ID, err)
 	}
 	if err := s.deleteDocumentGeneratedChunks(ctx, tenantID, doc.KbID, doc.ID); err != nil {
 		return fmt.Errorf("delete generated products for document %s: %w", doc.ID, err)
 	}
-	if err := s.deleteDocumentChunkImages(ctx, indexName, doc.KbID, doc.ID); err != nil {
+	if err := s.deleteDocumentChunkImageKeys(ctx, doc.KbID, scan.imageKeys); err != nil {
 		return fmt.Errorf("delete chunk images for document %s: %w", doc.ID, err)
 	}
-	if err = s.deleteSourceChunks(ctx, tenantID, doc.KbID, doc.ID); err != nil {
+	if err := s.deleteSourceChunkIDs(ctx, indexName, doc.KbID, scan.sourceChunkIDs); err != nil {
 		return err
 	}
-	if len(variants) == 0 {
+	if len(scan.variants) == 0 {
 		common.Warn(fmt.Sprintf("skip document cleanup event for %s: existing knowledge products have no routing metadata", doc.ID))
 		return nil
 	}
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	if err := knowledge_compile.PublishDeleted(publishCtx, tenantID, doc.KbID, doc.ID, variants, taskTypes); err != nil {
-		return fmt.Errorf("publish document cleanup for %s: %w", doc.ID, err)
-	}
+	// Dispatch the dataset-level cleanup event asynchronously so a busy
+	// knowledge_compile worker holding the per-dataset MySQL row lock cannot
+	// block the synchronous re-parse HTTP request.
+	publishKnowledgeCompileDeletedAsync(tenantID, doc.KbID, doc.ID, scan.variants, scan.taskTypes)
 	return nil
+}
+
+func publishKnowledgeCompileDeletedAsync(tenantID, datasetID, docID string, variants, taskTypes []string) {
+	if knowledge_compile.DefaultPublisher() == nil || len(variants) == 0 {
+		return
+	}
+	variantsCopy := append([]string(nil), variants...)
+	taskTypesCopy := append([]string(nil), taskTypes...)
+	go func() {
+		publishCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := knowledge_compile.PublishDeleted(publishCtx, tenantID, datasetID, docID, variantsCopy, taskTypesCopy); err != nil {
+			common.Warn("publish document cleanup event failed",
+				zap.String("dataset_id", datasetID),
+				zap.String("document_id", docID),
+				zap.Error(err))
+		}
+	}()
+}
+
+type documentCleanupScan struct {
+	variants       []string
+	taskTypes      []string
+	imageKeys      []string
+	sourceChunkIDs []string
+}
+
+// scanDocumentChunksForCleanup performs a single paginated engine scan for all
+// document cleanup inputs (compiled product variants, source chunk IDs, and
+// source chunk image keys), replacing three separate full-document scans.
+func (s *DocumentService) scanDocumentChunksForCleanup(ctx context.Context, indexName, datasetID, documentID string) (*documentCleanupScan, error) {
+	seenVariants := make(map[string]struct{})
+	seenTaskTypes := make(map[string]struct{})
+	seenImages := make(map[string]struct{})
+	var imageKeys []string
+	var sourceChunkIDs []string
+
+	const pageSize = 1000
+	for offset := 0; ; offset += pageSize {
+		searchCtx, cancel := context.WithTimeout(ctx, cleanupBatchTimeout)
+		result, err := s.docEngine.Search(searchCtx, &enginetypes.SearchRequest{
+			IndexNames:         []string{indexName},
+			KbIDs:              []string{datasetID},
+			Offset:             offset,
+			Limit:              pageSize,
+			SelectFields:       []string{"id", "img_id", "compile_kwd", "compilation_template_kind_kwd", "type_kwd"},
+			Filter:             map[string]any{"doc_id": []string{documentID}},
+			IncludeUnavailable: true,
+		})
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if result == nil || len(result.Chunks) == 0 {
+			break
+		}
+		for _, row := range result.Chunks {
+			collectKnowledgeCompileTypes(row, seenVariants, seenTaskTypes)
+			if enginetypes.IsNavigationRow(row) {
+				continue
+			}
+			if strings.TrimSpace(documentStoreString(row["compile_kwd"])) != "" {
+				continue
+			}
+			if id := strings.TrimSpace(documentStoreString(row["id"])); id != "" {
+				sourceChunkIDs = append(sourceChunkIDs, id)
+			}
+			if imageKey, ok := chunkImageStorageKey(datasetID, row); ok {
+				if _, seen := seenImages[imageKey]; !seen {
+					seenImages[imageKey] = struct{}{}
+					imageKeys = append(imageKeys, imageKey)
+				}
+			}
+		}
+		if int64(offset+len(result.Chunks)) >= result.Total {
+			break
+		}
+	}
+
+	return &documentCleanupScan{
+		variants:       sortedMapKeys(seenVariants),
+		taskTypes:      sortedMapKeys(seenTaskTypes),
+		imageKeys:      imageKeys,
+		sourceChunkIDs: sourceChunkIDs,
+	}, nil
 }
 
 func (s *DocumentService) clearDocumentAndKBCountersForRerun(docID, kbID string) error {
@@ -716,11 +801,12 @@ func (s *DocumentService) CancelDocParse(ctx context.Context, doc *entity.Docume
 	}
 }
 
-// deleteDocumentChunkImages removes source chunk image objects in bounded
-// search batches. Repeating the operation is safe because deleting an absent
-// object is a no-op.
-func (s *DocumentService) deleteDocumentChunkImages(ctx context.Context, indexName, datasetID, documentID string) error {
-	if s.docEngine == nil {
+// deleteDocumentChunkImageKeys removes source chunk image objects collected
+// during cleanup. It uses native multi-object deletion when available, and
+// falls back to bounded concurrent Remove calls without redundant existence
+// probes (Remove is idempotent on missing objects).
+func (s *DocumentService) deleteDocumentChunkImageKeys(ctx context.Context, datasetID string, imageKeys []string) error {
+	if len(imageKeys) == 0 {
 		return nil
 	}
 	storageImpl := storage.GetStorageFactory().GetStorage()
@@ -728,60 +814,67 @@ func (s *DocumentService) deleteDocumentChunkImages(ctx context.Context, indexNa
 		return nil
 	}
 
-	const pageSize = 1000
-	for offset := 0; ; offset += pageSize {
-		batchCtx, cancel := context.WithTimeout(ctx, cleanupBatchTimeout)
-		result, err := s.docEngine.Search(batchCtx, &enginetypes.SearchRequest{
-			IndexNames:   []string{indexName},
-			KbIDs:        []string{datasetID},
-			Offset:       offset,
-			Limit:        pageSize,
-			SelectFields: []string{"id", "img_id", "compile_kwd"},
-			Filter:       map[string]interface{}{"doc_id": documentID},
-		})
-		if err != nil {
+	if batchRemover, ok := storageImpl.(storage.BatchRemover); ok {
+		const batchSize = 1000
+		for start := 0; start < len(imageKeys); start += batchSize {
+			end := min(start+batchSize, len(imageKeys))
+			batchCtx, cancel := context.WithTimeout(ctx, cleanupBatchTimeout)
+			err := batchRemover.RemoveObjects(batchCtx, datasetID, imageKeys[start:end])
 			cancel()
-			return err
-		}
-		if result == nil || len(result.Chunks) == 0 {
-			cancel()
-			return nil
-		}
-		for _, chunk := range result.Chunks {
-			if strings.TrimSpace(documentStoreString(chunk["compile_kwd"])) != "" {
-				continue
-			}
-			imageKey, ok := chunkImageStorageKey(datasetID, chunk)
-			if !ok || !storageImpl.ObjExist(batchCtx, datasetID, imageKey) {
-				continue
-			}
-			if err := storageImpl.Remove(batchCtx, datasetID, imageKey); err != nil {
-				cancel()
+			if err != nil {
 				return err
 			}
 		}
-		cancel()
-		if int64(offset+len(result.Chunks)) >= result.Total {
-			return nil
-		}
+		return nil
 	}
+
+	batchCtx, cancel := context.WithTimeout(ctx, cleanupBatchTimeout)
+	defer cancel()
+
+	workers := min(16, len(imageKeys))
+	keyCh := make(chan string, len(imageKeys))
+	for _, key := range imageKeys {
+		keyCh <- key
+	}
+	close(keyCh)
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for key := range keyCh {
+				if batchCtx.Err() != nil {
+					return
+				}
+				if err := storageImpl.Remove(batchCtx, datasetID, key); err != nil {
+					errOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
 }
 
 func chunkImageStorageKey(defaultBucket string, chunk map[string]interface{}) (string, bool) {
-	imgID := firstStringField(chunk, "img_id")
-	if imgID != "" {
-		prefix := defaultBucket + "-"
-		if strings.HasPrefix(imgID, prefix) && len(imgID) > len(prefix) {
-			return strings.TrimPrefix(imgID, prefix), true
-		}
-		return imgID, true
-	}
-
-	chunkID := firstStringField(chunk, "id", "_id")
-	if chunkID == "" {
+	imgID := strings.TrimSpace(firstStringField(chunk, "img_id"))
+	if imgID == "" {
 		return "", false
 	}
-	return chunkID, true
+	prefix := defaultBucket + "-"
+	if strings.HasPrefix(imgID, prefix) && len(imgID) > len(prefix) {
+		return strings.TrimPrefix(imgID, prefix), true
+	}
+	return imgID, true
 }
 
 func firstStringField(m map[string]interface{}, keys ...string) string {

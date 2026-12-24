@@ -3,15 +3,24 @@ declare module '@/pages/user-setting/*' {
   export default Component;
 }
 declare module '@/components/theme-provider' {
-  export const ThemeProvider: import('react').ComponentType<import('react').PropsWithChildren<{ storageKey: string }>>;
-  export function useTheme(): { setTheme: (theme: 'light' | 'dark', persist?: boolean) => void };
+  export const ThemeProvider: import('react').ComponentType<
+    import('react').PropsWithChildren<{ storageKey: string }>
+  >;
+  export function useTheme(): {
+    setTheme: (theme: 'light' | 'dark', persist?: boolean) => void;
+  };
+  export function useIsDarkTheme(): boolean;
 }
 declare module '@/components/ui/tooltip' {
-  export const TooltipProvider: import('react').ComponentType<import('react').PropsWithChildren>;
+  export const TooltipProvider: import('react').ComponentType<
+    import('react').PropsWithChildren
+  >;
 }
 declare module '@/components/ui/button' {
   export const Button: import('react').ComponentType<
-    import('react').ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'outline' }
+    import('react').ButtonHTMLAttributes<HTMLButtonElement> & {
+      variant?: 'outline';
+    }
   >;
 }
 declare module '@/components/compilation-template-group' {
@@ -33,7 +42,9 @@ declare module '@/components/compilation-template-group' {
   }>;
 }
 declare module '@/components/card-container' {
-  export const CardContainer: import('react').ComponentType<import('react').PropsWithChildren>;
+  export const CardContainer: import('react').ComponentType<
+    import('react').PropsWithChildren
+  >;
 }
 declare module '@/components/home-card' {
   export const HomeCard: import('react').ComponentType<{
@@ -50,14 +61,22 @@ declare module '@/hooks/use-compilation-template-group-request' {
   export const CompilationTemplateGroupKeys: { all: () => readonly [string] };
   export function useCreateCompilationTemplateGroup(): {
     loading: boolean;
-    createGroup: (params: import('../../../web/src/interfaces/request/compilation-template').ICreateCompilationTemplateGroupRequestBody) =>
-      Promise<{ code: number; message?: string; data?: import('../../../web/src/interfaces/database/compilation-template').ICompilationTemplateGroup }>;
+    createGroup: (
+      params: import('../../../web/src/interfaces/request/compilation-template').ICreateCompilationTemplateGroupRequestBody,
+    ) => Promise<{
+      code: number;
+      message?: string;
+      data?: import('../../../web/src/interfaces/database/compilation-template').ICompilationTemplateGroup;
+    }>;
   };
 }
 declare module '@/components/originui/select-with-search' {
   type Option = { label: import('react').ReactNode; value: string };
   export type SelectWithSearchFlagProps = {
-    options?: ({ label: import('react').ReactNode; options: Option[] } | Option)[];
+    options?: (
+      | { label: import('react').ReactNode; options: Option[] }
+      | Option
+    )[];
     value?: string;
     placeholder?: string;
     disabled?: boolean;
@@ -69,7 +88,11 @@ declare module '@/components/originui/select-with-search' {
   export const SelectWithSearch: import('react').ComponentType<SelectWithSearchFlagProps>;
 }
 declare module '@/components/ui/sonner' {
-  export const Toaster: import('react').ComponentType<{ position: 'top-right'; expand?: boolean; closeButton?: boolean }>;
+  export const Toaster: import('react').ComponentType<{
+    position: 'top-right';
+    expand?: boolean;
+    closeButton?: boolean;
+  }>;
 }
 declare module '@/components/ui/toaster' {
   export const Toaster: import('react').ComponentType;
@@ -89,7 +112,11 @@ declare module '@legacy-auth' {
     getAuthorization: () => string;
     getUserInfoObject: () => unknown;
     setAuthorization: (value: string) => void;
-    saveLoginCredentials: (value: { authorization: string; token: string; userInfo: string }) => void;
+    saveLoginCredentials: (value: {
+      authorization: string;
+      token: string;
+      userInfo: string;
+    }) => void;
     removeAll: () => void;
   };
   const storage: CredentialStorage;
@@ -106,7 +133,10 @@ declare module '@/pages/dataset/setting' {
 }
 declare module '@/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk' {
   const Component: import('react').ComponentType<{
-    artifactPanel: import('react').ComponentType<{ onChangeKind: () => void; children: import('react').ReactNode }>;
+    artifactPanel: import('react').ComponentType<{
+      onChangeKind: () => void;
+      children: import('react').ReactNode;
+    }>;
     onFocusChange: (focused: boolean) => void;
   }>;
   export default Component;
@@ -129,10 +159,12 @@ declare module '@/pages/agent/context' {
   export const OwnerTenantIdContext: import('react').Context<string>;
 }
 declare module '@/pages/dataset/contexts/knowledge-base-context' {
-  export const KnowledgeBaseProvider: import('react').ComponentType<import('react').PropsWithChildren<{
-    knowledgeBase: { id: string; name: string; tenant_id?: string };
-    loading: boolean;
-  }>>;
+  export const KnowledgeBaseProvider: import('react').ComponentType<
+    import('react').PropsWithChildren<{
+      knowledgeBase: { id: string; name: string; tenant_id?: string };
+      loading: boolean;
+    }>
+  >;
 }
 declare module '@/pages/dataset/*' {
   const Component: import('react').ComponentType;
@@ -208,7 +240,9 @@ declare module '@/pages/next-search/share' {
   export default Component;
 }
 declare module '@/pages/next-search/ragflow-logo' {
-  export const RAGFlowLogo: import('react').ComponentType<{ showEmbedIcon?: boolean }>;
+  export const RAGFlowLogo: import('react').ComponentType<{
+    showEmbedIcon?: boolean;
+  }>;
 }
 
 declare module '@/pages/agents' {
@@ -252,39 +286,63 @@ declare module '@/pages/dataflow-result' {
 }
 
 declare module '@/hooks/use-user-setting-request' {
-  export function useFetchUserInfo(): { data: { id?: string; nickname?: string; email?: string } };
+  export function useFetchUserInfo(): {
+    data: { id?: string; nickname?: string; email?: string };
+  };
   export function useFetchTenantInfo(): { data: { tenant_id?: string } };
 }
 
 declare module '@/hooks/use-dataset-nav-request' {
-  export function useFetchDatasetNav(): { data?: { total: number } | null; loading: boolean };
+  export function useFetchDatasetNav(): {
+    data?: { total: number } | null;
+    loading: boolean;
+  };
 }
 
 declare module '@/hooks/use-knowledge-request' {
-  export function useFetchArtifactTopicList(): { topics: unknown[]; loading: boolean };
+  export function useFetchArtifactTopicList(): {
+    topics: unknown[];
+    loading: boolean;
+  };
   export function useFetchDatasetStructureGraph(kind: string): {
-    data?: { total_entities?: number; total_relations?: number; templates?: { entities?: unknown[]; relations?: unknown[] }[] } | null;
+    data?: {
+      total_entities?: number;
+      total_relations?: number;
+      templates?: { entities?: unknown[]; relations?: unknown[] }[];
+    } | null;
     loading: boolean;
   };
 }
 
 declare module '@/components/ragflow-avatar' {
   export const RAGFlowAvatar: import('react').ComponentType<
-    import('react').HTMLAttributes<HTMLSpanElement> & { name?: string; avatar?: string }
+    import('react').HTMLAttributes<HTMLSpanElement> & {
+      name?: string;
+      avatar?: string;
+    }
   >;
 }
 
 declare module '@/components/next-markdown-content' {
-  const MarkdownContent: import('react').ComponentType<{ content: string; loading: boolean }>;
+  const MarkdownContent: import('react').ComponentType<{
+    content: string;
+    loading: boolean;
+  }>;
   export default MarkdownContent;
 }
 
 declare module '@/hooks/route-hook' {
-  export function useGetKnowledgeSearchParams(): { knowledgeId: string; documentId: string };
+  export function useGetKnowledgeSearchParams(): {
+    knowledgeId: string;
+    documentId: string;
+  };
 }
 
 declare module '@/hooks/use-document-request' {
-  export function useFetchDocumentStructureGraphById(datasetId: string, documentId: string): {
+  export function useFetchDocumentStructureGraphById(
+    datasetId: string,
+    documentId: string,
+  ): {
     data: { templates: unknown[] } | null | undefined;
     loading: boolean;
     isPlaceholderData: boolean;
@@ -293,9 +351,31 @@ declare module '@/hooks/use-document-request' {
 
 declare module '@/components/create-button' {
   import type { ButtonHTMLAttributes, ComponentType } from 'react';
-  export const CreateButton: ComponentType<ButtonHTMLAttributes<HTMLButtonElement>>;
+  export const CreateButton: ComponentType<
+    ButtonHTMLAttributes<HTMLButtonElement>
+  >;
 }
 
 declare module '@/components/ui/input' {
-  export const Input: import('react').ComponentType<import('react').InputHTMLAttributes<HTMLInputElement>>;
+  export const Input: import('react').ComponentType<
+    import('react').InputHTMLAttributes<HTMLInputElement>
+  >;
+}
+
+declare module '@/hooks/use-llm-request' {
+  export function useFetchDefaultModels(): {
+    data: { model_id?: string; model_type: string; model_name: string; enable: boolean }[];
+    loading: boolean;
+  };
+}
+
+declare module '@/components/model-tree-select' {
+  export const ModelTreeSelect: import('react').ComponentType<{
+    modelTypes: string[];
+    value: string;
+    disabled?: boolean;
+    className?: string;
+    testId?: string;
+    onChange: (value: string) => void;
+  }>;
 }

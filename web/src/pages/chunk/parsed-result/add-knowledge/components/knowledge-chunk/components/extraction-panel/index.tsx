@@ -54,9 +54,11 @@ import { BatchPanel } from './batch';
 import {
   bar,
   control,
-  emptyField,
+  defaultFields,
   FieldList,
+  filledFields,
   matchesField,
+  padFields,
   validFields,
   type Field,
 } from './fields';
@@ -78,7 +80,7 @@ type Config = {
 };
 const initial: Config = {
   mode: 'fields',
-  fields: [emptyField()],
+  fields: defaultFields(),
   prompt: '',
   evidence: true,
   explain: false,
@@ -165,10 +167,12 @@ export default function ExtractionPanel({
             ...initial,
             ...(saved.config ?? {}),
           };
-          set(savedCfg);
+          set({ ...savedCfg, fields: padFields(savedCfg.fields) });
           setTemplate(saved.template_id ?? '');
           setTemplateDirty(false);
-          setSchema(savedCfg.mode === 'fields' ? savedCfg.fields : []);
+          setSchema(
+            savedCfg.mode === 'fields' ? filledFields(savedCfg.fields) : [],
+          );
           if (saved.result) {
             setResult(saved.result);
             setReview(saved.review_status || '待校对');
@@ -218,13 +222,14 @@ export default function ExtractionPanel({
 
   const current = templates.find((t) => t.id === template);
   const fields = cfg.mode === 'fields';
+  const filled = filledFields(cfg.fields);
   const body = {
     ...cfg,
-    fields: fields ? cfg.fields : undefined,
+    fields: fields ? filled : undefined,
     prompt: fields ? undefined : cfg.prompt,
     template_id: template || undefined,
   };
-  const valid = fields ? validFields(cfg.fields) : !!cfg.prompt.trim();
+  const valid = fields ? validFields(filled) : !!cfg.prompt.trim();
   const apiCode =
     'fetch(' +
     JSON.stringify(api.documentExtract(id)) +
@@ -256,10 +261,11 @@ export default function ExtractionPanel({
     const saved = templates.find((t) => t.id === value);
     setTemplate(saved?.id ?? '');
     setTemplateDirty(false);
-    set({
+    const next: Config = {
       ...initial,
       ...(saved?.config ?? local[value.slice(6)] ?? {}),
-    });
+    };
+    set({ ...next, fields: padFields(next.fields) });
     setShow(false);
     onSource(undefined);
     fail('');
@@ -358,7 +364,7 @@ export default function ExtractionPanel({
         return;
       }
       const output: Result = data.data;
-      setSchema(fields ? cfg.fields : []);
+      setSchema(fields ? filled : []);
       setResult(output);
       setReview('待校对');
       setActiveFieldName('');

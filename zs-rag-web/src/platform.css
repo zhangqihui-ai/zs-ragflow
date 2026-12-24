@@ -1,0 +1,76 @@
+.enterprise-gate {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px;
+}
+.enterprise-gate > section {
+  max-width: 460px;
+  padding: 32px;
+  display: grid;
+  gap: 16px;
+  line-height: 1.65;
+}
+.enterprise-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.enterprise-actions h2 {
+  margin-right: auto;
+}
+.enterprise-actions input {
+  width: 210px;
+  max-width: 100%;
+}
+.enterprise-admin {
+  min-width: 0;
+  overflow: auto;
+}
+.enterprise-grid {
+  margin-top: 16px;
+  overflow: auto;
+}
+.enterprise-grid table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.enterprise-grid :is(th, td) {
+  text-align: left;
+  padding: 12px 16px;
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+.enterprise-grid th,
+.management-banner {
+  background: var(--surface);
+  font-weight: 500;
+}
+.enterprise-grid td,
+.management-banner {
+  border-top: 1px solid var(--border);
+}
+.enterprise-grid td:last-child {
+  text-align: right;
+  min-width: 148px;
+}
+.enterprise-grid small {
+  display: block;
+  margin-top: 4px;
+  opacity: 0.72;
+}
+.management-banner {
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.management-banner span:first-of-type {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.management-banner button {
+  margin-left: auto;
+}

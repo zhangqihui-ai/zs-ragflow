@@ -245,7 +245,7 @@ func buildVastbaseMetaDSN(cfg config.VastbaseMetaConfig) string {
 // for InitDB and the dialect shape tests.
 func autoMigrateModels() []interface{} {
 	dataModels := []interface{}{
-		&entity.User{},
+		&entity.User{}, &entity.ManagementAccess{}, &entity.PlatformEvent{},
 		&entity.Tenant{},
 		&entity.WorkspaceDepartment{},
 		&entity.WorkspaceDepartmentMember{},

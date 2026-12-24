@@ -18,6 +18,7 @@ package knowledge_compile
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"ragflow/internal/common"
 	"ragflow/internal/engine/types"
@@ -56,6 +57,9 @@ type fakeEngine struct {
 	// deleteCount is the number returned by DeleteChunks.
 	deleteCount    int64
 	insertedChunks []map[string]interface{}
+	updateMu       sync.Mutex
+	updateConds    []map[string]interface{}
+	updateValues   []map[string]interface{}
 }
 
 func (f *fakeEngine) Search(_ context.Context, req *types.SearchRequest) (*types.SearchResult, error) {
@@ -159,7 +163,11 @@ func (f *fakeEngine) InsertChunks(_ context.Context, chunks []map[string]interfa
 	f.insertedChunks = append(f.insertedChunks, chunks...)
 	return nil, nil
 }
-func (f *fakeEngine) UpdateChunks(context.Context, map[string]interface{}, map[string]interface{}, string, string) error {
+func (f *fakeEngine) UpdateChunks(_ context.Context, condition map[string]interface{}, newValue map[string]interface{}, _, _ string) error {
+	f.updateMu.Lock()
+	f.updateConds = append(f.updateConds, condition)
+	f.updateValues = append(f.updateValues, newValue)
+	f.updateMu.Unlock()
 	return nil
 }
 func (f *fakeEngine) GetChunk(context.Context, string, string, []string) (interface{}, error) {

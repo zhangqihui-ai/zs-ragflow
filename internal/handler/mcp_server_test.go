@@ -80,7 +80,7 @@ func TestStandaloneMCPIdentityAndRevocation(t *testing.T) {
 				if revoked {
 					return nil, common.CodeUnauthorized, errors.New("revoked")
 				}
-				return &service.AuthIdentity{User: &entity.User{ID: key}}, common.CodeSuccess, nil
+				return &service.AuthIdentity{User: &entity.User{ID: key}, TenantID: "org"}, common.CodeSuccess, nil
 			}}}
 			h, err := (&MCPServerHandler{}).NewStandalone(t.Context(), auth, config.MCPConfig{LaunchMode: mode, HostAPIKey: "configured-key", SSE: true, StreamableHTTP: true, JSONResponse: true})
 			if err != nil {
@@ -151,7 +151,7 @@ func TestResolveMCPUserAcceptsWorkspaceAPIKey(t *testing.T) {
 		return &service.AuthIdentity{User: user, TenantID: "workspace"}, common.CodeSuccess, nil
 	}}}
 	got, err := auth.ResolveMCPUser(t.Context(), "Bearer workspace-key")
-	if err != nil || got != user {
+	if err != nil || got == nil || got.User != user || got.TenantID != "workspace" {
 		t.Fatalf("workspace API key: user=%v err=%v", got, err)
 	}
 }

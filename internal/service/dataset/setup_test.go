@@ -31,7 +31,7 @@ func setupServiceTestDB(t *testing.T) *gorm.DB {
 		_ = sqlDB.Close()
 	})
 	models := []interface{}{
-		&entity.Document{},
+		&entity.ResourceGrant{}, &entity.WorkspaceDepartment{}, &entity.WorkspaceDepartmentMember{}, &entity.Document{},
 		&entity.Knowledgebase{},
 		&entity.Task{},
 		&entity.IngestionTask{},

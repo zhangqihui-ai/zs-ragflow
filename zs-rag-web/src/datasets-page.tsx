@@ -4,7 +4,6 @@ import datasetIcon from "../../web/src/assets/svg/home-icon/datasets-bri.svg";
 import datasetIconDark from "../../web/src/assets/svg/home-icon/datasets.svg";
 import { accountName, type AccountProfile } from "./account-avatar";
 import { DatasetDialog, type DatasetAction, type ParserCatalog } from "./dataset-dialog";
-import { ResourceAclDialog } from "./resource-acl-dialog";
 import {
   builtinParsers,
   listDatasets,
@@ -246,7 +245,7 @@ export function DatasetsPage({
   const username = accountName(profile ?? undefined);
   const personalTitle = view === "cards" && userID && !isEmpty ? `${username} 个人知识库` : "";
   const isPersonalDataset = (dataset: DatasetRow) =>
-    dataset.created_by === userID && dataset.permission !== "team";
+    dataset.permission !== "team" && dataset.permission !== "department";
   const groups =
     view === "cards" && userID && displayed
       ? [
@@ -256,9 +255,14 @@ export function DatasetsPage({
             rows: displayed.rows.filter(isPersonalDataset),
           },
           {
+            key: "department",
+            title: "部门共享知识库",
+            rows: displayed.rows.filter((d) => d.permission === "department"),
+          },
+          {
             key: "team",
-            title: workspaceName ? `${workspaceName}知识库` : "团队知识库",
-            rows: displayed.rows.filter((dataset) => !isPersonalDataset(dataset)),
+            title: (workspaceName || "") + " 企业知识库",
+            rows: displayed.rows.filter((d) => d.permission === "team"),
           },
         ]
       : null;
@@ -403,8 +407,8 @@ export function DatasetsPage({
           groups ? (
             groups.map(({ key, title, rows }) => (
               <section className="dataset-group" key={key} aria-labelledby={`dataset-group-${key}`}>
-                {key === "team" && (
-                  <h2 id="dataset-group-team" title={title}>
+                {key !== "personal" && (
+                  <h2 id={"dataset-group-" + key} title={title}>
                     {title}
                   </h2>
                 )}
@@ -498,15 +502,7 @@ export function DatasetsPage({
           )}
         </footer>
       )}
-      {!readOnly && action && action.kind === "permissions" && (
-        <ResourceAclDialog
-          resourceKind="dataset"
-          resourceId={action.dataset.id}
-          resourceName={action.dataset.name}
-          onClose={close}
-        />
-      )}
-      {!readOnly && action && action.kind !== "permissions" && (
+      {!readOnly && action && (
         <DatasetDialog
           action={action}
           catalog={catalog}

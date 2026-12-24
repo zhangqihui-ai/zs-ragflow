@@ -159,6 +159,7 @@ func (c *KnowledgeCompilerComponent) Invoke(ctx context.Context, db *gorm.DB, in
 		specParam.TemplateID = spec.ID
 		specParam.TemplateConfig = spec.Config
 		overlayTemplateConfig(&specParam, spec.Config)
+		specParam.LLMID = schema.ModelRef(specParam.LLMID)
 
 		deps, err := common.ResolveDeps(ctx, tenantID, specParam.LLMID, specParam.EmbeddingModel)
 		if err != nil {
@@ -179,6 +180,11 @@ func (c *KnowledgeCompilerComponent) Invoke(ctx context.Context, db *gorm.DB, in
 		// (a template with an empty config would then run with the wrong parser
 		// behavior). Copy the map (and preserve an empty map when nil).
 		specIn := in
+		if param.LLMID == schema.DefaultModel {
+			// Keep requests and cache keys tied to the model resolved for this run.
+			specParam.LLMID = deps.ResolvedChatID
+			specIn.LLMID = deps.ResolvedChatID
+		}
 		specIn.VariantSpecific = make(map[string]any, len(in.VariantSpecific)+1)
 		for k, v := range in.VariantSpecific {
 			specIn.VariantSpecific[k] = v

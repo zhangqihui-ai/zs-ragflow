@@ -39,7 +39,7 @@ func TestExtractionPersistence(t *testing.T) {
 	ctx := documentTestContext(t.Context())
 	stranger := documentTestActorContext(ctx, "user-2", "tenant-1")
 	store := ExtractionStore{DB: db}
-	cfg := ExtractionRequest{Mode: "prompt", Prompt: "抽取编号", Evidence: true}
+	cfg := ExtractionRequest{Mode: "prompt", Prompt: "抽取编号", Evidence: true, ModelID: "chat-model"}
 	tpl, err := store.SaveTemplate(ctx, "合同", cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +73,10 @@ func TestExtractionPersistence(t *testing.T) {
 	batch, err := store.CreateBatch(ctx, "kb", []string{"a", "b"}, cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var queued ExtractionRequest
+	if err := json.Unmarshal(batch.Config, &queued); err != nil || queued.ModelID != cfg.ModelID {
+		t.Fatalf("batch lost selected model: %q, %v", queued.ModelID, err)
 	}
 	if err = store.DeleteTemplate(ctx, tpl.ID); err != nil {
 		t.Fatal(err)
@@ -294,5 +298,153 @@ func TestExtractionWorkerCountEnv(t *testing.T) {
 	}
 	if got := extractionWorkerCount(2); got != 2 {
 		t.Fatalf("explicit override: got %d, want 2", got)
+	}
+}
+
+func TestExtractionLeaseHeartbeat(t *testing.T) {
+	db := setupConcurrentServiceTestDB(t)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err = db.AutoMigrate(&entity.ExtractionItem{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	item := entity.ExtractionItem{ID: "job", Status: "running", Lease: time.Now().Add(20 * time.Second).Unix()}
+	if err = db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	store := ExtractionStore{DB: db, heartbeatInterval: 100 * time.Millisecond}
+	initial := item.Lease
+	store.runItem = func(ctx context.Context, _ *entity.ExtractionItem) (*ExtractionResult, error) {
+		var current entity.ExtractionItem
+		for current.Lease <= initial {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(20 * time.Millisecond):
+			}
+			if err := db.Take(&current, "id = ?", "job").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if picked, err := store.claim(ctx, time.Unix(initial+1, 0)); err != nil || picked != nil {
+			t.Fatalf("renewed item reclaimed: %v %v", picked, err)
+		}
+		if token, err := store.renewLease(ctx, item.ID, initial, time.Now()); err != nil || token != 0 {
+			t.Fatalf("stale renewal: %d %v", token, err)
+		}
+		return &ExtractionResult{Model: "test"}, nil
+	}
+	store.processItem(ctx, nil, &item)
+	var got entity.ExtractionItem
+	if err := db.Take(&got, "id = ?", "job").Error; err != nil || got.Status != "done" || got.Lease <= initial {
+		t.Fatalf("lost completion: %#v %v", got, err)
+	}
+}
+
+func TestExtractionReviewRevisionAndSnapshot(t *testing.T) {
+	db := setupServiceTestDB(t)
+	if err := db.AutoMigrate(&entity.DocumentExtraction{}); err != nil {
+		t.Fatal(err)
+	}
+	store := ExtractionStore{DB: db}
+	ctx := documentTestContext(t.Context())
+	cfg := ExtractionRequest{Mode: "prompt", Prompt: "原始配置"}
+	result := ExtractionResult{Fields: []extractedValue{{Name: "title", Value: "A", Quote: "原始证据"}}}
+	initial, err := store.SaveDocumentExtraction(ctx, "doc", "kb", "tpl", "待校对", cfg, &result)
+	if err != nil || result.Revision == "" {
+		t.Fatal(err)
+	}
+	result.Fields[0].Value = "B"
+	result.Fields[0].Quote = ""
+	saved, err := store.saveReview(ctx, "doc", "已确认", result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.saveReview(ctx, "doc", "待校对", result); err == nil {
+		t.Fatal("accepted stale write")
+	}
+	loaded, err := store.GetDocumentExtraction(ctx, "doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got ExtractionResult
+	if json.Unmarshal(loaded.Result, &got) != nil || got.Revision == result.Revision || got.Fields[0].Quote != "原始证据" || got.Fields[0].Value != "B" || !got.Fields[0].Edited || loaded.ReviewStatus != "已确认" || loaded.TemplateID != "tpl" || string(loaded.Config) != string(initial.Config) || string(loaded.Result) != string(saved.Result) {
+		t.Fatalf("snapshot corrupted: %#v %#v", loaded, got)
+	}
+	if _, err = store.SaveDocumentExtraction(ctx, "doc", "kb", "tpl", "待校对", cfg, &result); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.saveReview(ctx, "doc", "已拒绝", got); err == nil {
+		t.Fatal("stale tab overwrote rerun")
+	}
+}
+
+func TestExtractionHeartbeatStopsAfterLoss(t *testing.T) {
+	db := setupConcurrentServiceTestDB(t)
+	if err := db.AutoMigrate(&entity.ExtractionItem{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	item := entity.ExtractionItem{ID: "lost", Status: "running", Lease: time.Now().Add(time.Minute).Unix()}
+	successor := item
+	successor.Lease = time.Now().Add(extractionLease).Unix()
+	if err := db.Create(&successor).Error; err != nil {
+		t.Fatal(err)
+	}
+	store := ExtractionStore{DB: db, heartbeatInterval: 100 * time.Millisecond}
+	store.runItem = func(work context.Context, _ *entity.ExtractionItem) (*ExtractionResult, error) {
+		<-work.Done()
+		if ctx.Err() != nil {
+			t.Fatal("worker did not stop when its lease was lost")
+		}
+		return nil, work.Err()
+	}
+	store.processItem(ctx, nil, &item)
+	var current entity.ExtractionItem
+	if err := db.Take(&current, "id = ?", item.ID).Error; err != nil || current.Status != "running" || current.Lease != successor.Lease {
+		t.Fatalf("successor changed: %#v %v", current, err)
+	}
+}
+
+func TestExtractionReviewUnversionedAndWriteFailure(t *testing.T) {
+	db := setupServiceTestDB(t)
+	if err := db.AutoMigrate(&entity.DocumentExtraction{}); err != nil {
+		t.Fatal(err)
+	}
+	store := ExtractionStore{DB: db}
+	ctx := documentTestContext(t.Context())
+	row := entity.DocumentExtraction{ID: "first", DocID: "doc", UserID: "user-1", ReviewStatus: "待校对", Config: json.RawMessage(`{"mode":"prompt","prompt":"编号"}`), Result: json.RawMessage(`{"fields":[{"name":"编号","value":"A"}]}`)}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := ExtractionResult{Fields: []extractedValue{{Name: "编号", Value: "B"}}}
+	saved, err := store.saveReview(ctx, "doc", "待校对", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.saveReview(ctx, "doc", "已确认", input); err == nil {
+		t.Fatal("second unversioned write succeeded")
+	}
+	if json.Unmarshal(saved.Result, &input) != nil || input.Revision == "" {
+		t.Fatal("missing revision")
+	}
+	if err = db.Exec("CREATE TRIGGER fail_review BEFORE UPDATE ON document_extraction BEGIN SELECT RAISE(ABORT, 'write failed'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.saveReview(ctx, "doc", "已确认", input); err == nil {
+		t.Fatal("reported success after storage error")
+	}
+	loaded, err := store.GetDocumentExtraction(ctx, "doc")
+	if err != nil || loaded.ReviewStatus != "待校对" || string(loaded.Result) != string(saved.Result) {
+		t.Fatalf("failed review changed persisted data: %#v %v", loaded, err)
+	}
+	if _, err = store.SaveDocumentExtraction(ctx, "doc", "kb", "", "待校对", ExtractionRequest{Mode: "prompt", Prompt: "编号"}, &input); err == nil {
+		t.Fatal("ignored initial result storage error")
 	}
 }

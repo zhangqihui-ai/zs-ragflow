@@ -81,38 +81,42 @@ func (s *DocumentService) documentKnowledgeCompileTypes(ctx context.Context, ten
 			break
 		}
 		for _, row := range result.Chunks {
-			if types.IsNavigationRow(row) {
-				continue
-			}
-			kind := types.CompilationKind(row)
-			variant, variantErr := kccommon.KindToVariant(kind)
-			if variantErr != nil {
-				variant, variantErr = knowledge_compile.KwdToVariant(strings.TrimSpace(documentStoreString(row["compile_kwd"])))
-			}
-			if variantErr == nil {
-				seenVariants[string(variant)] = struct{}{}
-				taskType, taskTypeErr := kccommon.KindToTaskType(kind)
-				if taskTypeErr != nil {
-					taskType = kccommon.VariantToTaskType(variant)
-				}
-				if taskType != "" {
-					seenTaskTypes[taskType] = struct{}{}
-				}
-			}
+			collectKnowledgeCompileTypes(row, seenVariants, seenTaskTypes)
 		}
 		if int64(offset+len(result.Chunks)) >= result.Total {
 			break
 		}
 	}
-	variants := make([]string, 0, len(seenVariants))
-	for variant := range seenVariants {
-		variants = append(variants, variant)
+	return sortedMapKeys(seenVariants), sortedMapKeys(seenTaskTypes), nil
+}
+
+func collectKnowledgeCompileTypes(row map[string]any, seenVariants, seenTaskTypes map[string]struct{}) {
+	if types.IsNavigationRow(row) {
+		return
 	}
-	sort.Strings(variants)
-	taskTypes := make([]string, 0, len(seenTaskTypes))
-	for taskType := range seenTaskTypes {
-		taskTypes = append(taskTypes, taskType)
+	kind := types.CompilationKind(row)
+	variant, variantErr := kccommon.KindToVariant(kind)
+	if variantErr != nil {
+		variant, variantErr = knowledge_compile.KwdToVariant(strings.TrimSpace(documentStoreString(row["compile_kwd"])))
 	}
-	sort.Strings(taskTypes)
-	return variants, taskTypes, nil
+	if variantErr != nil {
+		return
+	}
+	seenVariants[string(variant)] = struct{}{}
+	taskType, taskTypeErr := kccommon.KindToTaskType(kind)
+	if taskTypeErr != nil {
+		taskType = kccommon.VariantToTaskType(variant)
+	}
+	if taskType != "" {
+		seenTaskTypes[taskType] = struct{}{}
+	}
+}
+
+func sortedMapKeys(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

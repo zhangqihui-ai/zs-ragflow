@@ -1,3 +1,5 @@
+import { extractionWorkspace } from './extraction-plugin';
+import { pipelineModels } from './pipeline-model-plugin';
 import react from '@vitejs/plugin-react';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -17,7 +19,8 @@ function settingsRoutes(): Plugin {
       if (id !== file) return;
       const start = source.indexOf('export enum Routes {');
       const end = source.indexOf('\n}', start);
-      if (start < 0 || end < 0) throw new Error('Could not load original route constants');
+      if (start < 0 || end < 0)
+        throw new Error('Could not load original route constants');
       // The settings components need route names, while their router is provided by the settings entry.
       return source.slice(start, end + 2);
     },
@@ -25,29 +28,57 @@ function settingsRoutes(): Plugin {
 }
 
 function workspaceLoading(): Plugin {
-  const artifactLoading = resolve(original, 'src/pages/dataset/compilation/loading-card.tsx');
-  const wikiDetail = resolve(original, 'src/pages/dataset/compilation/wiki-detail-editor-panel.tsx');
-  const documentTable = resolve(original, 'src/pages/dataset/dataset/dataset-table.tsx');
-  const chunkRepresentation = resolve(original, 'src/pages/chunk/representation/index.tsx');
+  const artifactLoading = resolve(
+    original,
+    'src/pages/dataset/compilation/loading-card.tsx',
+  );
+  const wikiDetail = resolve(
+    original,
+    'src/pages/dataset/compilation/wiki-detail-editor-panel.tsx',
+  );
+  const documentTable = resolve(
+    original,
+    'src/pages/dataset/dataset/dataset-table.tsx',
+  );
+  const chunkRepresentation = resolve(
+    original,
+    'src/pages/chunk/representation/index.tsx',
+  );
   return {
     name: 'workspace-loading',
     enforce: 'pre',
     transform(source, id) {
-      if (id === artifactLoading) return 'export function CompilationLoadingCard() { return null; }';
+      if (id === artifactLoading)
+        return 'export function CompilationLoadingCard() { return null; }';
       if (id === wikiDetail) {
         return source
           .replace("import { Spin } from '@/components/ui/spin';\n", '')
-          .replace(/\{loading && !displayedContent \? \([\s\S]*?\) : \(/, '{loading && !displayedContent ? null : (');
+          .replace(
+            /\{loading && !displayedContent \? \([\s\S]*?\) : \(/,
+            '{loading && !displayedContent ? null : (',
+          );
       }
       if (id === documentTable) {
         return source
-          .replace('  documents,\n  pagination,', '  documents,\n  loading,\n  pagination,')
-          .replace(') : (\n            <TableRow>', ') : !loading && (\n            <TableRow>');
+          .replace(
+            '  documents,\n  pagination,',
+            '  documents,\n  loading,\n  pagination,',
+          )
+          .replace(
+            ') : (\n            <TableRow>',
+            ') : !loading && (\n            <TableRow>',
+          );
       }
       if (id === chunkRepresentation) {
         return source
-          .replace("import { SkeletonCard } from '@/components/skeleton-card';\n", '')
-          .replace('      {loading && !data && <SkeletonCard className="mt-6" />}\n', '');
+          .replace(
+            "import { SkeletonCard } from '@/components/skeleton-card';\n",
+            '',
+          )
+          .replace(
+            '      {loading && !data && <SkeletonCard className="mt-6" />}\n',
+            '',
+          );
       }
     },
   };
@@ -60,46 +91,87 @@ function datasetLanguageDefaults(): Plugin {
     name: 'dataset-language-defaults',
     enforce: 'pre',
     transform(source, id) {
-      if (id === resolve(setting, 'index.tsx')) return source.replace("language: 'English'", "language: 'Chinese'");
+      if (id === resolve(setting, 'index.tsx'))
+        return source.replace("language: 'English'", "language: 'Chinese'");
       if (id === resolve(setting, 'hooks.ts')) {
-        return source.replace("        'language',\n", '')
-          .replace('      embedding_model: knowledgeDetails.embedding_model,',
-            "      language: knowledgeDetails.language?.trim() || 'Chinese',\n      embedding_model: knowledgeDetails.embedding_model,");
+        return source
+          .replace("        'language',\n", '')
+          .replace(
+            '      embedding_model: knowledgeDetails.embedding_model,',
+            "      language: knowledgeDetails.language?.trim() || 'Chinese',\n      embedding_model: knowledgeDetails.embedding_model,",
+          );
       }
       if (id === resolve(setting, 'general-form.tsx')) {
-        return source.replace('label: x,', "label: x === 'Chinese' ? '中文' : x,");
+        return source.replace(
+          'label: x,',
+          "label: x === 'Chinese' ? '中文' : x,",
+        );
       }
       if (id === resolve(setting, 'parser-config.ts')) {
-        return source.replace("import { Languages } from '@/components/cross-language-form-field';\n", '')
+        return source
+          .replace(
+            "import { Languages } from '@/components/cross-language-form-field';\n",
+            '',
+          )
           .replace('next.lang = Languages[0];', "next.lang = 'Chinese';");
       }
       if (id === resolve(parser, 'use-set-initial-language.ts')) {
-        return "import { useMatch } from 'react-router';\n" + source
-          .replace('  const form = useFormContext();',
-            "  const form = useFormContext();\n  const defaultLanguage = useMatch('/dataset/configuration/:id') ? 'Chinese' : Languages[0];")
-          .replace('prefix), Languages[0],', 'prefix), defaultLanguage,')
-          .replace('[form, lang, languageShown, prefix]', '[form, lang, languageShown, prefix, defaultLanguage]');
+        return (
+          "import { useMatch } from 'react-router';\n" +
+          source
+            .replace(
+              '  const form = useFormContext();',
+              "  const form = useFormContext();\n  const defaultLanguage = useMatch('/dataset/configuration/:id') ? 'Chinese' : Languages[0];",
+            )
+            .replace('prefix), Languages[0],', 'prefix), defaultLanguage,')
+            .replace(
+              '[form, lang, languageShown, prefix]',
+              '[form, lang, languageShown, prefix, defaultLanguage]',
+            )
+        );
       }
       if (id === resolve(parser, 'common-form-fields.tsx')) {
-        return "import { useMatch } from 'react-router';\n" + source
-          .replace('  const crossLanguageOptions = useCrossLanguageOptions();',
-            "  const crossLanguageOptions = useCrossLanguageOptions();\n  const inDatasetSettings = useMatch('/dataset/configuration/:id');")
-          .replace('options={crossLanguageOptions}',
-            "options={inDatasetSettings ? crossLanguageOptions.map((option) => option.value === 'Chinese' ? { ...option, label: '中文' } : option) : crossLanguageOptions}");
+        return (
+          "import { useMatch } from 'react-router';\n" +
+          source
+            .replace(
+              '  const crossLanguageOptions = useCrossLanguageOptions();',
+              "  const crossLanguageOptions = useCrossLanguageOptions();\n  const inDatasetSettings = useMatch('/dataset/configuration/:id');",
+            )
+            .replace(
+              'options={crossLanguageOptions}',
+              "options={inDatasetSettings ? crossLanguageOptions.map((option) => option.value === 'Chinese' ? { ...option, label: '中文' } : option) : crossLanguageOptions}",
+            )
+        );
       }
     },
   };
 }
 
 function chatAssistantAvatar(): Plugin {
-  const singleChat = resolve(original, 'src/pages/next-chats/chat/chat-box/single-chat-box.tsx');
-  const multipleChat = resolve(original, 'src/pages/next-chats/chat/chat-box/next-multiple-chat-box.tsx');
+  const singleChat = resolve(
+    original,
+    'src/pages/next-chats/chat/chat-box/single-chat-box.tsx',
+  );
+  const multipleChat = resolve(
+    original,
+    'src/pages/next-chats/chat/chat-box/next-multiple-chat-box.tsx',
+  );
   const sharedChat = resolve(original, 'src/pages/next-chats/share/index.tsx');
-  const messageItem = resolve(original, 'src/components/message-item/index.tsx');
+  const messageItem = resolve(
+    original,
+    'src/components/message-item/index.tsx',
+  );
   const accountAvatar = resolve(root, 'src/account-avatar.tsx');
-  const profileHook = resolve(original, 'src/pages/user-setting/profile/hooks/use-profile.ts');
+  const profileHook = resolve(
+    original,
+    'src/pages/user-setting/profile/hooks/use-profile.ts',
+  );
   const workflowChat = resolve(original, 'src/pages/agent/chat/box.tsx');
-  const workflowMessageItem = resolve(original, 'src/components/next-message-item/index.tsx');
+  const workflowMessageItem = resolve(
+    original,
+    'src/components/next-message-item/index.tsx',
+  );
   const avatarPath = '/zs-assistant-avatar.png';
   const assistantAvatar = `avatarDialog="${avatarPath}"`;
   const brandedAvatar = `) : avatarDialog === '${avatarPath}' ? (
@@ -113,26 +185,46 @@ function chatAssistantAvatar(): Plugin {
     enforce: 'pre',
     transform(source, id) {
       if (id === messageItem) {
-        return `import { AccountAvatar, type AccountProfile } from ${JSON.stringify(accountAvatar)};\n`
-          + source
-            .replace('  nickname?: string;', '  nickname?: string;\n  accountProfile?: AccountProfile;')
+        return (
+          `import { AccountAvatar, type AccountProfile } from ${JSON.stringify(accountAvatar)};\n` +
+          source
+            .replace(
+              '  nickname?: string;',
+              '  nickname?: string;\n  accountProfile?: AccountProfile;',
+            )
             .replace('  nickname,', '  nickname,\n  accountProfile,')
-            .replace('item.role === MessageType.User ? (\n              <RAGFlowAvatar', 'item.role === MessageType.User ? accountProfile ? (\n              <AccountAvatar profile={accountProfile.id ? accountProfile : undefined} inMessage />\n            ) : (\n              <RAGFlowAvatar')
-            .replace(') : avatarDialog ? (', `${brandedAvatar} avatarDialog ? (`);
+            .replace(
+              'item.role === MessageType.User ? (\n              <RAGFlowAvatar',
+              'item.role === MessageType.User ? accountProfile ? (\n              <AccountAvatar profile={accountProfile.id ? accountProfile : undefined} inMessage />\n            ) : (\n              <RAGFlowAvatar',
+            )
+            .replace(
+              ') : avatarDialog ? (',
+              `${brandedAvatar} avatarDialog ? (`,
+            )
+        );
       }
       if (id === profileHook) {
-        return source.replace('    saveSetting({ avatar });', `    void saveSetting({ avatar }).then((code) => {
+        return source.replace(
+          '    saveSetting({ avatar });',
+          `    void saveSetting({ avatar }).then((code) => {
       if (code === 0) {
         window.parent.postMessage({ type: 'zs-account-profile-updated' }, location.origin);
       }
-    }).catch(() => {});`);
+    }).catch(() => {});`,
+        );
       }
       if (id === workflowMessageItem) {
-        return source.replace(') : avatarDialog || agentName ? (', `${brandedAvatar} avatarDialog || agentName ? (`);
+        return source.replace(
+          ') : avatarDialog || agentName ? (',
+          `${brandedAvatar} avatarDialog || agentName ? (`,
+        );
       }
       if (id === workflowChat) {
         return source
-          .replace('const { data: canvasInfo, refetch } = useFetchAgent();', 'const { refetch } = useFetchAgent();')
+          .replace(
+            'const { data: canvasInfo, refetch } = useFetchAgent();',
+            'const { refetch } = useFetchAgent();',
+          )
           .replace('avatarDialog={canvasInfo.avatar}', assistantAvatar);
       }
       if (id === sharedChat) {
@@ -145,9 +237,17 @@ function chatAssistantAvatar(): Plugin {
           .replace('nickname={userInfo.nickname}', 'accountProfile={userInfo}')
           .replace(/^\s*avatar=\{userInfo.avatar\}\n/m, '\n')
           .replace('avatarDialog={currentDialog.icon}', assistantAvatar);
-        return id === multipleChat ? updated : updated
-          .replace('useFetchChat, useGetChatSearchParams', 'useGetChatSearchParams')
-          .replace('  const { data: currentDialog } = useFetchChat();\n', '');
+        return id === multipleChat
+          ? updated
+          : updated
+              .replace(
+                'useFetchChat, useGetChatSearchParams',
+                'useGetChatSearchParams',
+              )
+              .replace(
+                '  const { data: currentDialog } = useFetchChat();\n',
+                '',
+              );
       }
     },
   };
@@ -156,26 +256,65 @@ function chatAssistantAvatar(): Plugin {
 function compilationWorkspace(): Plugin {
   const file = resolve(original, 'src/hooks/use-agent-request.ts');
   const agents = resolve(original, 'src/pages/agents/index.tsx');
-  const compilationCard = resolve(original, 'src/pages/agents/compilation-template-card.tsx');
-  const compilationAppearance = resolve(root, 'src/settings/compilation-appearance.tsx');
+  const compilationCard = resolve(
+    original,
+    'src/pages/agents/compilation-template-card.tsx',
+  );
+  const compilationAppearance = resolve(
+    root,
+    'src/settings/compilation-appearance.tsx',
+  );
   const agentCard = resolve(original, 'src/pages/agents/agent-card.tsx');
   const homeCard = resolve(original, 'src/components/home-card.tsx');
-  const builtinPipelineCard = resolve(original, 'src/pages/agents/builtin-pipeline-card.tsx');
-  const builtinCompilationSection = resolve(root, 'src/settings/builtin-compilation-section.tsx');
-  const compilationFormField = resolve(original, 'src/components/compilation-template-form-field.tsx');
-  const pipelineCompilationForm = resolve(original, 'src/pages/agent/form/compilation-form/index.tsx');
-  const pipelineCompilationSelect = resolve(root, 'src/settings/pipeline-compilation-select.tsx');
+  const builtinPipelineCard = resolve(
+    original,
+    'src/pages/agents/builtin-pipeline-card.tsx',
+  );
+  const builtinCompilationSection = resolve(
+    root,
+    'src/settings/builtin-compilation-section.tsx',
+  );
+  const compilationFormField = resolve(
+    original,
+    'src/components/compilation-template-form-field.tsx',
+  );
+  const pipelineCompilationForm = resolve(
+    original,
+    'src/pages/agent/form/compilation-form/index.tsx',
+  );
+  const pipelineCompilationSelect = resolve(
+    root,
+    'src/settings/pipeline-compilation-select.tsx',
+  );
   const chats = resolve(original, 'src/pages/next-chats/index.tsx');
   const chatGroups = resolve(root, 'src/settings/chat-groups.tsx');
   const searches = resolve(original, 'src/pages/next-searches/index.tsx');
   const searchRequests = resolve(original, 'src/pages/next-searches/hooks.ts');
   const filter = resolve(root, 'src/settings/compilation-filter.tsx');
-  const pipelineFilter = resolve(root, 'src/settings/pipeline-owner-filter.tsx');
-  const editor = resolve(original, 'src/pages/user-setting/compilation-templates/edit-next/index.tsx');
-  const groupEditor = resolve(original, 'src/components/compilation-template-group/index.tsx');
-  const groupEditorHook = resolve(original, 'src/components/compilation-template-group/hooks/use-edit-next-compilation-template-group.ts');
-  const templateConfiguration = resolve(original, 'src/components/compilation-template-group/components/template-configuration.tsx');
-  const artifacts = resolve(original, 'src/pages/dataset/compilation/index.tsx');
+  const pipelineFilter = resolve(
+    root,
+    'src/settings/pipeline-owner-filter.tsx',
+  );
+  const editor = resolve(
+    original,
+    'src/pages/user-setting/compilation-templates/edit-next/index.tsx',
+  );
+  const groupEditor = resolve(
+    original,
+    'src/components/compilation-template-group/index.tsx',
+  );
+  const groupEditorHook = resolve(
+    original,
+    'src/components/compilation-template-group/hooks/use-edit-next-compilation-template-group.ts',
+  );
+  const templateConfiguration = resolve(
+    original,
+    'src/components/compilation-template-group/components/template-configuration.tsx',
+  );
+  const artifacts = resolve(
+    original,
+    'src/pages/dataset/compilation/index.tsx',
+  );
   const artifactTypes = resolve(root, 'src/settings/artifact-types.tsx');
   const routes = resolve(root, 'src/library-routes.ts');
   return {
@@ -184,7 +323,9 @@ function compilationWorkspace(): Plugin {
     transform(source, id) {
       if (id === groupEditor) {
         return source
-          .replace('const SelectedTemplateIndex = 0;', `import type { ICompilationTemplateBuiltin } from '@/interfaces/database/compilation-template';
+          .replace(
+            'const SelectedTemplateIndex = 0;',
+            `import type { ICompilationTemplateBuiltin } from '@/interfaces/database/compilation-template';
 import { transformTemplateToPayload } from './utils';
 
 type BuiltinDefaultEditorOptions = {
@@ -196,10 +337,16 @@ type BuiltinDefaultEditorOptions = {
   restore: () => void;
 };
 
-const SelectedTemplateIndex = 0;`)
-          .replace('  cancelText: string;', '  cancelText: string;\n  builtinDefault?: BuiltinDefaultEditorOptions;')
+const SelectedTemplateIndex = 0;`,
+          )
+          .replace(
+            '  cancelText: string;',
+            '  cancelText: string;\n  builtinDefault?: BuiltinDefaultEditorOptions;',
+          )
           .replace('  cancelText,', '  cancelText,\n  builtinDefault,')
-          .replace('  const { form, kindOptions, builtins, onSubmit, isLoading } =\n    useEditNextCompilationTemplateGroup({ id, onSuccess });', `  const template = builtinDefault?.template;
+          .replace(
+            '  const { form, kindOptions, builtins, onSubmit, isLoading } =\n    useEditNextCompilationTemplateGroup({ id, onSuccess });',
+            `  const template = builtinDefault?.template;
   const name = builtinDefault?.name;
   const builtinDetail = useMemo(() => template && name ? {
     id: template.id,
@@ -207,21 +354,33 @@ const SelectedTemplateIndex = 0;`)
     templates: [{ ...template, name }],
   } : undefined, [template, name]);
   const { form, kindOptions, builtins, onSubmit, isLoading } =
-    useEditNextCompilationTemplateGroup({ id, onSuccess, builtinDetail });`)
-          .replace('    () => form.handleSubmit(onSubmit),\n    [form, onSubmit],', `    () => form.handleSubmit(builtinDefault ? (values) => {
+    useEditNextCompilationTemplateGroup({ id, onSuccess, builtinDetail });`,
+          )
+          .replace(
+            '    () => form.handleSubmit(onSubmit),\n    [form, onSubmit],',
+            `    () => form.handleSubmit(builtinDefault ? (values) => {
       if (builtinDefault.editable && !builtinDefault.pending) {
         builtinDefault.save(transformTemplateToPayload(values.templates[0]));
       }
     } : onSubmit),
-    [form, onSubmit, builtinDefault],`)
-          .replace('          kindOptions={kindOptions}', '          kindOptions={kindOptions}\n          lockedIdentity={Boolean(builtinDefault)}\n          readOnly={builtinDefault?.editable === false}')
-          .replace('          <Button type="button" variant="outline" onClick={onCancel}>', `          {builtinDefault?.editable && (
+    [form, onSubmit, builtinDefault],`,
+          )
+          .replace(
+            '          kindOptions={kindOptions}',
+            '          kindOptions={kindOptions}\n          lockedIdentity={Boolean(builtinDefault)}\n          readOnly={builtinDefault?.editable === false}',
+          )
+          .replace(
+            '          <Button type="button" variant="outline" onClick={onCancel}>',
+            `          {builtinDefault?.editable && (
             <Button type="button" variant="outline" disabled={builtinDefault.pending} onClick={builtinDefault.restore}>
               恢复系统默认
             </Button>
           )}
-          <Button type="button" variant="outline" disabled={builtinDefault?.pending} onClick={onCancel}>`)
-          .replace('<Button data-creation-action={!id} type="submit" loading={isLoading}>\n            {t(\'common.save\')}\n          </Button>', `{builtinDefault ? builtinDefault.editable && (
+          <Button type="button" variant="outline" disabled={builtinDefault?.pending} onClick={onCancel}>`,
+          )
+          .replace(
+            '<Button data-creation-action={!id} type="submit" loading={isLoading}>\n            {t(\'common.save\')}\n          </Button>',
+            `{builtinDefault ? builtinDefault.editable && (
             <Button type="submit" className="builtin-compilation-save" loading={builtinDefault.pending}>
               {t('common.save')}
             </Button>
@@ -229,116 +388,279 @@ const SelectedTemplateIndex = 0;`)
             <Button data-creation-action={!id} type="submit" loading={isLoading}>
               {t('common.save')}
             </Button>
-          )}`);
+          )}`,
+          );
       }
       if (id === groupEditorHook) {
         return source
-          .replace('  id?: string;', "  id?: string;\n  builtinDetail?: import('@/interfaces/database/compilation-template').ICompilationTemplateGroup;")
+          .replace(
+            '  id?: string;',
+            "  id?: string;\n  builtinDetail?: import('@/interfaces/database/compilation-template').ICompilationTemplateGroup;",
+          )
           .replace('  onSuccess,\n}:', '  onSuccess,\n  builtinDetail,\n}:')
-          .replace('useCompilationTemplateGroupForm({ detail })', 'useCompilationTemplateGroupForm({ detail: builtinDetail ?? detail })');
+          .replace(
+            'useCompilationTemplateGroupForm({ detail })',
+            'useCompilationTemplateGroupForm({ detail: builtinDetail ?? detail })',
+          );
       }
       if (id === templateConfiguration) {
         return source
-          .replace('  children?: ReactNode;', '  children?: ReactNode;\n  lockedIdentity?: boolean;\n  readOnly?: boolean;')
-          .replace('  children,\n}:', '  children,\n  lockedIdentity,\n  readOnly,\n}:')
-          .replace('<div className="max-w-4xl mx-auto space-y-6">', '<fieldset disabled={readOnly} className="min-w-0 max-w-4xl mx-auto space-y-6">')
-          .replace('          {children}\n        </div>', '          {children}\n        </fieldset>')
-          .replace("<Input placeholder={t('common.namePlaceholder')} />", "<Input readOnly={lockedIdentity} placeholder={t('common.namePlaceholder')} />")
-          .replace('disabled={field.disabled}\n                options={availableKindOptions}', 'disabled={lockedIdentity || field.disabled}\n                options={availableKindOptions}');
+          .replace(
+            '  children?: ReactNode;',
+            '  children?: ReactNode;\n  lockedIdentity?: boolean;\n  readOnly?: boolean;',
+          )
+          .replace(
+            '  children,\n}:',
+            '  children,\n  lockedIdentity,\n  readOnly,\n}:',
+          )
+          .replace(
+            '<div className="max-w-4xl mx-auto space-y-6">',
+            '<fieldset disabled={readOnly} className="min-w-0 max-w-4xl mx-auto space-y-6">',
+          )
+          .replace(
+            '          {children}\n        </div>',
+            '          {children}\n        </fieldset>',
+          )
+          .replace(
+            "<Input placeholder={t('common.namePlaceholder')} />",
+            "<Input readOnly={lockedIdentity} placeholder={t('common.namePlaceholder')} />",
+          )
+          .replace(
+            'disabled={field.disabled}\n                options={availableKindOptions}',
+            'disabled={lockedIdentity || field.disabled}\n                options={availableKindOptions}',
+          );
       }
       if (id === pipelineCompilationForm) {
         return source
-          .replace("import { useOwnerTenantId } from '../../context';", "import { useCanvasReadonly, useOwnerTenantId } from '../../context';")
-          .replace('  const ownerTenantId = useOwnerTenantId();', '  const ownerTenantId = useOwnerTenantId();\n  const readOnly = useCanvasReadonly();')
-          .replace('name="compilation_template_group_id"', 'name="compilation_template_group_id"\n          builtinSelectionKey={readOnly ? undefined : node?.id}');
+          .replace(
+            "import { useOwnerTenantId } from '../../context';",
+            "import { useCanvasReadonly, useOwnerTenantId } from '../../context';",
+          )
+          .replace(
+            '  const ownerTenantId = useOwnerTenantId();',
+            '  const ownerTenantId = useOwnerTenantId();\n  const readOnly = useCanvasReadonly();',
+          )
+          .replace(
+            'name="compilation_template_group_id"',
+            'name="compilation_template_group_id"\n          builtinSelectionKey={readOnly ? undefined : node?.id}',
+          );
       }
       if (id === compilationFormField) {
-        return `import { PipelineCompilationSelect } from ${JSON.stringify(pipelineCompilationSelect)};\n`
-          + source
-            .replace('  horizontal?: boolean;', '  horizontal?: boolean;\n  builtinSelectionKey?: string;')
-            .replace('  horizontal,\n  name', '  horizontal,\n  builtinSelectionKey,\n  name')
-            .replace('  const { t } = useTranslation();', '  const { t } = useTranslation();\n  const TemplateSelect = builtinSelectionKey === undefined ? SelectWithSearch : PipelineCompilationSelect;')
-            .replace('<SelectWithSearch\n            value=', '<TemplateSelect\n            key={builtinSelectionKey}\n            {...(builtinSelectionKey === undefined ? {} : { ownerTenantId })}\n            value=');
+        return (
+          `import { PipelineCompilationSelect } from ${JSON.stringify(pipelineCompilationSelect)};\n` +
+          source
+            .replace(
+              '  horizontal?: boolean;',
+              '  horizontal?: boolean;\n  builtinSelectionKey?: string;',
+            )
+            .replace(
+              '  horizontal,\n  name',
+              '  horizontal,\n  builtinSelectionKey,\n  name',
+            )
+            .replace(
+              '  const { t } = useTranslation();',
+              '  const { t } = useTranslation();\n  const TemplateSelect = builtinSelectionKey === undefined ? SelectWithSearch : PipelineCompilationSelect;',
+            )
+            .replace(
+              '<SelectWithSearch\n            value=',
+              '<TemplateSelect\n            key={builtinSelectionKey}\n            {...(builtinSelectionKey === undefined ? {} : { ownerTenantId })}\n            value=',
+            )
+        );
       }
       if (id === artifacts) {
-        return `import { ArtifactTypes, artifactTypeLabel, useArtifactViews } from ${JSON.stringify(artifactTypes)};\n`
-          + source
-            .replace("import { useCallback, useMemo, useState } from 'react';", "import { useMemo } from 'react';")
-            .replace('const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.LlmWiki);', 'const { availableModes, viewMode, selectView } = useArtifactViews();')
-            .replace('  const handleViewModeChange = useCallback((value: string) => {\n    setViewMode(value as ViewMode);\n  }, []);\n\n', '')
-            .replace('label: t(ViewModeLabelKeyMap[mode]),', 'label: artifactTypeLabel(mode) ?? t(ViewModeLabelKeyMap[mode]),')
+        return (
+          `import { ArtifactTypes, artifactTypeLabel, useArtifactViews } from ${JSON.stringify(artifactTypes)};\n` +
+          source
+            .replace(
+              "import { useCallback, useMemo, useState } from 'react';",
+              "import { useMemo } from 'react';",
+            )
+            .replace(
+              'const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.LlmWiki);',
+              'const { availableModes, viewMode, selectView } = useArtifactViews();',
+            )
+            .replace(
+              '  const handleViewModeChange = useCallback((value: string) => {\n    setViewMode(value as ViewMode);\n  }, []);\n\n',
+              '',
+            )
+            .replace(
+              'label: t(ViewModeLabelKeyMap[mode]),',
+              'label: artifactTypeLabel(mode) ?? t(ViewModeLabelKeyMap[mode]),',
+            )
             .replace('onChange={handleViewModeChange}', 'onChange={selectView}')
-            .replace('          <SelectWithSearch', '          <ArtifactTypes modes={availableModes} value={viewMode} onChange={selectView} />\n          <SelectWithSearch');
+            .replace(
+              '          <SelectWithSearch',
+              '          <ArtifactTypes modes={availableModes} value={viewMode} onChange={selectView} />\n          <SelectWithSearch',
+            )
+        );
       }
       if (id === searches) {
-        return `import { SearchOwnerFilter } from ${JSON.stringify(pipelineFilter)};\n`
-          + source
-            .replace("icon=\"searches\"\n              title={t('searchApps')}", 'leftPanel={<SearchOwnerFilter />}')
-            .replace('list?.data?.search_apps?.length || searchString ?', "list?.data?.search_apps?.length || searchString || searchUrl.has('search_owner') ?")
-            .replace('data-testid="search-list"\n        >\n          <EmptyAppCard', 'data-testid="search-list"\n        >\n          <div className="absolute left-5 top-4"><SearchOwnerFilter /></div>\n          <EmptyAppCard');
+        return (
+          `import { SearchOwnerFilter } from ${JSON.stringify(pipelineFilter)};\n` +
+          source
+            .replace(
+              'icon="searches"\n              title={t(\'searchApps\')}',
+              'leftPanel={<SearchOwnerFilter />}',
+            )
+            .replace(
+              'list?.data?.search_apps?.length || searchString ?',
+              "list?.data?.search_apps?.length || searchString || searchUrl.has('search_owner') ?",
+            )
+            .replace(
+              'data-testid="search-list"\n        >\n          <EmptyAppCard',
+              'data-testid="search-list"\n        >\n          <div className="absolute left-5 top-4"><SearchOwnerFilter /></div>\n          <EmptyAppCard',
+            )
+        );
       }
       if (id === searchRequests) {
         return source
-          .replace('export const useFetchSearchList = () => {', "export const useFetchSearchList = () => {\n  const [searchParams] = useSearchParams();\n  const searchOwner = searchParams.get('search_owner');")
-          .replace('        debouncedSearchString,\n        filterValue,', '        debouncedSearchString,\n        searchOwner,\n        filterValue,')
-          .replace('owner_ids: filterValue.owner,', 'owner_ids: searchOwner ? [searchOwner] : filterValue.owner,');
+          .replace(
+            'export const useFetchSearchList = () => {',
+            "export const useFetchSearchList = () => {\n  const [searchParams] = useSearchParams();\n  const searchOwner = searchParams.get('search_owner');",
+          )
+          .replace(
+            '        debouncedSearchString,\n        filterValue,',
+            '        debouncedSearchString,\n        searchOwner,\n        filterValue,',
+          )
+          .replace(
+            'owner_ids: filterValue.owner,',
+            'owner_ids: searchOwner ? [searchOwner] : filterValue.owner,',
+          );
       }
       if (id === chats) {
-        return `import { ChatGroups, PersonalChatHeading } from ${JSON.stringify(chatGroups)};\n`
-          + source
-            .replace("import { CardContainer } from '@/components/card-container';\n", '')
-            .replace('<CardContainer className="flex-1 overflow-auto px-5">\n                {data?.chats.map((x) => (', '<ChatGroups chats={data.chats} renderChat={(x) => (')
-            .replace('                ))}\n              </CardContainer>', '                )} />')
+        return (
+          `import { ChatGroups, PersonalChatHeading } from ${JSON.stringify(chatGroups)};\n` +
+          source
+            .replace(
+              "import { CardContainer } from '@/components/card-container';\n",
+              '',
+            )
+            .replace(
+              '<CardContainer className="flex-1 overflow-auto px-5">\n                {data?.chats.map((x) => (',
+              '<ChatGroups chats={data.chats} renderChat={(x) => (',
+            )
+            .replace(
+              '                ))}\n              </CardContainer>',
+              '                )} />',
+            )
             .replace("import { Spin } from '@/components/ui/spin';\n", '')
-            .replace('title={t(\'chat.chatApps\')}\n              icon="chats"', 'leftPanel={<PersonalChatHeading />}')
-            .replace(/\{loading && !data\?\.chats\?\.length \? \([\s\S]*?\) : data/, '{loading && !data?.chats?.length ? null : data');
+            .replace(
+              'title={t(\'chat.chatApps\')}\n              icon="chats"',
+              'leftPanel={<PersonalChatHeading />}',
+            )
+            .replace(
+              /\{loading && !data\?\.chats\?\.length \? \([\s\S]*?\) : data/,
+              '{loading && !data?.chats?.length ? null : data',
+            )
+        );
       }
       if (id === homeCard) {
         return source
-          .replace('  sharedBadge?: ReactNode;', '  sharedBadge?: ReactNode;\n  cardAvatar?: ReactNode;')
+          .replace(
+            '  sharedBadge?: ReactNode;',
+            '  sharedBadge?: ReactNode;\n  cardAvatar?: ReactNode;',
+          )
           .replace('  sharedBadge,', '  sharedBadge,\n  cardAvatar,')
           .replace('<RAGFlowAvatar', '{cardAvatar ?? <RAGFlowAvatar')
-          .replace('name={data.name}\n        />', 'name={data.name}\n        />}');
+          .replace(
+            'name={data.name}\n        />',
+            'name={data.name}\n        />}',
+          );
       }
       if (id === builtinPipelineCard) {
-        return `import { CompilationAvatar, builtinPipelineAppearance } from ${JSON.stringify(compilationAppearance)};\n`
-          + source
-            .replace('  const { t } = useTranslation();', '  const { t } = useTranslation();\n  const appearance = builtinPipelineAppearance(data.id);')
-            .replace("name: data.title ?? '',", "name: appearance?.title ?? data.title ?? '',")
-            .replace('testId="builtin-pipeline-card"',
-              'testId="builtin-pipeline-card"\n      cardAvatar={appearance ? <CompilationAvatar appearance={appearance} /> : undefined}');
+        return (
+          `import { CompilationAvatar, builtinPipelineAppearance } from ${JSON.stringify(compilationAppearance)};\n` +
+          source
+            .replace(
+              '  const { t } = useTranslation();',
+              '  const { t } = useTranslation();\n  const appearance = builtinPipelineAppearance(data.id);',
+            )
+            .replace(
+              "name: data.title ?? '',",
+              "name: appearance?.title ?? data.title ?? '',",
+            )
+            .replace(
+              'testId="builtin-pipeline-card"',
+              'testId="builtin-pipeline-card"\n      cardAvatar={appearance ? <CompilationAvatar appearance={appearance} /> : undefined}',
+            )
+        );
       }
       if (id === agentCard) {
-        return `import { CompilationAvatar, compilationAppearance } from ${JSON.stringify(compilationAppearance)};\n`
-          + source
-            .replace('  data: IFlow;', '  data: IFlow & { compilation_kind?: string };')
-            .replace('  const { navigateToAgent } = useNavigatePage();',
-              '  const { navigateToAgent } = useNavigatePage();\n  const appearance = compilationAppearance(data.compilation_kind ?? "");')
-            .replace('testId="agent-card"', 'testId="agent-card"\n      cardAvatar={appearance ? <CompilationAvatar appearance={appearance} /> : undefined}');
+        return (
+          `import { CompilationAvatar, compilationAppearance } from ${JSON.stringify(compilationAppearance)};\n` +
+          source
+            .replace(
+              '  data: IFlow;',
+              '  data: IFlow & { compilation_kind?: string };',
+            )
+            .replace(
+              '  const { navigateToAgent } = useNavigatePage();',
+              '  const { navigateToAgent } = useNavigatePage();\n  const appearance = compilationAppearance(data.compilation_kind ?? "");',
+            )
+            .replace(
+              'testId="agent-card"',
+              'testId="agent-card"\n      cardAvatar={appearance ? <CompilationAvatar appearance={appearance} /> : undefined}',
+            )
+        );
       }
       if (id === compilationCard) {
-        return `import { CompilationAvatar, compilationAppearance } from ${JSON.stringify(compilationAppearance)};\n`
-          + source
-            .replace('  data: ICompilationTemplateGroup;', '  data: ICompilationTemplateGroup & { auto_created?: boolean };')
-            .replace('{kinds.map((kind) => (', '{data.auto_created && <Badge variant="secondary">自动创建</Badge>}\n            {kinds.map((kind) => (')
-            .replace('  return (\n    <Card', `  const primaryAppearance = kinds.map(compilationAppearance).find(Boolean);
+        return (
+          `import { CompilationAvatar, compilationAppearance } from ${JSON.stringify(compilationAppearance)};\n` +
+          source
+            .replace(
+              '  data: ICompilationTemplateGroup;',
+              '  data: ICompilationTemplateGroup & { auto_created?: boolean };',
+            )
+            .replace(
+              '{kinds.map((kind) => (',
+              '{data.auto_created && <Badge variant="secondary">自动创建</Badge>}\n            {kinds.map((kind) => (',
+            )
+            .replace(
+              '  return (\n    <Card',
+              `  const primaryAppearance = kinds.map(compilationAppearance).find(Boolean);
 
   return (
-    <Card`)
-            .replace('<RAGFlowAvatar', '{primaryAppearance ? <CompilationAvatar appearance={primaryAppearance} /> : <RAGFlowAvatar')
-            .replace('className="w-8 h-8 shrink-0"\n        />', 'className="w-8 h-8 shrink-0"\n        />}');
+    <Card`,
+            )
+            .replace(
+              '<RAGFlowAvatar',
+              '{primaryAppearance ? <CompilationAvatar appearance={primaryAppearance} /> : <RAGFlowAvatar',
+            )
+            .replace(
+              'className="w-8 h-8 shrink-0"\n        />',
+              'className="w-8 h-8 shrink-0"\n        />}',
+            )
+        );
       }
       if (id === agents) {
-        return `import { CompilationFilter, compilationKind, isStandaloneCompiler } from ${JSON.stringify(filter)};\n`
-          + `import { CompilationOwnerHeading, PipelineOwnerFilter, isStandalonePipeline, pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n`
-          + `import { BuiltinCompilationSection } from ${JSON.stringify(builtinCompilationSection)};\n`
-          + source
-            .replace('const builtinVisible = shouldShowBuiltinForCategory(activeCategory);', 'const builtinVisible = !pipelineOwner(searchUrl) && shouldShowBuiltinForCategory(activeCategory);')
-            .replace('leftPanel={\n              <AgentTabGroup', 'leftPanel={\n              isStandaloneCompiler(searchUrl) ? <CompilationFilter /> : isStandalonePipeline(searchUrl) ? <PipelineOwnerFilter /> : <AgentTabGroup')
-            .replace('loading: listLoading,', 'loading: listLoading,\n    compilationListError,')
-            .replace('useGoToPreviousPageOnEmpty(data?.length, listLoading,', 'useGoToPreviousPageOnEmpty(data?.length, listLoading || compilationListError,')
-            .replace('  const emptyState = resolveAgentsEmptyState({', "  const isCompiler = activeType === FlowType.Compiler;\n  const emptyState = isCompiler ? 'content' : resolveAgentsEmptyState({")
-            .replace('<CardContainer className="flex-1 overflow-auto px-5">', `<CardContainer className="flex-1 overflow-auto px-5">
+        return (
+          `import { CompilationFilter, compilationKind, isStandaloneCompiler } from ${JSON.stringify(filter)};\n` +
+          `import { CompilationOwnerHeading, PipelineOwnerFilter, isStandalonePipeline, pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n` +
+          `import { BuiltinCompilationSection } from ${JSON.stringify(builtinCompilationSection)};\n` +
+          source
+            .replace(
+              'const builtinVisible = shouldShowBuiltinForCategory(activeCategory);',
+              'const builtinVisible = !pipelineOwner(searchUrl) && shouldShowBuiltinForCategory(activeCategory);',
+            )
+            .replace(
+              'leftPanel={\n              <AgentTabGroup',
+              'leftPanel={\n              isStandaloneCompiler(searchUrl) ? <CompilationFilter /> : isStandalonePipeline(searchUrl) ? <PipelineOwnerFilter /> : <AgentTabGroup',
+            )
+            .replace(
+              'loading: listLoading,',
+              'loading: listLoading,\n    compilationListError,',
+            )
+            .replace(
+              'useGoToPreviousPageOnEmpty(data?.length, listLoading,',
+              'useGoToPreviousPageOnEmpty(data?.length, listLoading || compilationListError,',
+            )
+            .replace(
+              '  const emptyState = resolveAgentsEmptyState({',
+              "  const isCompiler = activeType === FlowType.Compiler;\n  const emptyState = isCompiler ? 'content' : resolveAgentsEmptyState({",
+            )
+            .replace(
+              '<CardContainer className="flex-1 overflow-auto px-5">',
+              `<CardContainer className="flex-1 overflow-auto px-5">
               {isCompiler && (
                 <div className="compilation-user-heading">
                   <CompilationOwnerHeading />
@@ -346,34 +668,69 @@ const SelectedTemplateIndex = 0;`)
                     ? <p role="alert">编译算子加载失败，请刷新页面重试。</p>
                     : !data.length && <p>暂无可显示的编译算子</p>)}
                 </div>
-              )}`)
-            .replace('              {builtinVisible && (\n                <BuiltinPipelineSection', `              {isCompiler && (
+              )}`,
+            )
+            .replace(
+              '              {builtinVisible && (\n                <BuiltinPipelineSection',
+              `              {isCompiler && (
                 <BuiltinCompilationSection kind={compilationKind(searchUrl)} searchString={debouncedSearchString} />
               )}
               {builtinVisible && (
-                <BuiltinPipelineSection`);
+                <BuiltinPipelineSection`,
+            )
+        );
       }
       if (id === editor) {
         return source
           .replace("import BackButton from '@/components/back-button';\n", '')
-          .replace("import { useFetchCompilationTemplateGroup } from '@/hooks/use-compilation-template-group-request';\n", '')
-          .replace("import { isCreateCompilationTemplateGroup } from '@/utils/compilation-template-util';\n", '')
-          .replace("import { resolveAgentsUrl } from './utils';", `import { compilationOperatorsHref } from ${JSON.stringify(routes)};`)
-          .replace('useNavigate, useParams, useSearchParams', 'useNavigate, useParams')
-          .replace("  const [searchParams] = useSearchParams();\n  const agentsUrl = resolveAgentsUrl(searchParams.get('source'));", '  const agentsUrl = compilationOperatorsHref;')
-          .replace('  const isCreate = isCreateCompilationTemplateGroup(id);\n  const { data: group } = useFetchCompilationTemplateGroup(id);\n\n', '')
+          .replace(
+            "import { useFetchCompilationTemplateGroup } from '@/hooks/use-compilation-template-group-request';\n",
+            '',
+          )
+          .replace(
+            "import { isCreateCompilationTemplateGroup } from '@/utils/compilation-template-util';\n",
+            '',
+          )
+          .replace(
+            "import { resolveAgentsUrl } from './utils';",
+            `import { compilationOperatorsHref } from ${JSON.stringify(routes)};`,
+          )
+          .replace(
+            'useNavigate, useParams, useSearchParams',
+            'useNavigate, useParams',
+          )
+          .replace(
+            "  const [searchParams] = useSearchParams();\n  const agentsUrl = resolveAgentsUrl(searchParams.get('source'));",
+            '  const agentsUrl = compilationOperatorsHref;',
+          )
+          .replace(
+            '  const isCreate = isCreateCompilationTemplateGroup(id);\n  const { data: group } = useFetchCompilationTemplateGroup(id);\n\n',
+            '',
+          )
           .replace(/^      <header\b[\s\S]*?^      <\/header>\n\n/m, '');
       }
       if (id !== file) return;
       const start = source.indexOf('export const useFetchAgentListByPage =');
       const end = source.indexOf('\nexport ', start + 1);
       const hook = source.slice(start, end);
-      if (start < 0 || end < 0 || !hook.includes('queryFn: async () => {') || !hook.includes('canvasCategory,\n      filterValue,')) {
-        throw new Error('Could not attach the compilation kind filter to the agent list');
+      if (
+        start < 0 ||
+        end < 0 ||
+        !hook.includes('queryFn: async () => {') ||
+        !hook.includes('canvasCategory,\n      filterValue,')
+      ) {
+        throw new Error(
+          'Could not attach the compilation kind filter to the agent list',
+        );
       }
       const updated = hook
-        .replace('  const { searchString', '  const [searchParams] = useSearchParams();\n  const kind = compilationKind(searchParams);\n  const { searchString')
-        .replace('const { pagination, setPagination } = useGetPaginationWithRouter();', `const { pagination: routePagination, setPagination } = useGetPaginationWithRouter();
+        .replace(
+          '  const { searchString',
+          '  const [searchParams] = useSearchParams();\n  const kind = compilationKind(searchParams);\n  const { searchString',
+        )
+        .replace(
+          'const { pagination, setPagination } = useGetPaginationWithRouter();',
+          `const { pagination: routePagination, setPagination } = useGetPaginationWithRouter();
   const isCompiler = canvasCategory === 'compilation_template_group';
   // Older browser preferences can contain values outside the Go list API's range.
   const savedPageSize = routePagination.pageSize;
@@ -382,11 +739,23 @@ const SelectedTemplateIndex = 0;`)
     ...routePagination,
     current: Number.isSafeInteger(routePagination.current) && routePagination.current > 0 ? routePagination.current : 1,
     pageSize: validPageSize ? savedPageSize : 50,
-  } : routePagination;`)
-        .replace('  const owner = filterValue.owner;', '  const ownPipelineId = pipelineOwner(searchParams);\n  const owner = ownPipelineId ? [ownPipelineId] : filterValue.owner;')
-        .replace('data, isFetching: loading', 'data, isFetching: loading, isError')
-        .replace('      canvasCategory,\n      filterValue,', '      canvasCategory,\n      kind,\n      ownPipelineId,\n      filterValue,')
-        .replace('queryFn: async () => {', `queryFn: async ({ signal }) => {
+  } : routePagination;`,
+        )
+        .replace(
+          '  const owner = filterValue.owner;',
+          '  const ownPipelineId = pipelineOwner(searchParams);\n  const owner = ownPipelineId ? [ownPipelineId] : filterValue.owner;',
+        )
+        .replace(
+          'data, isFetching: loading',
+          'data, isFetching: loading, isError',
+        )
+        .replace(
+          '      canvasCategory,\n      filterValue,',
+          '      canvasCategory,\n      kind,\n      ownPipelineId,\n      filterValue,',
+        )
+        .replace(
+          'queryFn: async () => {',
+          `queryFn: async ({ signal }) => {
       if (kind) {
         return filterCompilationPage(kind, pagination.current, pagination.pageSize, async (page, pageSize) => {
           signal.throwIfAborted();
@@ -396,32 +765,52 @@ const SelectedTemplateIndex = 0;`)
           if (data?.code !== 0 || !data.data) throw new Error(data?.message || '无法加载编译算子');
           return data.data;
         });
-      }`)
-        .replace('      return data?.data;', `      if (isCompiler && (data?.code !== 0 || !data.data)) {
+      }`,
+        )
+        .replace(
+          '      return data?.data;',
+          `      if (isCompiler && (data?.code !== 0 || !data.data)) {
         throw new Error(data?.message || '无法加载编译算子');
       }
-      return data?.data;`)
-        .replace('    loading,\n    searchString,', '    loading,\n    compilationListError: isCompiler && isError,\n    searchString,');
-      return `import { compilationKind, filterCompilationPage } from ${JSON.stringify(filter)};\n`
-        + `import { pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n`
-        + source.slice(0, start) + updated + source.slice(end);
+      return data?.data;`,
+        )
+        .replace(
+          '    loading,\n    searchString,',
+          '    loading,\n    compilationListError: isCompiler && isError,\n    searchString,',
+        );
+      return (
+        `import { compilationKind, filterCompilationPage } from ${JSON.stringify(filter)};\n` +
+        `import { pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n` +
+        source.slice(0, start) +
+        updated +
+        source.slice(end)
+      );
     },
   };
 }
 
 function sharedFormControls(): Plugin {
   const multiSelect = resolve(original, 'src/components/ui/multi-select.tsx');
-  const treeSelect = resolve(original, 'src/components/ui/async-tree-select.tsx');
+  const treeSelect = resolve(
+    original,
+    'src/components/ui/async-tree-select.tsx',
+  );
 
   return {
     name: 'shared-form-controls',
     enforce: 'pre',
     transform(source, id) {
       if (id === multiSelect) {
-        return source.replace('onClick={handleTogglePopover}', 'data-form-select onClick={handleTogglePopover}');
+        return source.replace(
+          'onClick={handleTogglePopover}',
+          'data-form-select onClick={handleTogglePopover}',
+        );
       }
       if (id === treeSelect) {
-        return source.replace('<div className="flex justify-between border px-2 py-1.5', '<div data-form-select className="flex justify-between border px-2 py-1.5');
+        return source.replace(
+          '<div className="flex justify-between border px-2 py-1.5',
+          '<div data-form-select className="flex justify-between border px-2 py-1.5',
+        );
       }
     },
   };
@@ -433,13 +822,17 @@ export default defineConfig(({ mode }) => {
   const adminTarget = env.DEV_ADMIN_TARGET || 'http://127.0.0.1:9381';
   const tailwind = requireOriginal('tailwindcss');
   const { viteStaticCopy } = requireOriginal('vite-plugin-static-copy');
-  const originalTailwind = requireOriginal('tailwindcss/loadConfig')(resolve(original, 'tailwind.config.js'));
+  const originalTailwind = requireOriginal('tailwindcss/loadConfig')(
+    resolve(original, 'tailwind.config.js'),
+  );
 
   return {
     plugins: [
       settingsRoutes(),
       workspaceLoading(),
+      extractionWorkspace(root, original),
       datasetLanguageDefaults(),
+      pipelineModels(root, original),
       chatAssistantAvatar(),
       compilationWorkspace(),
       sharedFormControls(),
@@ -448,23 +841,55 @@ export default defineConfig(({ mode }) => {
         targets: [
           { src: resolve(original, 'public/iconfont.js'), dest: '.' },
           { src: resolve(original, 'public/logo.svg'), dest: '.' },
-          { src: resolve(original, 'node_modules/monaco-editor/min/vs'), dest: '.' },
-          { src: resolve(original, 'public/pdfjs-dist/pdf.worker.min.js'), dest: 'pdfjs-dist' },
-          { src: resolve(original, 'node_modules/pdfjs-dist/cmaps'), dest: 'pdfjs-dist' },
-          { src: resolve(original, 'node_modules/pdfjs-dist/standard_fonts'), dest: 'pdfjs-dist' },
+          {
+            src: resolve(original, 'node_modules/monaco-editor/min/vs'),
+            dest: '.',
+          },
+          {
+            src: resolve(original, 'public/pdfjs-dist/pdf.worker.min.js'),
+            dest: 'pdfjs-dist',
+          },
+          {
+            src: resolve(original, 'node_modules/pdfjs-dist/cmaps'),
+            dest: 'pdfjs-dist',
+          },
+          {
+            src: resolve(original, 'node_modules/pdfjs-dist/standard_fonts'),
+            dest: 'pdfjs-dist',
+          },
         ],
       }),
     ],
     resolve: {
       alias: [
-        { find: './ragflow-logo', replacement: resolve(root, 'src/settings/search-wordmark.tsx') },
-        { find: './use-graph-highlight', replacement: resolve(root, 'src/settings/use-artifact-graph-highlight.ts') },
-        { find: '@/utils/authorization-util', replacement: resolve(root, 'src/settings/authorization.ts') },
-        { find: '@legacy-auth', replacement: resolve(original, 'src/utils/authorization-util.ts') },
+        {
+          find: './ragflow-logo',
+          replacement: resolve(root, 'src/settings/search-wordmark.tsx'),
+        },
+        {
+          find: './use-graph-highlight',
+          replacement: resolve(
+            root,
+            'src/settings/use-artifact-graph-highlight.ts',
+          ),
+        },
+        {
+          find: '@/utils/authorization-util',
+          replacement: resolve(root, 'src/settings/authorization.ts'),
+        },
+        {
+          find: '@legacy-auth',
+          replacement: resolve(original, 'src/utils/authorization-util.ts'),
+        },
         { find: '@', replacement: resolve(original, 'src') },
         { find: '@legacy', replacement: original },
         { find: '@parent', replacement: resolve(original, '..') },
-        ...['@tanstack/react-query', 'react-router', 'dayjs'].map((name) => ({
+        ...[
+          '@tanstack/react-query',
+          'react-router',
+          'dayjs',
+          '@monaco-editor/react',
+        ].map((name) => ({
           find: name,
           replacement: resolve(original, 'node_modules', name),
         })),
@@ -474,23 +899,39 @@ export default defineConfig(({ mode }) => {
     css: {
       modules: { localsConvention: 'camelCase' },
       postcss: {
-        plugins: [tailwind({
-          ...originalTailwind,
-          content: originalTailwind.content.map((pattern: string) => resolve(original, pattern)),
-        }), requireOriginal('autoprefixer')()],
+        plugins: [
+          tailwind({
+            ...originalTailwind,
+            content: originalTailwind.content.map((pattern: string) =>
+              resolve(original, pattern),
+            ),
+          }),
+          requireOriginal('autoprefixer')(),
+        ],
       },
       preprocessorOptions: {
         less: {
           javascriptEnabled: true,
-          additionalData: '@import "@/less/variable.less";\n@import "@/less/mixins.less";\n',
+          additionalData:
+            '@import "@/less/variable.less";\n@import "@/less/mixins.less";\n',
           modifyVars: { hack: 'true; @import "@/less/index.less";' },
         },
       },
     },
-    build: { rollupOptions: { input: [resolve(root, 'index.html'), resolve(root, 'settings-content.html')] } },
+    build: {
+      rollupOptions: {
+        input: [
+          resolve(root, 'index.html'),
+          resolve(root, 'settings-content.html'),
+        ],
+      },
+    },
     server: {
       fs: { allow: [root, original, resolve(root, '../docs/references')] },
-      watch: { usePolling: env.DEV_USE_POLLING === 'true', ignored: ['**/reference/paperclip/snapshot/**'] },
+      watch: {
+        usePolling: env.DEV_USE_POLLING === 'true',
+        ignored: ['**/reference/paperclip/snapshot/**'],
+      },
       proxy: {
         '/api/v1/admin': { target: adminTarget, changeOrigin: true, ws: true },
         '/api': { target: apiTarget, changeOrigin: true, ws: true },

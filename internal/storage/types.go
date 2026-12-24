@@ -108,3 +108,9 @@ type Storage interface {
 	// Close closes the storage connection
 	Close() error
 }
+
+// BatchRemover is an optional interface implemented by storage backends that
+// support native multi-object deletion (e.g. MinIO RemoveObjects / S3 DeleteObjects).
+type BatchRemover interface {
+	RemoveObjects(ctx context.Context, bucket string, keys []string) error
+}

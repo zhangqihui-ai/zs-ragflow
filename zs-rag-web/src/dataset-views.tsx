@@ -87,17 +87,7 @@ function DatasetActions({
             修改
           </button>
         )}
-        {canManage && (
-          <button
-            className="nav-link"
-            onClick={(event) => {
-              event.currentTarget.closest("details")?.removeAttribute("open");
-              onAction({ kind: "permissions", dataset });
-            }}
-          >
-            权限设置
-          </button>
-        )}
+
         {canManage && (
           <button
             className="nav-link"
@@ -247,6 +237,17 @@ export function DatasetViews({
                   {description}
                 </p>
                 <div className="dataset-card-tags">
+                  {dataset.permission === "department" && (
+                    <span
+                      className="dataset-tag dataset-truncate"
+                      title={dataset.department_names?.join("、")}
+                    >
+                      {dataset.department_names?.[0] || "部门共享"}
+                      {(dataset.department_names?.length ?? 0) > 1
+                        ? " +" + ((dataset.department_names?.length ?? 1) - 1)
+                        : ""}
+                    </span>
+                  )}
                   <span
                     className="dataset-tag dataset-truncate dataset-model-tag"
                     title={"嵌入模型 · " + model}

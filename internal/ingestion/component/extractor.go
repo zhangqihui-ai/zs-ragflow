@@ -673,14 +673,14 @@ type extractorInputs struct {
 // canvas can override LLM_ID at runtime).
 func (c *ExtractorComponent) resolveInputs(inputs map[string]any) extractorInputs {
 	out := extractorInputs{
-		llmID: c.Param.LLMID,
+		llmID: schema.ModelRef(c.Param.LLMID),
 		cache: chunkcache.Client(),
 	}
 	if inputs == nil {
 		return out
 	}
 	if v, ok := inputs["llm_id"].(string); ok && v != "" {
-		out.llmID = v
+		out.llmID = schema.ModelRef(v)
 	}
 	if v, ok := inputs["lang"].(string); ok && v != "" {
 		out.lang = v

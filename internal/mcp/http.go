@@ -31,8 +31,8 @@ type PublishedAssistant struct {
 }
 
 type sseSession struct {
-	owner     string
-	transport *sdk.SSEServerTransport
+	owner, tenant string
+	transport     *sdk.SSEServerTransport
 }
 
 // Handler owns the transport sessions. Close cancels active requests and streams.
@@ -63,7 +63,7 @@ func Credential(headers http.Header) string {
 
 // NewHandler authenticates every request and binds legacy SSE sessions to their
 // owner. Wire framing, initialization and dispatch remain SDK responsibilities.
-func NewHandler(resolve func(context.Context, string) (string, error), connector func() Connector, opts Options) *Handler {
+func NewHandler(resolve func(context.Context, string) (context.Context, error), connector func() Connector, opts Options) *Handler {
 	lifetime, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	sessions := make(map[string]sseSession)
@@ -87,7 +87,7 @@ func NewHandler(resolve func(context.Context, string) (string, error), connector
 			mu.Lock()
 			session, err := newServer(r.Context(), connector(), opts).Connect(r.Context(), transport, nil)
 			if err == nil {
-				sessions[id] = sseSession{owner, transport}
+				sessions[id] = sseSession{owner, permission.TenantIDFromContext(r.Context()), transport}
 			}
 			mu.Unlock()
 			if err != nil {
@@ -111,7 +111,7 @@ func NewHandler(resolve func(context.Context, string) (string, error), connector
 			mu.Lock()
 			session, ok := sessions[id]
 			mu.Unlock()
-			if !ok || session.owner != permission.UserIDFromContext(r.Context()) {
+			if !ok || session.tenant != permission.TenantIDFromContext(r.Context()) || session.owner != permission.UserIDFromContext(r.Context()) {
 				http.Error(w, "session not found", http.StatusNotFound)
 				return
 			}
@@ -140,12 +140,12 @@ func NewHandler(resolve func(context.Context, string) (string, error), connector
 		defer stop()
 		detach := context.AfterFunc(lifetime, stop)
 		defer detach()
-		userID, err := resolve(ctx, Credential(r.Header))
-		if err != nil || userID == "" {
+		ctx, err := resolve(ctx, Credential(r.Header))
+		if err != nil || ctx == nil || permission.UserIDFromContext(ctx) == "" {
 			http.Error(w, "invalid authorization", http.StatusUnauthorized)
 			return
 		}
-		ctx = permission.WithIdentity(ctx, userID, permission.TenantIDFromContext(ctx))
+
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 	return &Handler{handler: protected, cancel: cancel}

@@ -225,6 +225,51 @@ func (m *MinioStorage) Remove(ctx context.Context, bucket, fnm string, tenantID 
 	return nil
 }
 
+// RemoveObjects deletes multiple objects from MinIO using its native batch API.
+// Missing keys or buckets are ignored so the operation stays idempotent.
+func (m *MinioStorage) RemoveObjects(ctx context.Context, bucket string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	byBucket := make(map[string][]string, 1)
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		resolvedBucket, resolvedKey := m.resolveBucketAndPath(bucket, key)
+		byBucket[resolvedBucket] = append(byBucket[resolvedBucket], resolvedKey)
+	}
+	for resolvedBucket, resolvedKeys := range byBucket {
+		objectsCh := make(chan minio.ObjectInfo, len(resolvedKeys))
+		for _, k := range resolvedKeys {
+			objectsCh <- minio.ObjectInfo{Key: k}
+		}
+		close(objectsCh)
+
+		var firstErr error
+		for rErr := range m.client.RemoveObjects(ctx, resolvedBucket, objectsCh, minio.RemoveObjectsOptions{}) {
+			if rErr.Err == nil {
+				continue
+			}
+			code := minio.ToErrorResponse(rErr.Err).Code
+			if code == "NoSuchKey" || code == "NoSuchBucket" {
+				continue
+			}
+			common.Warn("Failed to remove object in batch",
+				zap.String("bucket", resolvedBucket),
+				zap.String("key", rErr.ObjectName),
+				zap.Error(rErr.Err))
+			if firstErr == nil {
+				firstErr = rErr.Err
+			}
+		}
+		if firstErr != nil {
+			return firstErr
+		}
+	}
+	return nil
+}
+
 // ObjExist checks if an object exists in MinIO
 func (m *MinioStorage) ObjExist(ctx context.Context, bucket, fnm string, tenantID ...string) bool {
 	bucket, fnm = m.resolveBucketAndPath(bucket, fnm)

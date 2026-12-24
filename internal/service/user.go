@@ -175,100 +175,8 @@ func (s *UserService) Register(ctx context.Context, req *RegisterRequest) (*enti
 		IsSuperuser:     &isSuperuser,
 	}
 
-	tenantName := common.PersonalWorkspaceName(req.Nickname)
-
-	llmID := cfg.GetDefaultChatModel().Name
-	if llmID == "" {
-		llmID = ""
-	}
-	embdID := cfg.GetDefaultEmbeddingModel().Name
-	if embdID == "" {
-		embdID = ""
-	}
-	asrID := cfg.GetDefaultASRModel().Name
-	if asrID == "" {
-		asrID = ""
-	}
-	img2txtID := cfg.GetDefaultVisionModel().Name
-	if img2txtID == "" {
-		img2txtID = ""
-	}
-	rerankID := cfg.GetDefaultRerankModel().Name
-	if rerankID == "" {
-		rerankID = ""
-	}
-	ttsID := cfg.GetDefaultTTSModel().Name
-	if ttsID == "" {
-		ttsID = ""
-	}
-	ocrID := cfg.GetDefaultOCRModel().Name
-	if ocrID == "" {
-		ocrID = ""
-	}
-
-	tenant := &entity.Tenant{
-		ID:            userID,
-		Name:          &tenantName,
-		WorkspaceType: entity.WorkspacePersonal,
-		ParserIDs:     "naive:General,qa:Q&A,manual:Manual,table:Table,paper:Research Paper,book:Book,laws:Laws,presentation:Presentation,picture:Picture,one:One,audio:Audio,email:Email,tag:Tag",
-		Status:        &status,
-	}
-	userTenantID := common.GenerateToken()
-	joinedAt := now.UnixMilli()
-	userTenant := &entity.UserTenant{
-		JoinedAt:  &joinedAt,
-		ID:        userTenantID,
-		UserID:    userID,
-		TenantID:  userID,
-		Role:      "owner",
-		InvitedBy: userID,
-		Status:    &status,
-		LLMID:     llmID,
-		EmbdID:    embdID,
-		ASRID:     asrID,
-		Img2TxtID: img2txtID,
-		RerankID:  rerankID,
-		TTSID:     &ttsID,
-		OCRID:     &ocrID,
-	}
-	fileID := common.GenerateToken()
-	file__ := ""
-	rootFile := &entity.File{
-		ID:        fileID,
-		ParentID:  fileID,
-		UserID:    userID,
-		TenantID:  userID,
-		CreatedBy: userID,
-		Name:      "/",
-		Type:      "folder",
-		Location:  &file__,
-		Size:      0,
-	}
-
-	db := dao.GetDB()
-	tenantDAO := dao.NewTenantDAO()
-	if err = db.Transaction(func(tx *gorm.DB) error {
-		if err = tx.Create(user).Error; err != nil {
-			return fmt.Errorf("failed to create user: %w", err)
-		}
-		if err = dao.ApplyDefaultTenantInviteEnabled(ctx, tx, tenant); err != nil {
-			return fmt.Errorf("failed to initialize tenant invitation setting: %w", err)
-		}
-
-		if err = tenantDAO.Create(ctx, tx, tenant); err != nil {
-			return fmt.Errorf("failed to create tenant: %w", err)
-		}
-
-		if err = tx.Create(userTenant).Error; err != nil {
-			return fmt.Errorf("failed to create user tenant relation: %w", err)
-		}
-
-		if err = tx.Create(rootFile).Error; err != nil {
-			return fmt.Errorf("failed to create root folder: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return nil, common.CodeServerError, fmt.Errorf("fail to create transaction: %w", err)
+	if err := dao.DB.WithContext(ctx).Create(user).Error; err != nil {
+		return nil, common.CodeServerError, err
 	}
 	return user, common.CodeSuccess, nil
 }
@@ -553,25 +461,9 @@ func (s *UserService) ResolveAccessToken(ctx context.Context, authorization stri
 			return nil, common.CodeUnauthorized, err
 		}
 	}
-	if identity.TenantID == "" {
-		sharedWorkspace, err := isSharedWorkspace(ctx, user.ID)
-		if err != nil {
-			return nil, common.CodeUnauthorized, err
-		}
-		if sharedWorkspace {
-			member, err := workspaceMembership(ctx, dao.DB, user.ID, user.ID)
-			switch {
-			case err == nil:
-				identity.TenantID = user.ID
-				identity.WorkspaceTeamID = user.ID
-				identity.WorkspaceRole = member.Role
-				identity.WorkspaceCustomRoleID = member.CustomRoleID
-			case !errors.Is(err, permission.ErrMembershipNotFound):
-				return nil, common.CodeUnauthorized, err
-			}
-		}
+	if user.IsActive == "0" || user.Status == nil || *user.Status != "1" {
+		return nil, common.CodeUnauthorized, permission.ErrUnauthenticated
 	}
-
 	return identity, common.CodeSuccess, nil
 }
 
@@ -849,34 +741,24 @@ func (s *UserService) resolveAPITokenIdentity(ctx context.Context, apiToken *ent
 	if err != nil {
 		return nil, common.CodeUnauthorized, fmt.Errorf("user not found for API token")
 	}
-	if user.AccessToken == nil || *user.AccessToken == "" {
-		return nil, common.CodeUnauthorized, fmt.Errorf("user has empty access_token in database")
+	if user.IsActive == "0" || user.MustChangePassword || user.Status == nil || *user.Status != string(entity.StatusValid) || user.AccessToken == nil || *user.AccessToken == "" {
+		return nil, common.CodeUnauthorized, fmt.Errorf("inactive API token user")
 	}
-	tenantID, err := resolveUserAuthTenant(ctx, user, apiToken.TenantID)
+	tenantID := apiToken.TenantID
+	member, err := workspaceMembership(ctx, dao.DB, user.ID, tenantID)
 	if err != nil {
 		return nil, common.CodeUnauthorized, err
-	}
-
-	sharedWorkspace, err := isSharedWorkspace(ctx, apiToken.TenantID)
-	if err != nil {
-		return nil, common.CodeUnauthorized, err
-	}
-	var workspaceID string
-	var role permission.TenantRole
-	var customRoleID string
-	if sharedWorkspace {
-		member, memberErr := workspaceMembership(ctx, dao.DB, user.ID, apiToken.TenantID)
-		if memberErr != nil {
-			return nil, common.CodeUnauthorized, memberErr
-		}
-		role = member.Role
-		customRoleID = member.CustomRoleID
-		tenantID = apiToken.TenantID
-		workspaceID = tenantID
 	}
 	apiTokenMetadata := *apiToken
 	apiTokenMetadata.TenantID = tenantID
-	return &AuthIdentity{User: user, TenantID: tenantID, APIToken: &apiTokenMetadata, WorkspaceTeamID: workspaceID, WorkspaceRole: role, WorkspaceCustomRoleID: customRoleID}, common.CodeSuccess, nil
+	return &AuthIdentity{
+		User:                  user,
+		TenantID:              tenantID,
+		APIToken:              &apiTokenMetadata,
+		WorkspaceTeamID:       tenantID,
+		WorkspaceRole:         member.Role,
+		WorkspaceCustomRoleID: member.CustomRoleID,
+	}, common.CodeSuccess, nil
 }
 
 func parseAuthorizationToken(authorization string) (string, error) {

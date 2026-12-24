@@ -39,6 +39,7 @@ const (
 	defaultPollMinInterval   = 2 * time.Second
 	defaultPollMaxInterval   = 10 * time.Second
 	claimMaxRetries          = 5
+	extractionLease          = 3 * time.Minute
 )
 
 var extractionWakeup = make(chan struct{}, 1)
@@ -47,10 +48,11 @@ type ExtractionStore struct {
 	DB      *gorm.DB
 	Workers int
 
-	pollMin time.Duration
-	pollMax time.Duration
-	wakeup  chan struct{}
-	runItem func(context.Context, *entity.ExtractionItem) (*ExtractionResult, error)
+	heartbeatInterval time.Duration
+	pollMin           time.Duration
+	pollMax           time.Duration
+	wakeup            chan struct{}
+	runItem           func(context.Context, *entity.ExtractionItem) (*ExtractionResult, error)
 }
 
 func extractionWorkerCount(configured int) int {
@@ -105,7 +107,7 @@ var errStorage = errors.New("抽取数据读写失败")
 var errAccess = errors.New("文档或知识库不存在，或没有读取权限")
 
 func (req ExtractionRequest) snapshot() (json.RawMessage, error) {
-	if req.Mode == "generate" {
+	if req.Mode == "generate" || req.Mode == "suggest" {
 		return nil, errors.New("请选择抽取模式")
 	}
 	if err := req.validate(); err != nil {
@@ -281,7 +283,7 @@ func (s ExtractionStore) Batch(ctx context.Context, id string) (*BatchDetail, er
 }
 
 // claim uses a conditional update so multiple API replicas can share the queue.
-// An abandoned lease becomes eligible after the two-minute model deadline.
+// Workers renew active leases until processing stops.
 // Retries immediately on CAS contention so concurrent replicas don't sleep while
 // additional queued items are available.
 func (s ExtractionStore) claim(ctx context.Context, now time.Time) (*entity.ExtractionItem, error) {
@@ -293,7 +295,7 @@ func (s ExtractionStore) claim(ctx context.Context, now time.Time) (*entity.Extr
 		if tx.Error != nil || tx.RowsAffected == 0 {
 			return nil, tx.Error
 		}
-		item.Lease = now.Add(3 * time.Minute).Unix()
+		item.Lease = now.Add(extractionLease).Unix()
 		tx = db.Model(&item).Where(pending, now.Unix()).Updates(map[string]any{"status": "running", "lease": item.Lease})
 		if tx.Error != nil {
 			return nil, tx.Error
@@ -340,17 +342,77 @@ func (s ExtractionStore) finish(ctx context.Context, item *entity.ExtractionItem
 	return s.DB.WithContext(ctx).Model(item).Where("status = ? AND lease = ?", "running", item.Lease).Select("Status", "Error", "Result").Updates(item).Error
 }
 
+// Keep the lease token private to the heartbeat until the worker has stopped.
+// Both renewal and completion compare the last token so neither can take over
+// work reclaimed by a different process.
+func (s ExtractionStore) renewLease(ctx context.Context, id string, token int64, now time.Time) (int64, error) {
+	next := now.Add(extractionLease).Unix()
+	if next <= token {
+		return token, nil
+	}
+	tx := s.DB.WithContext(ctx).Model(&entity.ExtractionItem{}).
+		Where("id = ? AND status = ? AND lease = ? AND lease >= ?", id, "running", token, now.Unix()).
+		Update("lease", next)
+	if tx.Error != nil {
+		return token, tx.Error
+	}
+	if tx.RowsAffected == 0 {
+		return 0, nil
+	}
+	return next, nil
+}
+
 func (s ExtractionStore) processItem(ctx context.Context, svc *DocumentService, item *entity.ExtractionItem) {
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	interval := s.heartbeatInterval
+	if interval <= 0 {
+		interval = extractionLease / 3
+	}
+	stop := make(chan struct{})
+	done := make(chan int64, 1)
+	go func(id string, token int64) {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		defer func() { done <- token }()
+		for {
+			select {
+			case <-workCtx.Done():
+				return
+			case <-stop:
+				return
+			case <-ticker.C:
+				now := time.Now()
+				renewCtx, finish := context.WithTimeout(workCtx, interval/2)
+				next, err := s.renewLease(renewCtx, id, token, now)
+				finish()
+				if err != nil {
+					common.Error("renew extraction lease", err)
+					if time.Now().Add(interval).Unix() < token {
+						continue
+					}
+					next = 0
+				}
+				token = next
+				if token == 0 {
+					cancel()
+					return
+				}
+			}
+		}
+	}(item.ID, item.Lease)
 	var (
 		result *ExtractionResult
 		runErr error
 	)
 	if s.runItem != nil {
-		result, runErr = s.runItem(ctx, item)
+		result, runErr = s.runItem(workCtx, item)
 	} else {
-		result, runErr = s.execute(ctx, svc, item)
+		result, runErr = s.execute(workCtx, svc, item)
 	}
-	if ctx.Err() != nil {
+	close(stop)
+	item.Lease = <-done
+	if ctx.Err() != nil || item.Lease == 0 {
 		return
 	}
 	if err := s.finish(ctx, item, result, runErr); err != nil {
@@ -479,6 +541,7 @@ func (s ExtractionStore) SaveDocumentExtraction(
 	if result == nil {
 		return nil, errors.New("抽取结果不能为空")
 	}
+	result.Revision = common.GenerateUUID()
 	rawResult, err := json.Marshal(result)
 	if err != nil {
 		return nil, errStorage
@@ -517,4 +580,59 @@ func removeDocumentExtraction(ctx context.Context, docID string) {
 		Update("status", "cancelled").Error; err != nil {
 		common.Warn("cancel queued extraction items failed for " + docID + ": " + err.Error())
 	}
+}
+
+// saveReview keeps the extraction-time configuration and evidence. A revision
+// belongs to exactly one saved snapshot, including across tabs and reruns.
+func (s ExtractionStore) saveReview(ctx context.Context, docID, review string, submitted ExtractionResult) (*entity.DocumentExtraction, error) {
+	status, err := normalizeReviewStatus(review)
+	if err != nil {
+		return nil, err
+	}
+	userID := permission.UserIDFromContext(ctx)
+	if userID == "" || docID == "" {
+		return nil, errAccess
+	}
+	var row entity.DocumentExtraction
+	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("doc_id = ? AND user_id = ?", docID, userID).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("未找到抽取结果，请刷新页面")
+			}
+			return errStorage
+		}
+		var saved ExtractionResult
+		if json.Unmarshal(row.Result, &saved) != nil {
+			return errStorage
+		}
+		if submitted.Revision != saved.Revision || len(submitted.Fields) != len(saved.Fields) {
+			return errors.New("抽取结果已更新，请刷新后重新校对")
+		}
+		for i, v := range submitted.Fields {
+			field := &saved.Fields[i]
+			if v.Name != field.Name {
+				return errors.New("抽取字段已变更，请刷新后重新校对")
+			}
+			applyFieldReview(field, v)
+			if status == "已确认" && unresolvedConflict(*field) {
+				return errors.New("请先核对存在冲突的字段")
+			}
+		}
+		saved.Revision = common.GenerateUUID()
+		raw, err := json.Marshal(saved)
+		if err != nil {
+			return errStorage
+		}
+		row.Result = raw
+		row.ReviewStatus = status
+		row.UpdatedAt = time.Now().UTC()
+		if err := tx.Model(&row).Select("ReviewStatus", "Result", "UpdatedAt").Updates(&row).Error; err != nil {
+			return errStorage
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
 }

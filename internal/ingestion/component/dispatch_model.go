@@ -60,10 +60,10 @@ var resolveModelConfig = defaultResolveModelConfig
 func configuredAudioModelID(setup schema.ParserSetup) string {
 	if vlm, ok := setup["vlm"].(map[string]any); ok {
 		if ref, _ := vlm["llm_id"].(string); ref != "" {
-			return ref
+			return schema.ModelRef(ref)
 		}
 	}
-	return getStringOr(setup, "llm_id", "")
+	return schema.ModelRef(getStringOr(setup, "llm_id", ""))
 }
 
 // defaultResolveTenantModelByType resolves the current member's configured default.
@@ -91,14 +91,17 @@ func defaultResolveTenantModelByType(ctx context.Context, db *gorm.DB, tenantID 
 	default:
 		return nil, "", nil, 0, fmt.Errorf("invalid model type: %s", modelType)
 	}
-	if modelID == "" {
-		return nil, "", nil, 0, fmt.Errorf("no default %s model is set", modelType)
-	}
 	if tenantModelID := tenantModelIDByType(membership, modelType); tenantModelID != "" {
 		resolved, err := resolveModelConfigByID(ctx, db, tenantID, modelType, tenantModelID)
 		if err == nil {
 			return resolved.driver, resolved.model.ModelName, resolved.apiConfig, resolved.contextLength, nil
 		}
+		if modelID == "" {
+			return nil, "", nil, 0, err
+		}
+	}
+	if modelID == "" {
+		return nil, "", nil, 0, fmt.Errorf("no default %s model is set", modelType)
 	}
 	return resolveModelConfig(ctx, db, tenantID, modelType, modelID)
 }

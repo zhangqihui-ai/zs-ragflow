@@ -18,11 +18,10 @@ package entity
 
 const (
 	DepartmentKindDepartment    = "department"
-	DepartmentKindProject       = "project"
 	MaxWorkspaceDepartmentDepth = 8
 )
 
-// WorkspaceDepartment organizes members into a nested department or project group tree inside one team workspace.
+// WorkspaceDepartment organizes members into a department tree within an enterprise.
 type WorkspaceDepartment struct {
 	ID          string  `gorm:"column:id;primaryKey;size:32" json:"id"`
 	TenantID    string  `gorm:"column:tenant_id;size:32;not null;uniqueIndex:idx_workspace_department_name,priority:1;index:idx_ws_dept_tenant_path,priority:1" json:"-"`
@@ -40,7 +39,7 @@ func (WorkspaceDepartment) TableName() string {
 	return "workspace_department"
 }
 
-// WorkspaceDepartmentMember links one workspace member to one or more departments/project groups.
+// WorkspaceDepartmentMember links one workspace member to one or more departments.
 type WorkspaceDepartmentMember struct {
 	ID           string `gorm:"column:id;primaryKey;size:32" json:"id"`
 	TenantID     string `gorm:"column:tenant_id;size:32;not null;uniqueIndex:idx_ws_dept_member,priority:1;index:idx_ws_dept_member_user,priority:1" json:"tenant_id"`

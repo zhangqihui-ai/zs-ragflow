@@ -943,6 +943,9 @@ func createAgentSessionTestCanvas(t *testing.T, id, userID string) {
 
 func TestMergedAgentsRespectRequestedTimestamp(t *testing.T) {
 	setupAgentSessionServiceTest(t)
+	if err := dao.DB.Create(&entity.UserTenant{ID: "ut-test", UserID: "user-1", TenantID: "user-1", Role: "owner"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	items := []*AgentItem{
 		{ID: "old", CreateTime: new(int64(1)), UpdateTime: new(int64(20))},
 		{ID: "new", CreateTime: new(int64(2)), UpdateTime: new(int64(10))},
@@ -959,7 +962,7 @@ func TestMergedAgentsRespectRequestedTimestamp(t *testing.T) {
 		{"default", nil, "new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, code, err := NewAgentService().mergeAgentsAndGroups(permission.WithIdentity(t.Context(), "user-1", ""), items, "", tc.terms, nil, 1, 1)
+			resp, code, err := NewAgentService().mergeAgentsAndGroups(permission.WithIdentity(t.Context(), "user-1", "user-1"), items, "", tc.terms, nil, 1, 1)
 			if err != nil || code != common.CodeSuccess || resp.Total != 2 || len(resp.Canvas) != 1 {
 				t.Fatalf("merge: response=%+v code=%v err=%v", resp, code, err)
 			}
@@ -2697,7 +2700,10 @@ func TestAgentCompilationGroupsFollowCurrentWorkspace(t *testing.T) {
 		}
 	}
 	svc := NewAgentService()
-	personal := permission.WithIdentity(t.Context(), "zqh", "")
+	if err := dao.DB.Create(&entity.UserTenant{ID: "ut-first", UserID: "zqh", TenantID: "zqh", Role: "owner"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	personal := permission.WithIdentity(t.Context(), "zqh", "zqh")
 	team := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "zqh", "team"), "team")
 
 	checkList := func(ctx context.Context, category string, owners []string, wantID string) {

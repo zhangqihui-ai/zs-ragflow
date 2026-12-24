@@ -342,6 +342,7 @@ export function ParsingStatusCell({
         <ReparseDialog
           handleOperationIconClick={handleOperationIconClick}
           visible={reparseDialogVisible}
+          loading={isRunLoading}
           hideModal={hideReparseDialogModal}
         ></ReparseDialog>
       )}

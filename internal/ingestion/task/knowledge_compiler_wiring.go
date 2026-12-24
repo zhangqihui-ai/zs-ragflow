@@ -736,6 +736,7 @@ func newKnowledgeCompilerDepsResolver() kc.DepsResolver {
 
 		return kc.Deps{
 			Chat:            &kcChatInvoker{factory: modelFactory, tenantID: tenantID, llmID: llmID},
+			ResolvedChatID:  llmID,
 			Embed:           embedder,
 			WikiPages:       &kcWikiPageStore{docEngine: kcWiringDeps.Engine},
 			WikiMapVersions: mapStore,

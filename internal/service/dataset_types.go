@@ -164,6 +164,7 @@ type CreateDatasetRequest struct {
 	ParserConfig   map[string]interface{} `json:"parser_config,omitempty"`
 	Language       *string                `json:"language,omitempty"`
 	Permission     *string                `json:"permission,omitempty"`
+	DepartmentIDs  []string               `json:"department_ids,omitempty"`
 	ParserID       *string                `json:"parser_id,omitempty"`
 	PipelineID     *string                `json:"pipeline_id,omitempty"`
 	// PipelineVersionID optionally pins a specific canvas version when
@@ -191,6 +192,7 @@ type UpdateDatasetRequest struct {
 	EmbdID         *string                    `json:"embd_id,omitempty"`
 	EmbeddingModel *string                    `json:"embedding_model,omitempty"`
 	Permission     *string                    `json:"permission,omitempty"`
+	DepartmentIDs  []string                   `json:"department_ids,omitempty"`
 	ParserID       *string                    `json:"parser_id,omitempty"`
 	Pagerank       *int64                     `json:"pagerank,omitempty"`
 	ParserConfig   map[string]interface{}     `json:"parser_config,omitempty"`

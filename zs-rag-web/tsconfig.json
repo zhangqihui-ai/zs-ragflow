@@ -31,6 +31,9 @@
       ],
       "dayjs/*": [
         "../web/node_modules/dayjs/*"
+      ],
+      "@monaco-editor/react": [
+        "../web/node_modules/@monaco-editor/react"
       ]
     }
   },

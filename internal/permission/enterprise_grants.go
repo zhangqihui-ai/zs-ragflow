@@ -94,7 +94,7 @@ func (e *evaluation) silentDB(ctx context.Context) *gorm.DB {
 	return source.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 }
 
-// effectiveDepartmentIDs resolves all department/project-group IDs for userID
+// effectiveDepartmentIDs resolves all department IDs for userID
 // in tenantID, including every ancestor along each materialized path, cached
 // per request evaluation.
 func (e *evaluation) effectiveDepartmentIDs(ctx context.Context, userID, tenantID string) ([]string, error) {
@@ -655,6 +655,9 @@ func (p *communityPolicy) enterpriseDatasetQueryScope(ctx context.Context, query
 	if tenantID == "" {
 		return QueryScope{}, false, nil
 	}
+	if current := TenantIDFromContext(ctx); current != "" && current != tenantID {
+		return QueryScope{}, true, nil
+	}
 	source, ok := p.source.(*databaseSource)
 	if !ok || source.db == nil || !hasTableCached(source.db, entity.ResourceGrant{}.TableName(), &entity.ResourceGrant{}) {
 		return QueryScope{}, false, nil
@@ -688,6 +691,10 @@ func (p *communityPolicy) enterpriseDatasetQueryScope(ctx context.Context, query
 	scope := QueryScope{
 		apply: func(db *gorm.DB) *gorm.DB {
 			db = db.Where("knowledgebase.tenant_id = ? AND knowledgebase.status = ?", tenantID, string(entity.StatusValid))
+			if HasManagementAccess(ctx, userID, tenantID) {
+				return db
+			}
+			db = db.Where("(knowledgebase.permission <> ? OR knowledgebase.created_by = ?)", string(entity.TenantPermissionMe), userID)
 			var grantMatchSQL string
 			var grantArgs []interface{}
 			if len(deptIDs) > 0 {
@@ -724,7 +731,7 @@ func (p *communityPolicy) enterpriseDatasetQueryScope(ctx context.Context, query
 			// Admins can manage non-private team datasets even without an explicit grant row,
 			// but NEVER bypass private datasets owned by other users.
 			if isAdmin {
-				return db.Where("("+grantMatchSQL+" OR knowledgebase.permission <> ?)", append(grantArgs, string(entity.TenantPermissionMe))...)
+				return db.Where("("+grantMatchSQL+" OR knowledgebase.permission = ? OR knowledgebase.created_by = ?)", append(grantArgs, string(entity.TenantPermissionTeam), userID)...)
 			}
 
 			// Fallback for datasets that have not yet been backfilled into resource_grant.
@@ -738,8 +745,8 @@ func (p *communityPolicy) enterpriseDatasetQueryScope(ctx context.Context, query
 				return db.Where("("+grantMatchSQL+" OR ("+noGrantSQL+" AND knowledgebase.created_by = ?))", append(grantArgs, userID)...)
 			}
 			return db.Where(
-				"("+grantMatchSQL+" OR ("+noGrantSQL+" AND (knowledgebase.permission <> ? OR knowledgebase.created_by = ?)))",
-				append(grantArgs, string(entity.TenantPermissionMe), userID)...,
+				"("+grantMatchSQL+" OR ("+noGrantSQL+" AND (knowledgebase.permission = ? OR knowledgebase.created_by = ?)))",
+				append(grantArgs, string(entity.TenantPermissionTeam), userID)...,
 			)
 		},
 	}

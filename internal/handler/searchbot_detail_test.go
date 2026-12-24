@@ -44,10 +44,16 @@ func setupSearchbotDetailHandlerDB(t *testing.T) {
 		t.Fatalf("failed to open sqlite: %v", err)
 	}
 
-	if err := db.AutoMigrate(&entity.User{}, &entity.UserTenant{}, &entity.Search{}, &entity.APIToken{}); err != nil {
+	if err := db.AutoMigrate(&entity.Tenant{}, &entity.User{}, &entity.UserTenant{}, &entity.Search{}, &entity.APIToken{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 
+	status := "1"
+	for _, id := range []string{"tenant-1", "user-2"} {
+		if err := db.Create(&entity.Tenant{ID: id, WorkspaceType: entity.WorkspaceEnterprise, Status: &status}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	orig := dao.DB
 	dao.DB = db
 	t.Cleanup(func() {

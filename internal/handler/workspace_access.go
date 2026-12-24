@@ -77,6 +77,9 @@ func workspaceRouteFeature(method, route string) (permission.Feature, permission
 }
 
 func allowsWorkspaceRequest(role, method, route string) bool {
+	if strings.HasPrefix(route, "/api/v1/platform/") {
+		return true
+	}
 	if role != service.TenantRoleViewer && role != service.TenantRoleNormal {
 		return true
 	}

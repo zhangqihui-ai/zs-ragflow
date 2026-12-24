@@ -26,6 +26,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go/encoding/httpbinding"
 	"go.uber.org/zap"
 )
@@ -177,6 +178,54 @@ func (b *s3Base) Remove(ctx context.Context, bucket, fnm string, tenantID ...str
 		return err
 	}
 
+	return nil
+}
+
+// RemoveObjects deletes multiple objects using S3's native DeleteObjects API
+// in batches of up to 1000 keys. Missing keys or buckets are ignored.
+func (b *s3Base) RemoveObjects(ctx context.Context, bucket string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	byBucket := make(map[string][]string, 1)
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		resolvedBucket, resolvedKey := b.resolve(bucket, key)
+		byBucket[resolvedBucket] = append(byBucket[resolvedBucket], resolvedKey)
+	}
+	const maxBatch = 1000
+	for resolvedBucket, resolvedKeys := range byBucket {
+		for start := 0; start < len(resolvedKeys); start += maxBatch {
+			end := min(start+maxBatch, len(resolvedKeys))
+			objs := make([]s3types.ObjectIdentifier, 0, end-start)
+			for _, k := range resolvedKeys[start:end] {
+				objs = append(objs, s3types.ObjectIdentifier{Key: aws.String(k)})
+			}
+			out, err := b.client().DeleteObjects(ctx, &s3.DeleteObjectsInput{
+				Bucket: aws.String(resolvedBucket),
+				Delete: &s3types.Delete{
+					Objects: objs,
+					Quiet:   aws.Bool(true),
+				},
+			})
+			if err != nil {
+				if isS3NotFound(err) {
+					continue
+				}
+				common.Error("Failed to remove objects in batch", err, zap.String("bucket", resolvedBucket), zap.Error(err))
+				return err
+			}
+			for _, delErr := range out.Errors {
+				code := aws.ToString(delErr.Code)
+				if code == "NoSuchKey" || code == "NoSuchBucket" {
+					continue
+				}
+				return fmt.Errorf("delete object %s/%s: %s (%s)", resolvedBucket, aws.ToString(delErr.Key), code, aws.ToString(delErr.Message))
+			}
+		}
+	}
 	return nil
 }
 

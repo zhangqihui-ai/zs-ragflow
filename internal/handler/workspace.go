@@ -71,12 +71,11 @@ func (h *TenantHandler) ArchiveWorkspace(c *gin.Context) {
 
 func (h *TenantHandler) GetWorkspaceLeaveDetails(c *gin.Context) {
 	tenantID := c.Param("tenant_id")
-	if targetUserID := c.Query("user_id"); targetUserID != "" {
-		details, err := h.tenantService.WorkspaceMemberRemovalDetails(c.Request.Context(), tenantID, targetUserID)
-		respondWorkspace(c, details, err)
-		return
+	targetUserID := c.Param("user_id")
+	if targetUserID == "" {
+		targetUserID = c.Query("user_id")
 	}
-	details, err := h.tenantService.WorkspaceLeaveDetails(c.Request.Context(), tenantID)
+	details, err := h.tenantService.WorkspaceLeaveDetails(c.Request.Context(), tenantID, targetUserID)
 	respondWorkspace(c, details, err)
 }
 

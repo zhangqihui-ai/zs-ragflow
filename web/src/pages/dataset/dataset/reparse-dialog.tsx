@@ -9,6 +9,7 @@ export const ReparseDialog = memo(
     handleOperationIconClick,
     visible = true,
     hideModal,
+    loading = false,
   }: DialogProps & {
     handleOperationIconClick: (options?: {
       delete: boolean;
@@ -16,6 +17,7 @@ export const ReparseDialog = memo(
     }) => void;
     visible: boolean;
     hideModal: () => void;
+    loading?: boolean;
   }) => {
     const { t } = useTranslation();
 
@@ -58,6 +60,7 @@ export const ReparseDialog = memo(
         onOk={() => handleSave()}
         onCancel={() => handleCancel()}
         open={visible}
+        loading={loading}
         okButtonText={t('common.confirm')}
         content={{
           title: t(`knowledgeDetails.clearChunksReparseTip`),

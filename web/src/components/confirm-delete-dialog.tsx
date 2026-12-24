@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/alert-dialog';
 
 import { DialogProps } from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { RAGFlowAvatar } from './ragflow-avatar';
 import { Separator } from './ui/separator';
@@ -43,6 +43,7 @@ interface IProps {
   };
   okButtonText?: string;
   cancelButtonText?: string;
+  loading?: boolean;
   testId?: string;
   confirmButtonTestId?: string;
   cancelButtonTestId?: string;
@@ -60,6 +61,7 @@ export function ConfirmDeleteDialog({
   content,
   okButtonText,
   cancelButtonText,
+  loading = false,
   testId,
   confirmButtonTestId,
   cancelButtonTestId,
@@ -89,6 +91,7 @@ export function ConfirmDeleteDialog({
             {title ?? t('common.deleteModalTitle')}
             <AlertDialogCancel
               onClick={onCancel}
+              disabled={loading}
               className="border-none bg-transparent hover:border-none hover:bg-transparent absolute right-3 top-3 hover:text-text-primary"
             >
               <X size={16} />
@@ -111,6 +114,7 @@ export function ConfirmDeleteDialog({
         <AlertDialogFooter className="px-5 flex items-center">
           <AlertDialogCancel
             onClick={onCancel}
+            disabled={loading}
             data-testid={
               cancelButtonTestId ?? 'confirm-delete-dialog-cancel-btn'
             }
@@ -120,10 +124,12 @@ export function ConfirmDeleteDialog({
           <AlertDialogAction
             className="bg-state-error text-text-primary hover:text-text-primary hover:bg-state-error"
             onClick={onOk}
+            disabled={loading}
             data-testid={
               confirmButtonTestId ?? 'confirm-delete-dialog-confirm-btn'
             }
           >
+            {loading && <Loader2 className="mr-1.5 size-4 animate-spin" />}
             {okButtonText || t('common.delete')}
           </AlertDialogAction>
         </AlertDialogFooter>

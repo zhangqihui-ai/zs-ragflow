@@ -52,6 +52,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"ragflow/internal/admin"
 	"ragflow/internal/agent/component"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
@@ -106,6 +107,9 @@ func startServer(ctx context.Context, serverName string, arguments *bootstrap.Se
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	if err := admin.NewService().InitDefaultAdmin(); err != nil {
+		return err
+	}
 	// Initialize service layer
 	userService := service.NewUserService()
 	userTenantService := service.NewUserTenantService()

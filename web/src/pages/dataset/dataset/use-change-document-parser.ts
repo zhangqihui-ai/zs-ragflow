@@ -7,13 +7,15 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { IDocumentInfo } from '@/interfaces/database/document';
 import { IChangeParserRequestBody } from '@/interfaces/request/document';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 export const useChangeDocumentParser = () => {
   const queryClient = useQueryClient();
   const { setDocumentPipelineParser, loading } = useSetDocumentPipelineParser();
-  const { runDocumentByIds } = useRunDocument();
+  const { runDocumentByIds, loading: runLoading } = useRunDocument();
   const [record, setRecord] = useState<IDocumentInfo>({} as IDocumentInfo);
+  const [reparseSubmitting, setReparseSubmitting] = useState(false);
+  const reparseInFlightRef = useRef(false);
 
   const {
     visible: changeParserVisible,
@@ -66,7 +68,12 @@ export const useChangeDocumentParser = () => {
   // Chunks exist and the parser settings just changed, so ask before dropping
   // them and re-ingesting with the saved settings.
   const confirmReparse = useCallback(async () => {
+    if (reparseInFlightRef.current) {
+      return;
+    }
     if (record?.id) {
+      reparseInFlightRef.current = true;
+      setReparseSubmitting(true);
       try {
         await runDocumentByIds({
           documentIds: [record.id],
@@ -75,6 +82,9 @@ export const useChangeDocumentParser = () => {
         });
       } catch (error) {
         console.warn(error);
+      } finally {
+        reparseInFlightRef.current = false;
+        setReparseSubmitting(false);
       }
     }
     hideReparseModal();
@@ -96,6 +106,7 @@ export const useChangeDocumentParser = () => {
     showChangeParserModal: handleShowChangeParserModal,
     changeParserRecord: record,
     reparseVisible,
+    reparseLoading: Boolean(runLoading || reparseSubmitting),
     hideReparseModal,
     confirmReparse,
   };

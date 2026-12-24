@@ -52,8 +52,11 @@ func TestResourceGrantCRUDDocumentACLAndForcedOffboarding(t *testing.T) {
 		Grants: []UpsertResourceGrantEntry{
 			{SubjectType: entity.GrantSubjectUser, SubjectID: "alice", PermissionMask: permission.ResourcePermissionWrite},
 		},
-	}); err != nil {
-		t.Fatalf("upsert dataset grant: %v", err)
+	}); err == nil {
+		t.Fatal("direct grants must not bypass dataset visibility")
+	}
+	if err := SetDatasetVisibility(ownerCtx, db, &entity.Knowledgebase{ID: "kb-doc-acl", CreatedBy: "owner", TenantID: "team"}, "team", nil); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.UpsertResourceGrants(ownerCtx, "team", UpsertResourceGrantsInput{
 		ResourceKind: "document",
@@ -86,5 +89,135 @@ func TestResourceGrantCRUDDocumentACLAndForcedOffboarding(t *testing.T) {
 	}
 	if err := permission.NewDatabaseChecker(db).CheckResource(bobCtx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: "kb-alice-priv"}, permission.OperationDelete); err != nil {
 		t.Fatalf("bob should own transferred private dataset: %v", err)
+	}
+}
+
+func TestDepartmentVisibilityMatchesListAndDocumentAccess(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.WorkspaceDepartment{}, &entity.WorkspaceDepartmentMember{}, &entity.ResourceGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	status := entity.TenantMembershipStatusJoined
+	parent, child := "engineering", "backend"
+	kb := &entity.Knowledgebase{ID: "kb", TenantID: "org", Name: "Test", CreatedBy: "author", Permission: "me", Status: &status}
+	for _, v := range []any{
+		&entity.Tenant{ID: "org", WorkspaceType: entity.WorkspaceEnterprise, Status: &status},
+		&entity.WorkspaceDepartment{ID: parent, TenantID: "org", Name: parent, NameKey: parent, Path: "/engineering/"},
+		&entity.WorkspaceDepartment{ID: child, TenantID: "org", Name: child, NameKey: child, ParentID: &parent, Depth: 2, Path: "/engineering/backend/"},
+		kb, &entity.Document{ID: "doc", KbID: "kb", CreatedBy: "author", ParserConfig: entity.JSONMap{}, Status: &status},
+	} {
+		if err := db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, role := range map[string]string{"owner": TenantRoleOwner, "author": TenantRoleNormal, "reader": TenantRoleViewer, "admin": TenantRoleAdmin} {
+		m := &entity.UserTenant{ID: id, TenantID: "org", UserID: id, Role: role, Status: &status}
+		if id == "author" {
+			m.WorkspaceDepartmentID = &parent
+		}
+		if id == "reader" {
+			m.WorkspaceDepartmentID = &child
+		}
+		if err := db.Create(m).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	checker := permission.NewDatabaseChecker(db)
+	author := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "author", "org"), "org")
+	if err := SetDatasetVisibility(author, db, kb, "department", []string{child}); err == nil {
+		t.Fatal("author may not select a descendant they do not belong to")
+	}
+	for _, visibility := range []string{"team", "department", "me"} {
+		var ids []string
+		if visibility == "department" {
+			ids = []string{parent}
+		}
+		if err := SetDatasetVisibility(author, db, kb, visibility, ids); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(kb).Update("permission", visibility).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"owner", "author", "reader", "admin", "platform"} {
+			ctx := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), id, "org"), "org")
+			if id == "platform" {
+				ctx = permission.WithManagementAccess(ctx, id, "org")
+			}
+			want := id == "platform" || id == "author" || visibility == "team" || (id == "reader" && visibility == "department")
+			for _, ref := range []permission.ResourceRef{{Kind: permission.ResourceKindDataset, ID: "kb"}, {Kind: permission.ResourceKindDocument, ID: "doc"}} {
+				err := checker.CheckResource(ctx, ref, permission.OperationRead)
+				if (err == nil) != want {
+					t.Errorf("%s %s %v want %v: %v", visibility, id, ref, want, err)
+				}
+				if id == "reader" && checker.CheckResource(ctx, ref, permission.OperationUpdate) == nil {
+					t.Fatal("viewer can update")
+				}
+			}
+			scope, err := checker.QueryScope(ctx, permission.ScopeQuery{Kind: permission.ResourceKindDataset, Operation: permission.OperationRead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var count int64
+			if err := scope.Apply(db.Model(&entity.Knowledgebase{})).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if (count == 1) != want {
+				t.Errorf("list %s %s count %d want %v", visibility, id, count, want)
+			}
+		}
+	}
+}
+
+func TestEnterpriseOnboardingAndDirectMembership(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.WorkspaceDepartment{}, &entity.WorkspaceDepartmentMember{}); err != nil {
+		t.Fatal(err)
+	}
+	valid := "1"
+	for _, id := range []string{"owner", "new", "another"} {
+		if err := db.Create(&entity.User{ID: id, Email: id + "@example.org", Nickname: id, Status: &valid, IsActive: "1"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := permission.WithIdentity(t.Context(), "owner", "")
+	if id, teams, err := NewUserService().WorkspaceTeams(ctx); err != nil || id != "" || len(teams) != 0 {
+		t.Fatalf("empty onboarding %q %v %v", id, teams, err)
+	}
+	svc := NewTenantService()
+	team, err := svc.CreateWorkspace(ctx, "Enterprise", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if team.StorageQuotaBytes != entity.DefaultWorkspaceQuotaBytes || team.Role != TenantRoleOwner {
+		t.Fatalf("unexpected owner or quota: %+v", team)
+	}
+	ctx = permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "owner", team.ID), team.ID)
+	for _, id := range []string{"a", "b"} {
+		if err := db.Create(&entity.WorkspaceDepartment{ID: id, TenantID: team.ID, Name: id, NameKey: id, Path: "/" + id + "/"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := &AddMemberRequest{Email: "new@example.org", Role: "viewer", DepartmentIDs: []string{"a", "b"}}
+	if _, _, err := svc.AddMember(ctx, team.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	var member entity.UserTenant
+	if err := db.Take(&member, "tenant_id=? AND user_id=?", team.ID, "new").Error; err != nil || member.Status == nil || *member.Status != valid || member.JoinedAt == nil || member.Role != TenantRoleViewer {
+		t.Fatalf("direct join %+v %v", member, err)
+	}
+	var n int64
+	if err := db.Model(&entity.WorkspaceDepartmentMember{}).Where("tenant_id=? AND user_id=?", team.ID, "new").Count(&n).Error; err != nil || n != 2 {
+		t.Fatalf("department links %d %v", n, err)
+	}
+	req.Email = "another@example.org"
+	viewer := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "new", team.ID), team.ID)
+	if _, _, err := svc.AddMember(viewer, team.ID, req); err == nil {
+		t.Fatal("viewer added a member")
+	}
+	platform := permission.WithManagementAccess(permission.WithIdentity(t.Context(), "operator", team.ID), "operator", team.ID)
+	if _, _, err := svc.AddMember(platform, team.ID, req); err != nil {
+		t.Fatal(err)
 	}
 }

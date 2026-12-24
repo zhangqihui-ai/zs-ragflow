@@ -130,9 +130,23 @@ func loadDashboard(ctx context.Context, db *gorm.DB, tenantID, period string, no
 	}
 	r.KnowledgeBases = int64(len(kbs))
 	kbNames := map[string]string{}
-	for _, kb := range kbs {
-		if kb.Permission == string(entity.TenantPermissionTeam) || (viewer != "" && kb.CreatedBy == viewer) {
+	if permission.WorkspaceTeamFromContext(ctx) != "" && db.Migrator().HasTable(&entity.ResourceGrant{}) {
+		scope, err := permission.NewDatabaseChecker(db).QueryScope(ctx, permission.ScopeQuery{Kind: permission.ResourceKindDataset, Operation: permission.OperationRead})
+		if err != nil {
+			return nil, err
+		}
+		var visible []entity.Knowledgebase
+		if err := scope.Apply(db.Model(&entity.Knowledgebase{})).Select("id", "name").Find(&visible).Error; err != nil {
+			return nil, err
+		}
+		for _, kb := range visible {
 			kbNames[kb.ID] = kb.Name
+		}
+	} else {
+		for _, kb := range kbs {
+			if kb.Permission == string(entity.TenantPermissionTeam) || (viewer != "" && kb.CreatedBy == viewer) {
+				kbNames[kb.ID] = kb.Name
+			}
 		}
 	}
 	docs := func() *gorm.DB {
