@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, transformWithEsbuild, type Plugin } from 'vite';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const original = resolve(root, '../web');
@@ -27,6 +27,37 @@ function settingsRoutes(): Plugin {
   };
 }
 
+// PDF.js 2.16 checks the last page before resolving getDocument. Walking
+// every preceding leaf for a flat page tree defeats range loading.
+async function chunkPdfWorker(source: string) {
+  const walk = 'for (let last = kids.length - 1; last >= 0; last--) {';
+  const start = source.indexOf('async getPageDict(pageIndex)');
+  const index = source.indexOf(walk, start);
+  if (start < 0 || index < 0 || index > source.indexOf('nodesToVisit.push(kids[last])', start)) {
+    throw new Error('Review PDF.js page tree traversal for the chunk preview worker');
+  }
+  const lookup = `
+    if (count === kids.length && pageIndex > currentPageIndex) {
+      const ref = kids[pageIndex - currentPageIndex];
+      if (ref instanceof _primitives.Ref && !visitedNodes.has(ref)) {
+        const leaf = await xref.fetchAsync(ref);
+        if (leaf instanceof _primitives.Dict &&
+            _primitives.isName(leaf.getRaw("Type"), "Page") && !leaf.has("Kids") &&
+            leaf.getRaw("Parent")?.toString() === objId) {
+          pageKidsCountCache.put(ref, 1);
+          pageIndexCache.put(ref, pageIndex);
+          return [leaf, ref];
+        }
+      }
+    }
+  `;
+  const code = source.slice(0,index) + lookup + source.slice(index);
+  const result = await transformWithEsbuild(code, 'chunk-pdf.worker.js', {
+    minify: true, sourcemap: false, legalComments: 'inline',
+  });
+  return source.slice(0, source.indexOf('*/') + 2) + '\n' + result.code;
+}
+
 function workspaceLoading(): Plugin {
   const artifactLoading = resolve(
     original,
@@ -39,6 +70,10 @@ function workspaceLoading(): Plugin {
   const documentTable = resolve(
     original,
     'src/pages/dataset/dataset/dataset-table.tsx',
+  );
+  const chunkPdf = resolve(
+    original,
+    'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk/components/document-view-switch/pdf.tsx',
   );
   const chunkRepresentation = resolve(
     original,
@@ -68,6 +103,13 @@ function workspaceLoading(): Plugin {
             ') : (\n            <TableRow>',
             ') : !loading && (\n            <TableRow>',
           );
+      }
+      if (id === chunkPdf) {
+        return source
+          .replace("'@/components/document-preview/pdf-preview'",
+            JSON.stringify(resolve(root, 'src/settings/chunk-pdf-document.tsx')))
+          .replace('  useLayoutEffect,\n', '')
+          .replace('useLayoutEffect(() => {', 'useEffect(() => {');
       }
       if (id === chunkRepresentation) {
         return source
@@ -850,6 +892,12 @@ export default defineConfig(({ mode }) => {
             dest: 'pdfjs-dist',
           },
           {
+            src: resolve(original, 'node_modules/pdfjs-dist/build/pdf.worker.js'),
+            dest: 'pdfjs-dist',
+            rename: 'chunk-pdf.worker.js',
+            transform: chunkPdfWorker,
+          },
+          {
             src: resolve(original, 'node_modules/pdfjs-dist/cmaps'),
             dest: 'pdfjs-dist',
           },
@@ -885,6 +933,7 @@ export default defineConfig(({ mode }) => {
         { find: '@legacy', replacement: original },
         { find: '@parent', replacement: resolve(original, '..') },
         ...[
+          'pdfjs-dist',
           '@tanstack/react-query',
           'react-router',
           'dayjs',

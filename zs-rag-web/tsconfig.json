@@ -20,6 +20,8 @@
       "node"
     ],
     "paths": {
+      "pdfjs-dist": ["../web/node_modules/pdfjs-dist"],
+      "react-hook-form": ["../web/node_modules/react-hook-form"],
       "@tanstack/react-query": [
         "../web/node_modules/@tanstack/react-query"
       ],
