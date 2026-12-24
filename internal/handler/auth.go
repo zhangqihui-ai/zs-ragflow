@@ -244,6 +244,11 @@ func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 			if !resolveManagement(c, identity) {
 				return
 			}
+			if identity.TenantID != "" && !permission.HasManagementAccess(c.Request.Context(), identity.User.ID, identity.TenantID) {
+				identity.WorkspaceTeamID = identity.TenantID
+				identity.WorkspaceRole = permission.RoleOwner
+				c.Request = c.Request.WithContext(permission.WithManagementAccess(c.Request.Context(), identity.User.ID, identity.TenantID))
+			}
 		}
 		if identity.User.MustChangePassword && c.Request.URL.Path != "/api/v1/platform/password" && c.FullPath() != "/api/v1/users/me/workspace-teams" && c.FullPath() != "/api/v1/auth/logout" && !(c.FullPath() == "/api/v1/users/me" && c.Request.Method == "GET") {
 			common.RespondError(c, common.CodeForbidden, "请先修改初始密码")

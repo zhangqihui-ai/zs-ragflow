@@ -1076,7 +1076,7 @@ func (s *Service) ListEnvironments() ([]map[string]interface{}, error) {
 	// DEFAULT_SUPERUSER_EMAIL
 	defaultSuperuserEmail := globalConfig.GetEnvDefaultSuperUserEmail()
 	if defaultSuperuserEmail == "" {
-		defaultSuperuserEmail = "admin@ragflow.io"
+		defaultSuperuserEmail = "admin@zs.com"
 	}
 	result = append(result, map[string]interface{}{
 		"env":   "DEFAULT_SUPERUSER_EMAIL",
@@ -1267,13 +1267,12 @@ func configuredSuperuserNickname() string {
 }
 
 // configuredSuperuserEmail returns DEFAULT_SUPERUSER_EMAIL when it is
-// non-empty after trim, and "admin@ragflow.io" otherwise. The unset default
-// matches Python's init_default_admin.
+// non-empty after trim, and "admin@zs.com" otherwise.
 func configuredSuperuserEmail() string {
 	if email := strings.TrimSpace(common.GetEnv(common.EnvDefaultSuperuserEmail)); email != "" {
 		return email
 	}
-	return "admin@ragflow.io"
+	return "admin@zs.com"
 }
 
 // configuredSuperuserPassword reads the password for a new superuser.
@@ -1409,7 +1408,7 @@ func (s *Service) InitDefaultAdmin() error {
 		user := &entity.User{
 			ID:                 userID,
 			Email:              defaultEmail,
-			MustChangePassword: true,
+			MustChangePassword: false,
 			Nickname:           defaultNickname,
 			Password:           &hashedPassword,
 			AccessToken:        &accessToken,
@@ -1425,8 +1424,32 @@ func (s *Service) InitDefaultAdmin() error {
 			return fmt.Errorf("can't init admin: %w", err)
 		}
 
-		common.Info("Init default super user successfully")
+		common.Info("Init default super user successfully", zap.String("email", defaultEmail))
 		return nil
+	}
+
+	// Migrate legacy default superuser email (admin@ragflow.io) to configured default (admin@zs.com)
+	// if no account already occupies the target email.
+	if defaultEmail != "admin@ragflow.io" {
+		var existingTarget int64
+		if err := dao.DB.Model(&entity.User{}).Where("email = ?", defaultEmail).Count(&existingTarget).Error; err == nil && existingTarget == 0 {
+			for _, user := range users {
+				if strings.EqualFold(strings.TrimSpace(user.Email), "admin@ragflow.io") {
+					updates := map[string]interface{}{"email": defaultEmail}
+					if user.MustChangePassword {
+						updates["must_change_password"] = false
+					}
+					if err := dao.DB.Model(&entity.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
+						common.Warn("Failed to migrate legacy superuser email", zap.Error(err))
+					} else {
+						user.Email = defaultEmail
+						user.MustChangePassword = false
+						common.Info("Migrated legacy superuser email", zap.String("email", defaultEmail))
+					}
+					break
+				}
+			}
+		}
 	}
 
 	for _, user := range users {

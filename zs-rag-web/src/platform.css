@@ -28,6 +28,33 @@
   min-width: 0;
   overflow: auto;
 }
+.platform-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.platform-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+.platform-tab:hover {
+  color: var(--ink);
+}
+.platform-tab.active {
+  color: var(--nav-active-text);
+  border-bottom-color: var(--nav-active-text);
+  font-weight: 500;
+}
 .enterprise-grid {
   margin-top: 16px;
   overflow: auto;

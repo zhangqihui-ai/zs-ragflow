@@ -225,3 +225,50 @@ func TestEnterpriseWorkspaceMembershipAndOwnership(t *testing.T) {
 		t.Fatal("archived workspace was still accessible")
 	}
 }
+
+func TestSuperuserCanListAndSwitchAllEnterpriseWorkspaces(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+
+	valid := string(entity.StatusValid)
+	invalid := string(entity.StatusInvalid)
+	isSuper := true
+	nameA := "Alpha Corp"
+	nameB := "Beta Corp"
+	nameArchived := "Archived Corp"
+	for _, row := range []any{
+		&entity.User{ID: "admin-1", Nickname: "admin", Email: "admin@zs.com", IsActive: "1", Status: &valid, IsSuperuser: &isSuper},
+		&entity.Tenant{ID: "org-a", Name: &nameA, WorkspaceType: entity.WorkspaceEnterprise, Status: &valid},
+		&entity.Tenant{ID: "org-b", Name: &nameB, WorkspaceType: entity.WorkspaceEnterprise, Status: &valid},
+		&entity.Tenant{ID: "org-archived", Name: &nameArchived, WorkspaceType: entity.WorkspaceEnterprise, Status: &invalid},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	userSvc := NewUserService()
+	ctx := permission.WithIdentity(t.Context(), "admin-1", "")
+	currentID, teams, err := userSvc.WorkspaceTeams(ctx)
+	if err != nil {
+		t.Fatalf("WorkspaceTeams failed: %v", err)
+	}
+	if len(teams) != 2 || teams[0].ID != "org-a" || teams[1].ID != "org-b" {
+		t.Fatalf("expected 2 active enterprise teams for superuser, got %+v", teams)
+	}
+	if currentID != "org-a" {
+		t.Fatalf("expected default currentID org-a, got %q", currentID)
+	}
+	for _, team := range teams {
+		if team.Role != TenantRoleOwner {
+			t.Fatalf("expected owner role for superuser in %s, got %s", team.ID, team.Role)
+		}
+	}
+
+	if err := userSvc.CheckWorkspaceTeam(ctx, "org-b"); err != nil {
+		t.Fatalf("superuser should switch to org-b: %v", err)
+	}
+	if err := userSvc.CheckWorkspaceTeam(ctx, "org-archived"); err == nil {
+		t.Fatal("superuser should not switch to archived workspace")
+	}
+}

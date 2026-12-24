@@ -464,6 +464,23 @@ func (s *UserService) ResolveAccessToken(ctx context.Context, authorization stri
 	if user.IsActive == "0" || user.Status == nil || *user.Status != "1" {
 		return nil, common.CodeUnauthorized, permission.ErrUnauthenticated
 	}
+	if identity.TenantID == "" && user.IsSuperuser != nil && *user.IsSuperuser {
+		var first entity.Tenant
+		err := dao.DB.WithContext(ctx).
+			Select("id").
+			Where("workspace_type = ? AND status = ?", entity.WorkspaceEnterprise, string(entity.StatusValid)).
+			Order("name, id").
+			Limit(1).
+			Find(&first).Error
+		if err != nil {
+			return nil, common.CodeUnauthorized, err
+		}
+		if first.ID != "" {
+			identity.TenantID = first.ID
+			identity.WorkspaceTeamID = first.ID
+			identity.WorkspaceRole = permission.RoleOwner
+		}
+	}
 	return identity, common.CodeSuccess, nil
 }
 

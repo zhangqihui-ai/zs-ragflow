@@ -81,9 +81,9 @@ func TestCustomRoleAssignmentEnforcementAndDefaultInvite(t *testing.T) {
 	joined := entity.TenantMembershipStatusJoined
 	for _, row := range []interface{}{
 		&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise, Status: &joined, InviteEnabled: true},
-		&entity.User{ID: "owner", Email: "owner@example.com", Nickname: "Owner", Status: &joined},
-		&entity.User{ID: "member", Email: "member@example.com", Nickname: "Member", Status: &joined},
-		&entity.User{ID: "invitee", Email: "invitee@example.com", Nickname: "Invitee", Status: &joined},
+		&entity.User{ID: "owner", Email: "owner@example.com", Nickname: "Owner", IsActive: "1", Status: &joined},
+		&entity.User{ID: "member", Email: "member@example.com", Nickname: "Member", IsActive: "1", Status: &joined},
+		&entity.User{ID: "invitee", Email: "invitee@example.com", Nickname: "Invitee", IsActive: "1", Status: &joined},
 		&entity.UserTenant{ID: "ut-owner", TenantID: "team", UserID: "owner", Role: TenantRoleOwner, Status: &joined},
 		&entity.UserTenant{ID: "ut-member", TenantID: "team", UserID: "member", Role: TenantRoleNormal, Status: &joined},
 		&entity.Knowledgebase{ID: "kb-1", TenantID: "team", Name: "KB 1", CreatedBy: "owner", Permission: "team", Status: &joined},
@@ -100,7 +100,6 @@ func TestCustomRoleAssignmentEnforcementAndDefaultInvite(t *testing.T) {
 	svc := NewTenantService()
 	ownerCtx := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "owner", "team"), "team")
 	memberCtx := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "member", "team"), "team")
-	inviteeCtx := permission.WithIdentity(t.Context(), "invitee", "")
 
 	isDef := true
 	role, err := svc.CreateTenantRole(ownerCtx, "team", SaveTenantRoleInput{
@@ -165,19 +164,16 @@ func TestCustomRoleAssignmentEnforcementAndDefaultInvite(t *testing.T) {
 		t.Fatal("expected UpsertResourceGrants to be denied without dataset Share feature permission")
 	}
 
-	// Inviting without explicit role should apply the default custom role on acceptance.
+	// Enrolling without explicit role should apply the default custom role immediately.
 	if _, _, err := svc.AddMember(ownerCtx, "team", &AddMemberRequest{Email: "invitee@example.com"}); err != nil {
 		t.Fatalf("AddMember failed: %v", err)
-	}
-	if _, err := svc.AcceptInvite(inviteeCtx, "team"); err != nil {
-		t.Fatalf("AcceptInvite failed: %v", err)
 	}
 	var accepted entity.UserTenant
 	if err := db.Where("tenant_id = ? AND user_id = ?", "team", "invitee").Take(&accepted).Error; err != nil {
 		t.Fatal(err)
 	}
 	if accepted.Role != role.ID {
-		t.Fatalf("expected accepted invitee to receive default custom role %q, got %q", role.ID, accepted.Role)
+		t.Fatalf("expected enrolled member to receive default custom role %q, got %q", role.ID, accepted.Role)
 	}
 }
 
@@ -198,8 +194,8 @@ func TestMemberRemovalAndDepartmentDeletionCleanUpResourceGrants(t *testing.T) {
 	joined := entity.TenantMembershipStatusJoined
 	for _, row := range []interface{}{
 		&entity.Tenant{ID: "team", WorkspaceType: entity.WorkspaceEnterprise, Status: &joined, InviteEnabled: true},
-		&entity.User{ID: "owner", Email: "owner@example.com", Nickname: "Owner", Status: &joined},
-		&entity.User{ID: "member", Email: "member@example.com", Nickname: "Member", Status: &joined},
+		&entity.User{ID: "owner", Email: "owner@example.com", Nickname: "Owner", IsActive: "1", Status: &joined},
+		&entity.User{ID: "member", Email: "member@example.com", Nickname: "Member", IsActive: "1", Status: &joined},
 		&entity.UserTenant{ID: "ut-owner", TenantID: "team", UserID: "owner", Role: TenantRoleOwner, Status: &joined},
 		&entity.UserTenant{ID: "ut-member", TenantID: "team", UserID: "member", Role: TenantRoleNormal, Status: &joined},
 		&entity.WorkspaceDepartment{ID: "dept-1", TenantID: "team", Name: "TempGroup", NameKey: "tempgroup", Path: "/dept-1/", Depth: 1},
@@ -259,18 +255,22 @@ func TestMemberRemovalAndDepartmentDeletionCleanUpResourceGrants(t *testing.T) {
 		t.Fatalf("expected 0 remaining user grants after removal, got %d", remainingUserGrants)
 	}
 
-	// Re-invite member as viewer: old Manage grant on kb-team must NOT resurrect!
+	// Re-enroll member as viewer: old Manage grant on kb-team must NOT resurrect!
 	if _, _, err := svc.AddMember(ownerCtx, "team", &AddMemberRequest{Email: "member@example.com", Role: TenantRoleViewer}); err != nil {
-		t.Fatalf("re-invite failed: %v", err)
-	}
-	if _, err := svc.AcceptInvite(permission.WithIdentity(t.Context(), "member", ""), "team"); err != nil {
-		t.Fatalf("AcceptInvite failed: %v", err)
+		t.Fatalf("re-enroll failed: %v", err)
 	}
 	if err := permission.NewDatabaseChecker(db).CheckResource(memberCtx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: "kb-team"}, permission.OperationRead); err == nil {
-		t.Fatal("re-invited member resurrected old grant on kb-team")
+		t.Fatal("re-enrolled member resurrected old grant on kb-team")
 	}
 
-	// Deleting department must clean up its department-level resource_grant rows.
+	// Active department grant blocks deletion; once expired, deleting department cleans up stale grant rows.
+	if err := svc.DeleteWorkspaceDepartment(ownerCtx, "team", "dept-1"); err == nil {
+		t.Fatal("expected active department grant to block deletion")
+	}
+	expiredAt := int64(1)
+	if err := db.Model(&entity.ResourceGrant{}).Where("id = ?", "g-team-dept").Update("expires_at", expiredAt).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := svc.DeleteWorkspaceDepartment(ownerCtx, "team", "dept-1"); err != nil {
 		t.Fatalf("DeleteWorkspaceDepartment failed: %v", err)
 	}

@@ -13,7 +13,7 @@ import {
   Power,
 } from "lucide-react";
 import { api, readSession, clearSession, encryptPassword } from "./session";
-import { switchWorkspace, type WorkspaceTeams } from "./workspace-api";
+import { switchWorkspace, switchWorkspaceAndNavigate, type WorkspaceTeams } from "./workspace-api";
 import { FormDialog } from "./form-dialog";
 import "./platform.css";
 
@@ -246,7 +246,13 @@ export function ManagementBanner({ until, name }: { until: number; name?: string
   );
 }
 
-export function PlatformPage({ tab }: { tab: string }) {
+export function PlatformPage({
+  tab,
+  onTabChange,
+}: {
+  tab: string;
+  onTabChange?: (nextTab: string) => void;
+}) {
   const [data, setData] = useState<Overview>();
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -328,6 +334,27 @@ export function PlatformPage({ tab }: { tab: string }) {
   const teamName = (id: string) => data?.teams.find((t) => t.id === id)?.name || "—";
   return (
     <main className="dashboard enterprise-admin">
+      <div className="platform-tabs" role="tablist" aria-label="平台管理视图">
+        {Tabs.map(({ key, name, Icon }) => {
+          const active = key === tab;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={"platform-tab" + (active ? " active" : "")}
+              onClick={() => {
+                if (onTabChange) onTabChange(key);
+                else location.assign("/?platform=" + key);
+              }}
+            >
+              <Icon size={15} />
+              <span>{name}</span>
+            </button>
+          );
+        })}
+      </div>
       <div className="enterprise-actions">
         <h2>{Tabs.find((t) => t.key === tab)?.name}</h2>
         <input
@@ -425,7 +452,23 @@ export function PlatformPage({ tab }: { tab: string }) {
                             <td>
                               {team.status === "1" ? (
                                 <>
-                                  {button({ action: "enter", team }, LogIn)}
+                                  <button
+                                    key="enter"
+                                    title={Labels.enter}
+                                    aria-label={Labels.enter}
+                                    className="icon-button"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setBusy(true);
+                                      setError("");
+                                      void switchWorkspaceAndNavigate(team.id).catch((e) => {
+                                        setError(message(e));
+                                        setBusy(false);
+                                      });
+                                    }}
+                                  >
+                                    <LogIn size={15} />
+                                  </button>
                                   {button({ action: "quota", team }, HardDrive)}
                                   {button({ action: "archive", team }, Archive)}
                                 </>

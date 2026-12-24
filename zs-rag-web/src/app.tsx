@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   Shapes,
+  ShieldCheck,
   LogOut,
   Users,
   Workflow,
@@ -30,7 +31,7 @@ import {
   type RefObject,
 } from "react";
 import { AccountAvatar, accountName, type AccountProfile } from "./account-avatar";
-import { EnterpriseGate, PlatformPage, ManagementBanner, PlatformNav } from "./platform";
+import { EnterpriseGate, PlatformPage, ManagementBanner } from "./platform";
 import { DashboardContent } from "./dashboard";
 import { DatasetContentShell } from "./dataset-content-shell";
 import {
@@ -70,6 +71,7 @@ import { api, LoginPath, readSession } from "./session";
 const home = { label: "工作台", icon: LayoutDashboard, href: "/" };
 const datasets = { label: "知识库", icon: BookOpen, href: "/datasets" };
 const settings = { label: "账户设置", icon: Settings, href: defaultSettingsPath };
+const platformItem = { label: "平台管理", icon: ShieldCheck, href: "/?platform=teams" };
 const managementIcons = { model: Box, mcp: Plug, team: Users };
 const groups = [
   {
@@ -371,12 +373,15 @@ export function App() {
   const workspaceName = activeWorkspace?.name;
   const viewer = activeWorkspace?.role === "viewer";
   const manage = activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
-  const navigation = groups.map((group) => ({
-    ...group,
-    items: group.items.filter(
+  const navigation = groups.map((group) => {
+    const items = group.items.filter(
       (item) => manage || ![settingsPath + "/model", settingsPath + "/mcp"].includes(item.href),
-    ),
-  }));
+    );
+    if (group.label === "管理" && workspace?.platform_admin) {
+      return { ...group, items: [...items, platformItem] };
+    }
+    return { ...group, items };
+  });
   const loggedIn = data.status === "live";
   const hasData = data.status === "live" || data.status === "demo";
 
@@ -527,39 +532,35 @@ export function App() {
           <strong>ZS-RAG</strong>
         </a>
         <nav className="sidebar-nav" aria-label="工作区导航">
-          {(!onPlatform || activeWorkspace) && (
-            <>
-              <div className="nav-group primary-nav">
-                <button className="nav-link search-trigger" onClick={openSearch}>
-                  <Search size={16} />
-                  <span>快速搜索</span>
-                  <kbd className="key">Ctrl K</kbd>
-                </button>
+          <div className="nav-group primary-nav">
+            <button className="nav-link search-trigger" onClick={openSearch}>
+              <Search size={16} />
+              <span>快速搜索</span>
+              <kbd className="key">Ctrl K</kbd>
+            </button>
+            <NavLink
+              item={home}
+              active={!onPlatform && !isSettingsPage && !isDatasetsPage && !isDatasetDetail && !library}
+            />
+          </div>
+          {navigation.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <h2>{group.label}</h2>
+              {group.items.map((item) => (
                 <NavLink
-                  item={home}
-                  active={!isSettingsPage && !isDatasetsPage && !isDatasetDetail && !library}
+                  key={item.href}
+                  item={item}
+                  active={
+                    item === platformItem
+                      ? Boolean(onPlatform)
+                      : !onPlatform &&
+                        (item.href === (library?.href ?? path) ||
+                          (isDatasetDetail && item === datasets))
+                  }
                 />
-              </div>
-              {navigation.map((group) => (
-                <div className="nav-group" key={group.label}>
-                  <h2>{group.label}</h2>
-                  {group.items.map((item) => (
-                    <NavLink
-                      key={item.href}
-                      item={item}
-                      active={
-                        item.href === (library?.href ?? path) ||
-                        (isDatasetDetail && item === datasets)
-                      }
-                    />
-                  ))}
-                </div>
               ))}
-            </>
-          )}
-          {workspace?.platform_admin && (
-            <PlatformNav tab={platform || (!activeWorkspace ? "teams" : "")} />
-          )}
+            </div>
+          ))}
         </nav>
         <SidebarAccount
           hasSession={hasSession}
@@ -628,7 +629,10 @@ export function App() {
           <ManagementBanner until={workspace.management_until} name={workspaceName} />
         ) : null}
         {onPlatform ? (
-          <PlatformPage tab={platform || "teams"} />
+          <PlatformPage
+            tab={platform || "teams"}
+            onTabChange={(nextTab) => navigate("/?platform=" + nextTab)}
+          />
         ) : (
           <>
             {keepList && (

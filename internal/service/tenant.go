@@ -453,7 +453,14 @@ func (s *TenantService) AddMember(ctx context.Context, tenantID string, req *Add
 	}
 	role := strings.TrimSpace(req.Role)
 	if role == "" {
-		role = TenantRoleNormal
+		resolvedDefault, err := resolveTenantInviteRole(dao.DB.WithContext(ctx), tenantID)
+		if err != nil {
+			return nil, common.CodeServerError, err
+		}
+		role = resolvedDefault.value
+		if role == "" {
+			role = TenantRoleNormal
+		}
 	}
 	if len(req.DepartmentIDs) > 0 {
 		req.DepartmentID = &req.DepartmentIDs[0]

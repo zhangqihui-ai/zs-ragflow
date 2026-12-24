@@ -52,7 +52,25 @@ func (s *UserService) WorkspaceTeams(ctx context.Context) (string, []WorkspaceTe
 	if selected := permission.WorkspaceTeamFromContext(ctx); selected != "" {
 		currentID = selected
 	}
-	if permission.HasManagementAccess(ctx, permission.UserIDFromContext(ctx), currentID) {
+	userID := permission.UserIDFromContext(ctx)
+	if isActiveSuperuser(ctx, dao.DB, userID) {
+		teams, err := listAllEnterpriseWorkspaces(ctx, dao.DB)
+		if err != nil {
+			return "", nil, err
+		}
+		matched := false
+		for _, team := range teams {
+			if team.ID == currentID {
+				matched = true
+				break
+			}
+		}
+		if !matched && len(teams) > 0 {
+			currentID = teams[0].ID
+		}
+		return currentID, teams, nil
+	}
+	if permission.HasManagementAccess(ctx, userID, currentID) {
 		var t entity.Tenant
 		if err := dao.DB.WithContext(ctx).Where("id=?", currentID).Take(&t).Error; err != nil {
 			return "", nil, err
@@ -77,6 +95,95 @@ func (s *UserService) WorkspaceTeams(ctx context.Context) (string, []WorkspaceTe
 	}
 	teams, err := listWorkspaceTeams(ctx, dao.DB)
 	return currentID, teams, err
+}
+
+func isActiveSuperuser(ctx context.Context, db *gorm.DB, userID string) bool {
+	if db == nil || strings.TrimSpace(userID) == "" {
+		return false
+	}
+	var user entity.User
+	err := db.WithContext(ctx).
+		Select("is_superuser", "is_active", "status").
+		Where("id = ?", userID).
+		Take(&user).Error
+	if err != nil {
+		return false
+	}
+	return user.IsSuperuser != nil && *user.IsSuperuser &&
+		user.IsActive == "1" &&
+		user.Status != nil && *user.Status == string(entity.StatusValid)
+}
+
+func listAllEnterpriseWorkspaces(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, error) {
+	var tenants []entity.Tenant
+	if err := db.WithContext(ctx).
+		Select("id", "name", "workspace_type", "description", "create_time", "storage_quota_bytes").
+		Where("workspace_type = ? AND status = ?", entity.WorkspaceEnterprise, string(entity.StatusValid)).
+		Order("name, id").
+		Find(&tenants).Error; err != nil {
+		return nil, err
+	}
+	teams := make([]WorkspaceTeam, 0, len(tenants))
+	ids := make([]string, 0, len(tenants))
+	for _, t := range tenants {
+		name := ""
+		if t.Name != nil {
+			name = *t.Name
+		}
+		teams = append(teams, WorkspaceTeam{
+			ID:                t.ID,
+			Name:              name,
+			WorkspaceType:     t.WorkspaceType,
+			Role:              TenantRoleOwner,
+			Description:       t.Description,
+			CreateTime:        t.CreateTime,
+			StorageQuotaBytes: t.StorageQuotaBytes,
+		})
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return teams, nil
+	}
+	var counts []struct {
+		TenantID, Status string
+		Total            int64
+	}
+	if err := db.WithContext(ctx).Model(&entity.UserTenant{}).Select("tenant_id, status, count(*) AS total").
+		Where("tenant_id IN ? AND status IN ?", ids, []string{entity.TenantMembershipStatusJoined, entity.TenantMembershipStatusInvited, entity.TenantMembershipStatusRequested}).
+		Group("tenant_id, status").Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	byTeam := make(map[string]*WorkspaceTeam, len(teams))
+	for i := range teams {
+		byTeam[teams[i].ID] = &teams[i]
+	}
+	for _, count := range counts {
+		team := byTeam[count.TenantID]
+		if team == nil {
+			continue
+		}
+		switch count.Status {
+		case entity.TenantMembershipStatusJoined:
+			team.MemberCount = count.Total
+		case entity.TenantMembershipStatusInvited:
+			team.PendingCount = count.Total
+		default:
+			team.RequestedCount = count.Total
+		}
+	}
+	usage, err := dao.ListWorkspaceStorage(ctx, db, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]dao.WorkspaceStorage, len(usage))
+	for _, row := range usage {
+		byID[row.TenantID] = row
+	}
+	for i := range teams {
+		row := byID[teams[i].ID]
+		teams[i].StorageUsedBytes, teams[i].DatasetCount = row.UsedBytes, row.DatasetCount
+	}
+	return teams, nil
 }
 
 func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, error) {
@@ -178,6 +285,24 @@ func workspaceRole(ctx context.Context, db *gorm.DB, userID, tenantID string) (p
 }
 
 func workspaceMembership(ctx context.Context, db *gorm.DB, userID, tenantID string) (*permission.Membership, error) {
+	if isActiveSuperuser(ctx, db, userID) {
+		tenant, err := dao.NewTenantDAO().GetByID(ctx, db, tenantID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, permission.ErrMembershipNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		if tenant.WorkspaceType != entity.WorkspaceEnterprise || tenant.Status == nil || *tenant.Status != string(entity.StatusValid) {
+			return nil, permission.ErrMembershipNotFound
+		}
+		return &permission.Membership{
+			UserID:   userID,
+			TenantID: tenantID,
+			Role:     permission.RoleOwner,
+			Active:   true,
+		}, nil
+	}
 	member, err := permission.WorkspaceMembership(ctx, db, userID, tenantID)
 	if err != nil {
 		return nil, err

@@ -415,7 +415,7 @@ func (s *SystemService) ListEnvironments() ([]map[string]interface{}, error) {
 	// DEFAULT_SUPERUSER_EMAIL
 	defaultSuperuserEmail := common.GetEnvSmall(common.EnvDefaultSuperuserEmail)
 	if defaultSuperuserEmail == "" {
-		defaultSuperuserEmail = "admin@ragflow.io"
+		defaultSuperuserEmail = "admin@zs.com"
 	}
 	result = append(result, map[string]interface{}{
 		"env":   "DEFAULT_SUPERUSER_EMAIL",

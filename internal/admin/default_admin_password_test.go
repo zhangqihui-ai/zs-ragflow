@@ -50,8 +50,8 @@ func TestConfiguredSuperuserEmail(t *testing.T) {
 		env  string
 		want string
 	}{
-		{name: "unset", want: "admin@ragflow.io"},
-		{name: "blank", env: " \n", want: "admin@ragflow.io"},
+		{name: "unset", want: "admin@zs.com"},
+		{name: "blank", env: " \n", want: "admin@zs.com"},
 		{name: "configured", env: "  ops@example.com  ", want: "ops@example.com"},
 	}
 	for _, tt := range tests {
