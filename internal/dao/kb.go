@@ -249,18 +249,27 @@ func (dao *KnowledgebaseDAO) ListByResourceIDs(ctx context.Context, db *gorm.DB,
 	}
 	query := db.WithContext(ctx).Model(&entity.Knowledgebase{}).
 		Where("knowledgebase.id IN ?", resourceIDs)
-	return dao.ListByQuery(ctx, query, ownerIDs, pageNumber, itemsPerPage, terms, keywords, parserID, name)
+	items, counts, err := dao.ListByQuery(ctx, query, ownerIDs, pageNumber, itemsPerPage, terms, keywords, parserID, name)
+	return items, counts.Total(), err
 }
+
+type DatasetCounts struct {
+	Personal   int64 `json:"me"`
+	Department int64 `json:"department"`
+	Team       int64 `json:"team"`
+}
+
+func (c DatasetCounts) Total() int64 { return c.Personal + c.Department + c.Team }
 
 // ListByQuery lists knowledge bases using an already-scoped base query. The
 // caller can apply a permission.QueryScope before calling this method, keeping
 // authorization filtering in the same SQL query as count and pagination.
-func (dao *KnowledgebaseDAO) ListByQuery(ctx context.Context, query *gorm.DB, ownerIDs []string, pageNumber, itemsPerPage int, terms []OrderTerm, keywords, parserID, name string) ([]*entity.KnowledgebaseListItem, int64, error) {
+func (dao *KnowledgebaseDAO) ListByQuery(ctx context.Context, query *gorm.DB, ownerIDs []string, pageNumber, itemsPerPage int, terms []OrderTerm, keywords, parserID, name string) ([]*entity.KnowledgebaseListItem, DatasetCounts, error) {
 	if query == nil {
-		return nil, 0, errors.New("dataset list query is nil")
+		return nil, DatasetCounts{}, errors.New("dataset list query is nil")
 	}
 	var kbs []*entity.KnowledgebaseListItem
-	var total int64
+	var counts DatasetCounts
 
 	query = query.WithContext(ctx).
 		Select(`knowledgebase.id, knowledgebase.avatar, knowledgebase.name,
@@ -293,29 +302,43 @@ func (dao *KnowledgebaseDAO) ListByQuery(ctx context.Context, query *gorm.DB, ow
 		query = query.Where("knowledgebase.parser_id = ?", parserID)
 	}
 
+	var grouped []struct {
+		Permission string
+		N          int64
+	}
+	if err := query.Session(&gorm.Session{}).Select("knowledgebase.permission, COUNT(*) AS n").Group("knowledgebase.permission").Scan(&grouped).Error; err != nil {
+		return nil, DatasetCounts{}, err
+	}
+	for _, group := range grouped {
+		switch entity.TenantPermission(group.Permission) {
+		case entity.TenantPermissionTeam:
+			counts.Team += group.N
+		case entity.TenantPermissionDepartment:
+			counts.Department += group.N
+		default:
+			counts.Personal += group.N
+		}
+	}
+
 	// Route the requested terms through knowledgebaseQualifiedOrderClause so a
 	// user-supplied query param can never reach Order() verbatim: the helper
 	// validates against knowledgebaseOrderableColumns (a closed allowlist) and
 	// falls back to "create_time" on a miss.
 	// codeql[go/sql-injection] False positive: knowledgebaseQualifiedOrderClause
-	query = query.Order(knowledgebaseQualifiedOrderClause(terms))
-
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
+	query = query.Order(knowledgebaseQualifiedOrderClause(terms)).Order("knowledgebase.id ASC")
 
 	if pageNumber > 0 && itemsPerPage > 0 {
 		offset := (pageNumber - 1) * itemsPerPage
 		if err := query.Offset(offset).Limit(itemsPerPage).Scan(&kbs).Error; err != nil {
-			return nil, 0, err
+			return nil, DatasetCounts{}, err
 		}
 	} else {
 		if err := query.Scan(&kbs).Error; err != nil {
-			return nil, 0, err
+			return nil, DatasetCounts{}, err
 		}
 	}
 
-	return kbs, total, nil
+	return kbs, counts, nil
 }
 
 // GetOwnerFilterByResourceIDs groups permission-filtered datasets by owner tenant.

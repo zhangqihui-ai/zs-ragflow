@@ -184,7 +184,7 @@ func (h *DatasetsHandler) ListDatasets(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	data, total, code, err := h.datasetsService.ListDatasets(
+	data, counts, code, err := h.datasetsService.ListDatasetsWithCounts(
 		ctx,
 		c.Query("id"),
 		c.Query("name"),
@@ -195,7 +195,7 @@ func (h *DatasetsHandler) ListDatasets(c *gin.Context) {
 		ownerIDs,
 		parserID,
 		ids,
-		c.Query("canvas_id"),
+		c.Query("canvas_id"), c.Query("visibility"),
 	)
 	if err != nil {
 		common.RespondError(c, code, err.Error())
@@ -206,7 +206,8 @@ func (h *DatasetsHandler) ListDatasets(c *gin.Context) {
 		"code":           common.CodeSuccess,
 		"data":           data,
 		"message":        "success",
-		"total_datasets": total,
+		"total_datasets": counts.Total(),
+		"dataset_counts": counts,
 	})
 }
 
@@ -416,7 +417,7 @@ var listDatasetsAllowedParams = map[string]bool{
 	"id": true, "ids": true, "name": true, "page": true, "page_size": true,
 	"orderby": true, "desc": true, "sort": true, "include_parsing_status": true,
 	"keywords": true, "owner_ids": true, "parser_id": true, "type": true,
-	"canvas_id": true,
+	"canvas_id": true, "visibility": true,
 }
 
 var createDatasetAllowedFields = map[string]bool{

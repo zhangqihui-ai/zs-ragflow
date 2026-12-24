@@ -76,12 +76,21 @@ func (h *TenantHandler) AssignWorkspaceDepartment(c *gin.Context) {
 		return
 	}
 	var req struct {
-		DepartmentID json.RawMessage `json:"department_id" binding:"required"`
-		UserIDs      []string        `json:"user_ids"`
-		RemoveIDs    []string        `json:"remove_user_ids"`
+		DepartmentIDs []string        `json:"department_ids"`
+		DepartmentID  json.RawMessage `json:"department_id"`
+		UserIDs       []string        `json:"user_ids"`
+		RemoveIDs     []string        `json:"remove_user_ids"`
 	}
 	var departmentID *string
-	if err := c.ShouldBindJSON(&req); err != nil || json.Unmarshal(req.DepartmentID, &departmentID) != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.RespondError(c, common.CodeBadRequest, "请选择部门和成员")
+		return
+	}
+	if req.DepartmentIDs != nil && req.DepartmentID == nil && len(req.RemoveIDs) == 0 {
+		respondWorkspace(c, nil, h.tenantService.SetMemberDepartments(c.Request.Context(), tenantID, req.UserIDs, req.DepartmentIDs))
+		return
+	}
+	if req.DepartmentIDs != nil || json.Unmarshal(req.DepartmentID, &departmentID) != nil {
 		common.RespondError(c, common.CodeBadRequest, "请选择部门和成员")
 		return
 	}

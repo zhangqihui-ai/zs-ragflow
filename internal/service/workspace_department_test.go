@@ -134,11 +134,37 @@ func TestWorkspaceDepartmentMembershipLifecycle(t *testing.T) {
 	if _, err := svc.SaveWorkspaceDepartment(owner, "team", "", DepartmentInput{Name: "Foreign", ParentID: &foreign.ID}); err == nil {
 		t.Fatal("allowed foreign parent")
 	}
+	batch := []string{"member", "owner"}
+	if err := svc.SetMemberDepartments(member, "team", batch, []string{otherDepartment.ID}); err == nil {
+		t.Fatal("ordinary member changed departments")
+	}
+	if err := svc.SetMemberDepartments(owner, "team", batch, []string{otherDepartment.ID, department.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetMemberDepartments(owner, "team", batch, []string{foreign.ID}); err == nil {
+		t.Fatal("accepted foreign department")
+	}
+	for _, actor := range []string{"owner", "member"} {
+		var links []entity.WorkspaceDepartmentMember
+		if err := db.Where("tenant_id=? AND user_id=?", "team", actor).Order("is_primary desc").Find(&links).Error; err != nil || len(links) != 2 || !links[0].IsPrimary || links[0].DepartmentID != otherDepartment.ID || links[1].IsPrimary || links[1].DepartmentID != department.ID {
+			t.Fatalf("department links: %+v %v", links, err)
+		}
+	}
+	if got, err := svc.ListWorkspaceDepartments(member, "team"); err != nil || got.PrimaryDepartmentID != otherDepartment.ID {
+		t.Fatalf("primary: %+v %v", got, err)
+	}
+	if err := svc.SetMemberDepartments(owner, "team", batch, []string{department.ID}); err != nil {
+		t.Fatal(err)
+	}
 	if err := svc.AssignWorkspaceDepartment(owner, "team", &grandchild.ID, []string{"member"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.AssignWorkspaceDepartment(owner, "team", &otherDepartment.ID, []string{"member"}, nil); err != nil {
 		t.Fatal(err)
+	}
+	departments, err = svc.ListWorkspaceDepartments(member, "team")
+	if err != nil || departments.PrimaryDepartmentID != department.ID {
+		t.Fatalf("primary department: %+v, %v", departments, err)
 	}
 	// Member belongs to department (direct), grandchild (depth 3), and otherDepartment (depth 1):
 	// department ancestor filter must still find member once without double counting.

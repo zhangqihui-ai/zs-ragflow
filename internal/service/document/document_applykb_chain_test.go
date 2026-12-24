@@ -81,6 +81,7 @@ func newDatasetService() *datasetsvc.DatasetService {
 func migrateChainModelTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	if err := db.AutoMigrate(
+		&entity.ResourceGrant{},
 		&entity.Connector{},
 		&entity.Connector2Kb{},
 		&entity.SyncLogs{},

@@ -30,10 +30,11 @@ func SetDatasetVisibility(ctx context.Context, tx *gorm.DB, kb *entity.Knowledge
 		add(entity.GrantSubjectTenant, kb.TenantID, permission.ResourcePermissionWrite)
 	case "department":
 		var allowed []string
-		if err := tx.Table("workspace_department d").Select("DISTINCT d.id").
+		if err := tx.Table("workspace_department d").Select("DISTINCT target.id").
+			Joins("JOIN workspace_department target ON target.tenant_id=d.tenant_id AND (target.id=d.id OR target.id=d.parent_id)").
 			Joins("JOIN user_tenant m ON m.tenant_id=d.tenant_id AND m.user_id=? AND m.status=?", actor, entity.TenantMembershipStatusJoined).
 			Joins("LEFT JOIN workspace_department_member l ON l.tenant_id=m.tenant_id AND l.user_id=m.user_id AND l.department_id=d.id").
-			Where("d.tenant_id=? AND d.id IN ? AND (d.id=m.workspace_department_id OR l.id IS NOT NULL)", kb.TenantID, ids).Pluck("d.id", &allowed).Error; err != nil {
+			Where("d.tenant_id=? AND target.id IN ? AND (d.id=m.workspace_department_id OR l.id IS NOT NULL)", kb.TenantID, ids).Pluck("target.id", &allowed).Error; err != nil {
 			return err
 		}
 		if len(allowed) != len(ids) {

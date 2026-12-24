@@ -57,6 +57,18 @@ func TestWorkspaceTeamsRequireActiveMembership(t *testing.T) {
 	if err != nil || current != "" || !reflect.DeepEqual(teams, want) {
 		t.Fatalf("WorkspaceTeams() = %q, %+v, %v, want %q, %+v", current, teams, err, "", want)
 	}
+	parentID := "research"
+	if err := db.Create(&entity.WorkspaceDepartment{ID: parentID, TenantID: "shared", Name: "研发中心", NameKey: "研发中心"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&entity.WorkspaceDepartment{}).Where("id = ?", departmentID).Update("parent_id", parentID).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, teams, err = service.WorkspaceTeams(ctx)
+	want[0].ParentDepartmentName = "研发中心"
+	if err != nil || !reflect.DeepEqual(teams, want) {
+		t.Fatalf("nested department: %+v, %v", teams, err)
+	}
 	if err := service.CheckWorkspaceTeam(ctx, "shared"); err != nil {
 		t.Fatal(err)
 	}

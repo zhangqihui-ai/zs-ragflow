@@ -29,19 +29,20 @@ import (
 
 // WorkspaceTeam is a team available to the signed-in user.
 type WorkspaceTeam struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	WorkspaceType     string `json:"workspace_type"`
-	Role              string `json:"role"`
-	DepartmentName    string `json:"department_name,omitempty"`
-	Description       string `json:"description,omitempty"`
-	CreateTime        *int64 `json:"create_time,omitempty"`
-	StorageQuotaBytes int64  `json:"storage_quota_bytes,omitempty"`
-	StorageUsedBytes  int64  `json:"storage_used_bytes"`
-	MemberCount       int64  `json:"member_count"`
-	PendingCount      int64  `json:"pending_count,omitempty"`
-	RequestedCount    int64  `json:"requested_count,omitempty"`
-	DatasetCount      int64  `json:"dataset_count"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	WorkspaceType        string `json:"workspace_type"`
+	Role                 string `json:"role"`
+	DepartmentName       string `json:"department_name,omitempty"`
+	ParentDepartmentName string `json:"parent_department_name,omitempty"`
+	Description          string `json:"description,omitempty"`
+	CreateTime           *int64 `json:"create_time,omitempty"`
+	StorageQuotaBytes    int64  `json:"storage_quota_bytes,omitempty"`
+	StorageUsedBytes     int64  `json:"storage_used_bytes"`
+	MemberCount          int64  `json:"member_count"`
+	PendingCount         int64  `json:"pending_count,omitempty"`
+	RequestedCount       int64  `json:"requested_count,omitempty"`
+	DatasetCount         int64  `json:"dataset_count"`
 }
 
 // WorkspaceTeams lists the user's active teams and identifies the current team.
@@ -80,9 +81,10 @@ func (s *UserService) WorkspaceTeams(ctx context.Context) (string, []WorkspaceTe
 func listWorkspaceTeams(ctx context.Context, db *gorm.DB) ([]WorkspaceTeam, error) {
 	var candidates []WorkspaceTeam
 	if err := db.WithContext(ctx).Model(&entity.Tenant{}).
-		Select("tenant.id, tenant.name, tenant.workspace_type, tenant.description, tenant.create_time, tenant.storage_quota_bytes, user_tenant.role, COALESCE(workspace_department.name, '') AS department_name").
+		Select("tenant.id, tenant.name, tenant.workspace_type, tenant.description, tenant.create_time, tenant.storage_quota_bytes, user_tenant.role, COALESCE(workspace_department.name, '') AS department_name, COALESCE(parent_dept.name, '') AS parent_department_name").
 		Joins("JOIN user_tenant ON user_tenant.tenant_id = tenant.id").
 		Joins("LEFT JOIN workspace_department ON workspace_department.id = user_tenant.workspace_department_id AND workspace_department.tenant_id = tenant.id AND tenant.workspace_type = ?", entity.WorkspaceEnterprise).
+		Joins("LEFT JOIN workspace_department AS parent_dept ON parent_dept.id = workspace_department.parent_id AND parent_dept.tenant_id = tenant.id").
 		Where("tenant.workspace_type = ?", entity.WorkspaceEnterprise).
 		Where("tenant.status = ? AND user_tenant.user_id = ? AND user_tenant.status = ?",
 			string(entity.StatusValid), permission.UserIDFromContext(ctx), entity.TenantMembershipStatusJoined).

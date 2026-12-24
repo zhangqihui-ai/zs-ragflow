@@ -44,8 +44,9 @@ type WorkspaceDepartmentItem struct {
 }
 
 type WorkspaceDepartments struct {
-	Departments []WorkspaceDepartmentItem `json:"departments"`
-	MemberCount int64                     `json:"member_count"`
+	PrimaryDepartmentID string                    `json:"primary_department_id,omitempty"`
+	Departments         []WorkspaceDepartmentItem `json:"departments"`
+	MemberCount         int64                     `json:"member_count"`
 }
 
 func (s *TenantService) ListWorkspaceDepartments(ctx context.Context, tenantID string) (*WorkspaceDepartments, error) {
@@ -105,6 +106,9 @@ func (s *TenantService) ListWorkspaceDepartments(ctx context.Context, tenantID s
 		return nil, err
 	}
 	for _, r := range legacyRows {
+		if r.UserID == permission.UserIDFromContext(ctx) {
+			result.PrimaryDepartmentID = r.DepartmentID
+		}
 		addDirect(r.DepartmentID, r.UserID)
 	}
 
@@ -411,11 +415,7 @@ func (s *TenantService) DeleteWorkspaceDepartment(ctx context.Context, tenantID,
 	})
 }
 
-func (s *TenantService) AssignWorkspaceDepartment(ctx context.Context, tenantID string, departmentID *string, addIDs, removeIDs []string) error {
-	if len(removeIDs) > 0 && departmentID == nil {
-		return common.NewCodedError(common.CodeBadRequest, "请指定要移出成员的部门")
-	}
-	userIDs := slices.Concat(addIDs, removeIDs)
+func withDepartmentMembers(ctx context.Context, tenantID string, userIDs []string, apply func(*gorm.DB, []entity.UserTenant) error) error {
 	if len(userIDs) == 0 || len(userIDs) > 100 {
 		return common.NewCodedError(common.CodeBadRequest, "请选择 1 至 100 位正式成员")
 	}
@@ -430,11 +430,6 @@ func (s *TenantService) AssignWorkspaceDepartment(ctx context.Context, tenantID 
 		unique[id] = struct{}{}
 	}
 	return withManagedWorkspace(ctx, tenantID, permission.TenantAdmin, func(tx *gorm.DB) error {
-		if departmentID != nil {
-			if err := loadWorkspaceDepartment(tx, tenantID, *departmentID); err != nil {
-				return err
-			}
-		}
 		var memberships []entity.UserTenant
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "user_id", "workspace_department_id").
 			Where("tenant_id = ? AND user_id IN ? AND status = ?", tenantID, userIDs, entity.TenantMembershipStatusJoined).
@@ -443,6 +438,52 @@ func (s *TenantService) AssignWorkspaceDepartment(ctx context.Context, tenantID 
 		}
 		if len(memberships) != len(unique) {
 			return common.NewCodedError(common.CodeConflict, "只能分配当前团队的正式成员")
+		}
+		return apply(tx, memberships)
+	})
+}
+
+func (s *TenantService) SetMemberDepartments(ctx context.Context, tenantID string, userIDs, departmentIDs []string) error {
+	return withDepartmentMembers(ctx, tenantID, userIDs, func(tx *gorm.DB, _ []entity.UserTenant) error {
+		var primary *string
+		if len(departmentIDs) > 0 {
+			var count int64
+			if err := tx.Model(&entity.WorkspaceDepartment{}).Where("tenant_id = ? AND id IN ?", tenantID, departmentIDs).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != int64(len(departmentIDs)) {
+				return common.NewCodedError(common.CodeBadRequest, "请选择当前企业内不重复的部门")
+			}
+			primary = &departmentIDs[0]
+		}
+		if err := tx.Where("tenant_id = ? AND user_id IN ?", tenantID, userIDs).Delete(&entity.WorkspaceDepartmentMember{}).Error; err != nil {
+			return err
+		}
+		for _, uid := range userIDs {
+			links := make([]entity.WorkspaceDepartmentMember, 0, len(departmentIDs))
+			for i, id := range departmentIDs {
+				links = append(links, entity.WorkspaceDepartmentMember{ID: common.GenerateToken(), TenantID: tenantID, UserID: uid, DepartmentID: id, IsPrimary: i == 0})
+			}
+			if len(links) > 0 {
+				if err := tx.CreateInBatches(&links, 100).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return tx.Model(&entity.UserTenant{}).Where("tenant_id = ? AND user_id IN ?", tenantID, userIDs).Update("workspace_department_id", primary).Error
+	})
+}
+
+func (s *TenantService) AssignWorkspaceDepartment(ctx context.Context, tenantID string, departmentID *string, addIDs, removeIDs []string) error {
+	if len(removeIDs) > 0 && departmentID == nil {
+		return common.NewCodedError(common.CodeBadRequest, "请指定要移出成员的部门")
+	}
+	userIDs := slices.Concat(addIDs, removeIDs)
+	return withDepartmentMembers(ctx, tenantID, userIDs, func(tx *gorm.DB, memberships []entity.UserTenant) error {
+		if departmentID != nil {
+			if err := loadWorkspaceDepartment(tx, tenantID, *departmentID); err != nil {
+				return err
+			}
 		}
 		membershipByUser := make(map[string]entity.UserTenant, len(memberships))
 		for _, m := range memberships {
