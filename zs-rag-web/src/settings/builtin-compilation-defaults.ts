@@ -8,6 +8,8 @@ export const BuiltinDefaultsKey = ['builtin-compilation-defaults'] as const;
 export function useBuiltinCompilationDefaults() {
   return useQuery({
     queryKey: BuiltinDefaultsKey,
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,
     queryFn: ({ signal }) => api<{ templates: ICompilationTemplateBuiltin[]; editable: boolean }>(
       BuiltinDefaultsEndpoint, { signal }, readSession(),
     ),

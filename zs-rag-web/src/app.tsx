@@ -62,7 +62,7 @@ import {
 import { isWorkspaceRoute } from "./settings/workspace-frame";
 import { ThemeControl } from "./theme-control";
 import { WorkspaceTeamControl } from "./workspace-team-control";
-import { loadWorkspaces, type Workspace, type WorkspaceTeams } from "./workspace-api";
+import { loadWorkspaces, publishSharedWorkspace, type Workspace, type WorkspaceTeams } from "./workspace-api";
 import { useDashboard, type Metric, type Period } from "./dashboard-data";
 import { api, LoginPath, readSession } from "./session";
 
@@ -443,7 +443,7 @@ export function App() {
       if (nextPath === "/datasets") {
         setKeepList(true);
         setDatasetListRevision((revision) => revision + 1);
-      } else if (isWorkspaceRoute(nextPath)) {
+      } else if (isWorkspaceRoute(nextPath) && !isWorkspaceRoute(path)) {
         setWorkspaceRevision((revision) => revision + 1);
       }
     }
@@ -532,6 +532,7 @@ export function App() {
   )
     return <EnterpriseGate workspace={workspace} error={workspaceLoadError} />;
   const onPlatform = workspace?.platform_admin && (platform || !activeWorkspace);
+  publishSharedWorkspace(workspace);
   return (
     <div className="app-shell" data-nav-open={navOpen} onClick={followWorkspaceLink}>
       <aside ref={menu} className="sidebar" id="workspace-menu">
@@ -659,12 +660,14 @@ export function App() {
             )}
             {isSettingsPage ? (
               <SettingsShell
+                path={route}
                 viewer={viewer}
                 key={workspaceRevision + String(viewer)}
                 onNavigate={setRoute}
               />
             ) : isDatasetDetail || library ? (
               <DatasetContentShell
+                path={route}
                 key={workspaceRevision}
                 title={library?.label ?? "知识库详情"}
                 onNavigate={setRoute}

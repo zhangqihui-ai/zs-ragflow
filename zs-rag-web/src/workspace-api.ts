@@ -29,6 +29,24 @@ export type WorkspaceTeams = {
   teams: Workspace[];
 };
 
+type WorkspaceBridgeWindow = Window & {
+  __zsWorkspace?: { data: WorkspaceTeams; updatedAt: number };
+};
+
+export function publishSharedWorkspace(data: WorkspaceTeams | undefined) {
+  const host = window as WorkspaceBridgeWindow;
+  if (data) host.__zsWorkspace = { data, updatedAt: Date.now() };
+  else delete host.__zsWorkspace;
+}
+
+export function readSharedWorkspace(): { data: WorkspaceTeams; updatedAt: number } | undefined {
+  try {
+    return (window.parent as WorkspaceBridgeWindow).__zsWorkspace;
+  } catch {
+    return undefined;
+  }
+}
+
 export function switchWorkspace(id: string) {
   return api(
     teamsEndpoint + "/" + encodeURIComponent(id) + "/switch",

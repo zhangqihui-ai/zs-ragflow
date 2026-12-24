@@ -1,6 +1,6 @@
 import { DocumentArtifactPanel } from './document-artifacts';
 import { WorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
-import { loadWorkspaces, teamsEndpoint } from "../workspace-api";
+import { loadWorkspaces, readSharedWorkspace, teamsEndpoint } from "../workspace-api";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import "dayjs/locale/ar";
@@ -13,9 +13,9 @@ import localeData from "dayjs/plugin/localeData";
 import weekOfYear from "dayjs/plugin/weekOfYear";
 import weekYear from "dayjs/plugin/weekYear";
 import weekday from "dayjs/plugin/weekday";
-import { Component, lazy, Suspense, useEffect, type PropsWithChildren } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, type PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, MemoryRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import { Link, MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
@@ -86,7 +86,8 @@ const ChatWidget = lazy(() => import("@/pages/next-chats/widget"));
 const Searches = lazy(() => import("@/pages/next-searches"));
 const SearchDetail = lazy(() => import("@/pages/next-search"));
 const SearchShare = lazy(() => import("@/pages/next-search/share"));
-const Agents = lazy(() => import("@/pages/agents"));
+const loadAgents = () => import("@/pages/agents");
+const Agents = lazy(loadAgents);
 const Agent = lazy(() => import("@/pages/agent"));
 const AgentExplore = lazy(() => import("@/pages/agent/explore"));
 const AgentTemplates = lazy(() => import("@/pages/agents/agent-templates"));
@@ -215,6 +216,9 @@ const initialPath =
   libraryPage(path)
     ? requested
     : defaultSettingsPath;
+if (!publicWorkspace && (path === knowledgeCompilationPath || path === agentsPath || path === agentListPath)) {
+  void loadAgents();
+}
 
 const client = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 2 } },
@@ -223,6 +227,9 @@ const client = new QueryClient({
 function SyncShell() {
   const { setTheme } = useTheme();
   const route = useLocation();
+  const navigate = useNavigate();
+  const currentPathRef = useRef(route.pathname + route.search);
+  currentPathRef.current = route.pathname + route.search;
 
   useEffect(() => {
     const root = window.parent.document.documentElement;
@@ -233,6 +240,24 @@ function SyncShell() {
     observer.observe(root, { attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
   }, [setTheme]);
+
+  useEffect(() => {
+    function onParentNavigate(event: MessageEvent) {
+      if (
+        event.origin !== location.origin ||
+        event.source !== window.parent ||
+        event.data?.type !== "zs-navigate" ||
+        typeof event.data.path !== "string"
+      ) {
+        return;
+      }
+      if (event.data.path !== currentPathRef.current) {
+        navigate(event.data.path, { replace: true });
+      }
+    }
+    window.addEventListener("message", onParentNavigate);
+    return () => window.removeEventListener("message", onParentNavigate);
+  }, [navigate]);
 
   useEffect(() => {
     if (
@@ -252,9 +277,13 @@ function SyncShell() {
 
 function WorkspaceAccess({ children }: PropsWithChildren) {
   const { pathname } = useLocation();
+  const shared = !publicWorkspace ? readSharedWorkspace() : undefined;
   const { data, isError, error } = useQuery({
     queryKey: [teamsEndpoint],
     enabled: !publicWorkspace,
+    initialData: shared?.data,
+    initialDataUpdatedAt: shared?.updatedAt,
+    staleTime: 30_000,
     queryFn: ({ signal }) => loadWorkspaces(signal),
     refetchOnWindowFocus: true,
     retry: (count, err) => !(err instanceof ApiError && err.status === 401) && count < 2,

@@ -7,8 +7,9 @@ export function isWorkspaceRoute(path: string) {
   return isSettingsRoute(path) || isDatasetContentRoute(path) || Boolean(libraryPage(path));
 }
 
-export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, trackLoading = false }: {
+export function WorkspaceFrame({ initial, path, title, onNavigate, onDatasetTitle, trackLoading = false }: {
   initial: string;
+  path?: string;
   title: string;
   onNavigate?: (path: string) => void;
   onDatasetTitle?: (title: { id: string; name: string }) => void;
@@ -16,6 +17,8 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const readyObserver = useRef<MutationObserver>();
+  const readyRef = useRef(false);
+  const lastReportedPath = useRef(initial);
   const [source, setSource] = useState({ path: initial, revision: 0 });
   const [focused, setFocused] = useState(false);
   const [ready, setReady] = useState(false);
@@ -31,13 +34,30 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
     return () => window.clearTimeout(timer);
   }, [trackLoading, ready, source.revision]);
 
-  function loadFrame(path: string) {
+  function loadFrame(nextPath: string) {
     readyObserver.current?.disconnect();
+    readyRef.current = false;
+    lastReportedPath.current = nextPath;
     setFocused(false);
     setReady(false);
     setTimedOut(false);
-    setSource((previous) => ({ path, revision: previous.revision + 1 }));
+    setSource((previous) => ({ path: nextPath, revision: previous.revision + 1 }));
   }
+
+  function navigateFrame(nextPath: string) {
+    if (nextPath === lastReportedPath.current) return;
+    if (nextPath.split('?')[0] !== parsedChunksPath) setFocused(false);
+    if (readyRef.current && frame.current?.contentWindow) {
+      lastReportedPath.current = nextPath;
+      frame.current.contentWindow.postMessage({ type: 'zs-navigate', path: nextPath }, location.origin);
+      return;
+    }
+    loadFrame(nextPath);
+  }
+
+  useEffect(() => {
+    if (path) navigateFrame(path);
+  }, [path]);
 
   useLayoutEffect(() => {
     function onRoute(event: MessageEvent) {
@@ -52,6 +72,7 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
         return;
       }
       if (type === 'zs-workspace-ready') {
+        readyRef.current = true;
         setReady(true);
         return;
       }
@@ -59,6 +80,7 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
       const pathname = path.split('?')[0];
       if (!isWorkspaceRoute(pathname)) return;
       if (pathname !== parsedChunksPath) setFocused(false);
+      lastReportedPath.current = path;
       if (location.pathname + location.search !== path) history.pushState(null, '', path);
       onNavigate?.(path);
     }
@@ -70,13 +92,15 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
         location.reload();
         return;
       }
-      onNavigate?.(location.pathname + location.search);
-      loadFrame(location.pathname + location.search);
+      const fullPath = location.pathname + location.search;
+      onNavigate?.(fullPath);
+      navigateFrame(fullPath);
     }
 
     window.addEventListener('message', onRoute);
     window.addEventListener('popstate', onBack);
     if (frame.current?.contentDocument?.documentElement?.dataset.workspaceReady === 'true') {
+      readyRef.current = true;
       setReady(true);
     }
     return () => {
@@ -89,17 +113,18 @@ export function WorkspaceFrame({ initial, title, onNavigate, onDatasetTitle, tra
   if (source.revision) params.set('reload', String(source.revision));
   const content = <iframe key={source.revision} ref={frame} className="settings-frame" title={title}
     onLoad={(event) => {
-      if (!trackLoading) return;
       readyObserver.current?.disconnect();
       const root = event.currentTarget.contentDocument?.documentElement;
       if (!root) return;
       if (root.dataset.workspaceReady === 'true') {
+        readyRef.current = true;
         setReady(true);
         return;
       }
       const observer = new MutationObserver(() => {
         if (root.dataset.workspaceReady !== 'true') return;
         observer.disconnect();
+        readyRef.current = true;
         setReady(true);
       });
       observer.observe(root, { attributeFilter: ['data-workspace-ready'] });

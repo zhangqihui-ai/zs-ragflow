@@ -110,12 +110,24 @@ func (s *CompilationTemplateService) ListBuiltinDefaults(ctx context.Context) (*
 	for _, override := range overrides {
 		byID[override.TemplateID] = override
 	}
+	needsDefaultLLM := false
 	for _, template := range templates {
 		if override, ok := byID[template.ID]; ok {
 			template.Description = override.Description
 			applyBuiltinDefaultConfig(template.Config, override.Config)
 		}
-		template.Config = fillConfigDefaultLLM(ctx, template.Config, tenantID)
+		if len(template.Config) > 0 {
+			if _, ok := template.Config["llm_id"]; !ok {
+				needsDefaultLLM = true
+			}
+		}
+	}
+	var defaultModelID string
+	if needsDefaultLLM {
+		defaultModelID = resolveDefaultChatModelID(ctx, tenantID)
+	}
+	for _, template := range templates {
+		template.Config = applyConfigDefaultLLM(template.Config, defaultModelID)
 	}
 	return &BuiltinCompilationCatalog{Templates: s.sortBuiltins(templates), Editable: editErr == nil}, nil
 }

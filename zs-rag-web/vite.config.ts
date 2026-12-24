@@ -326,6 +326,7 @@ function chatAssistantAvatar(): Plugin {
 
 function compilationWorkspace(): Plugin {
   const file = resolve(original, 'src/hooks/use-agent-request.ts');
+  const userSettingRequest = resolve(original, 'src/hooks/use-user-setting-request.tsx');
   const agents = resolve(original, 'src/pages/agents/index.tsx');
   const agentTabGroup = resolve(original, 'src/pages/agents/agent-tab-group.tsx');
   const agentTabHook = resolve(original, 'src/pages/agents/hooks/use-agent-tab.ts');
@@ -879,6 +880,22 @@ const SelectedTemplateIndex = 0;`,
           )
           .replace(/^      <header\b[\s\S]*?^      <\/header>\n\n/m, '');
       }
+      if (id === userSettingRequest) {
+        const target = `    queryKey: [UserSettingApiAction.UserInfo],
+    initialData: {},
+    gcTime: 0,`;
+        if (!source.includes(target)) {
+          throw new Error('Could not update useFetchUserInfo cache settings');
+        }
+        return source.replace(
+          target,
+          `    queryKey: [UserSettingApiAction.UserInfo],
+    initialData: {},
+    initialDataUpdatedAt: 0,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,`,
+        );
+      }
       if (id !== file) return;
       const start = source.indexOf('export const useFetchAgentListByPage =');
       const end = source.indexOf('\nexport ', start + 1);
@@ -945,14 +962,65 @@ const SelectedTemplateIndex = 0;`,
       return data?.data;`,
         )
         .replace(
+          '    gcTime: 0,',
+          '    staleTime: 15_000,\n    gcTime: 5 * 60_000,',
+        )
+        .replace(
           '    loading,\n    searchString,',
           '    loading,\n    compilationListError: isCompiler && isError,\n    searchString,',
         );
       const routerImportTarget =
         "import { useParams, useSearchParams } from 'react-router';";
+      const tagsTarget = `    queryKey: AgentKeys.tags(canvasCategory),
+    initialData: [],
+    gcTime: 0,`;
+      const filtersTarget = `    queryKey: AgentKeys.filters(canvasCategory),
+    initialData: { filter: { owner: [], canvas_category: [] }, total: 0 },
+    gcTime: 0,`;
+      const builtinTarget = `    queryKey: BuiltinPipelineKeys.list('builtin'),
+    initialData: { canvas: [], total: 0 },
+    gcTime: 0,`;
       if (!source.includes(routerImportTarget)) {
         throw new Error('Could not add useLocation to use-agent-request.ts');
       }
+      if (!hook.includes('    gcTime: 0,')) {
+        throw new Error('Could not update useFetchAgentListByPage cache settings');
+      }
+      if (!source.slice(end).includes(tagsTarget)) {
+        throw new Error('Could not update useFetchAgentTags cache settings');
+      }
+      if (!source.slice(end).includes(filtersTarget)) {
+        throw new Error('Could not update useFetchAgentFilters cache settings');
+      }
+      if (!source.slice(end).includes(builtinTarget)) {
+        throw new Error('Could not update useFetchBuiltinPipelines cache settings');
+      }
+      const tail = source
+        .slice(end)
+        .replace(
+          tagsTarget,
+          `    queryKey: AgentKeys.tags(canvasCategory),
+    initialData: [],
+    initialDataUpdatedAt: 0,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,`,
+        )
+        .replace(
+          filtersTarget,
+          `    queryKey: AgentKeys.filters(canvasCategory),
+    initialData: { filter: { owner: [], canvas_category: [] }, total: 0 },
+    initialDataUpdatedAt: 0,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,`,
+        )
+        .replace(
+          builtinTarget,
+          `    queryKey: BuiltinPipelineKeys.list('builtin'),
+    initialData: { canvas: [], total: 0 },
+    initialDataUpdatedAt: 0,
+    staleTime: 5 * 60_000,
+    gcTime: 10 * 60_000,`,
+        );
       return (
         `import { compilationKind, filterCompilationPage } from ${JSON.stringify(filter)};\n` +
         `import { pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n` +
@@ -963,7 +1031,7 @@ const SelectedTemplateIndex = 0;`,
             "import { useLocation, useParams, useSearchParams } from 'react-router';",
           ) +
         updated +
-        source.slice(end)
+        tail
       );
     },
   };
@@ -1115,6 +1183,14 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       fs: { allow: [root, original, resolve(root, '../docs/references')] },
+      warmup: {
+        clientFiles: [
+          './src/app.tsx',
+          './src/settings/content.tsx',
+          './src/settings/knowledge-compilation-tabs.tsx',
+          '../web/src/pages/agents/index.tsx',
+        ],
+      },
       watch: {
         usePolling: env.DEV_USE_POLLING === 'true',
         ignored: ['**/reference/paperclip/snapshot/**'],

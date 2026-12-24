@@ -40,19 +40,22 @@ import (
 // fill_config_default_llm: when the config has no explicit llm_id it lazily
 // fills the current member's default chat model id (read-side only; the DB row is left
 // untouched).
-func fillConfigDefaultLLM(ctx context.Context, config entity.JSONMap, tenantID string) entity.JSONMap {
-	if len(config) == 0 || tenantID == "" {
-		return config
-	}
-	if _, ok := config["llm_id"]; ok {
-		return config
+func resolveDefaultChatModelID(ctx context.Context, tenantID string) string {
+	if tenantID == "" {
+		return ""
 	}
 	info, err := NewModelFactory().ResolveDefaultInfo(permission.WithTenantID(ctx, tenantID), entity.ModelTypeChat)
 	if err != nil {
+		return ""
+	}
+	return ModelReference(info)
+}
+
+func applyConfigDefaultLLM(config entity.JSONMap, modelID string) entity.JSONMap {
+	if len(config) == 0 || modelID == "" {
 		return config
 	}
-	modelID := ModelReference(info)
-	if modelID == "" {
+	if _, ok := config["llm_id"]; ok {
 		return config
 	}
 	out := make(entity.JSONMap, len(config)+1)
@@ -61,6 +64,16 @@ func fillConfigDefaultLLM(ctx context.Context, config entity.JSONMap, tenantID s
 	}
 	out["llm_id"] = modelID
 	return out
+}
+
+func fillConfigDefaultLLM(ctx context.Context, config entity.JSONMap, tenantID string) entity.JSONMap {
+	if len(config) == 0 || tenantID == "" {
+		return config
+	}
+	if _, ok := config["llm_id"]; ok {
+		return config
+	}
+	return applyConfigDefaultLLM(config, resolveDefaultChatModelID(ctx, tenantID))
 }
 
 // capitalizeTitle capitalizes the first letter of a lowercase section name for

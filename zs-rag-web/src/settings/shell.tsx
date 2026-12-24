@@ -17,26 +17,35 @@ const icons = {
   api: Unplug,
 };
 
+function resolveSettingsTarget(raw: string, viewer: boolean) {
+  const [rawPath, ...rest] = raw.split("?");
+  const normalized = rawPath.replace(/\/+$/, "");
+  const query = rest.length ? "?" + rest.join("?") : "";
+  if (viewer && (normalized === settingsPath || normalized === defaultSettingsPath)) {
+    return settingsPath + "/profile";
+  }
+  return (settingsPage(normalized) || managementPage(normalized) ? normalized : defaultSettingsPath) + query;
+}
+
 export function SettingsShell({
+  path,
   viewer,
   onNavigate,
 }: {
+  path?: string;
   viewer: boolean;
   onNavigate: (path: string) => void;
 }) {
-  const [initial] = useState(() => {
-    const path = location.pathname.replace(/\/+$/, "");
-    if (viewer && (path === settingsPath || path === defaultSettingsPath))
-      return settingsPath + "/profile";
-    return (
-      (settingsPage(path) || managementPage(path) ? path : defaultSettingsPath) + location.search
-    );
-  });
+  const [initial] = useState(() =>
+    resolveSettingsTarget(path ?? location.pathname + location.search, viewer),
+  );
   const [current, setCurrent] = useState(initial.split("?")[0]);
+  const targetPath = path ? resolveSettingsTarget(path, viewer) : undefined;
+  const effectivePath = targetPath ? targetPath.split("?")[0] : current;
   const handleNavigate = useCallback(
-    (path: string) => {
-      setCurrent(path.split("?")[0]);
-      onNavigate(path);
+    (nextPath: string) => {
+      setCurrent(nextPath.split("?")[0]);
+      onNavigate(nextPath);
     },
     [onNavigate],
   );
@@ -75,8 +84,8 @@ export function SettingsShell({
       </main>
     );
 
-  const selected = settingsPage(current);
-  const management = managementPage(current);
+  const selected = settingsPage(effectivePath);
+  const management = managementPage(effectivePath);
   return (
     <main className={management ? "management-shell" : "settings-shell"}>
       {!management && (
@@ -102,6 +111,7 @@ export function SettingsShell({
       )}
       <WorkspaceFrame
         initial={initial}
+        path={targetPath}
         title={management?.label ?? selected?.label ?? "账户设置"}
         onNavigate={handleNavigate}
       />
