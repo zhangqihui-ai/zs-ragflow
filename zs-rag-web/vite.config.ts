@@ -327,6 +327,9 @@ function chatAssistantAvatar(): Plugin {
 function compilationWorkspace(): Plugin {
   const file = resolve(original, 'src/hooks/use-agent-request.ts');
   const agents = resolve(original, 'src/pages/agents/index.tsx');
+  const agentTabGroup = resolve(original, 'src/pages/agents/agent-tab-group.tsx');
+  const agentTabHook = resolve(original, 'src/pages/agents/hooks/use-agent-tab.ts');
+  const navigateHooks = resolve(original, 'src/hooks/logic-hooks/navigate-hooks.ts');
   const builtinSection = resolve(original, 'src/pages/agents/builtin-pipeline-section.tsx');
   const compilerGroups = resolve(original, 'src/hooks/use-compilation-template-group-request.ts');
   const compilationCard = resolve(
@@ -727,19 +730,91 @@ const SelectedTemplateIndex = 0;`,
             )
         );
       }
+      if (id === agentTabGroup) {
+        const importTarget =
+          "import { AgentTabCategory, AgentTabs, FlowTypeConfig } from './constant';";
+        const mapTarget = 'AgentTabs.map((flowType) => {';
+        if (!source.includes(importTarget) || !source.includes(mapTarget)) {
+          throw new Error('Could not update AgentTabGroup tabs');
+        }
+        return source
+          .replace(
+            importTarget,
+            "import { AgentTabCategory, AgentTabs, FlowType, FlowTypeConfig } from './constant';",
+          )
+          .replace(
+            mapTarget,
+            'AgentTabs.filter((flowType) => flowType === FlowType.Agent).map((flowType) => {',
+          );
+      }
+      if (id === agentTabHook) {
+        const importTarget = "import { useSearchParams } from 'react-router';";
+        const bodyTarget = `  const [searchUrl, setSearchUrl] = useSearchParams();
+
+  const activeCategory = resolveTabCategory(
+    searchUrl.get(AgentQuery.CanvasCategory),
+  );`;
+        if (!source.includes(importTarget) || !source.includes(bodyTarget)) {
+          throw new Error('Could not update useAgentTab for /knowledge-compilation');
+        }
+        return (
+          `import { compilerCategory, knowledgeCompilationPath, pipelineCategory } from ${JSON.stringify(routes)};\n` +
+          source
+            .replace(
+              importTarget,
+              "import { useLocation, useSearchParams } from 'react-router';",
+            )
+            .replace(
+              bodyTarget,
+              `  const { pathname } = useLocation();
+  const [searchUrl, setSearchUrl] = useSearchParams();
+  const isKnowledgeCompilation = pathname.replace(/\\/+$/, '') === knowledgeCompilationPath;
+  const rawCategory = searchUrl.get(AgentQuery.CanvasCategory);
+  const activeCategory = isKnowledgeCompilation
+    ? ((rawCategory === compilerCategory ? compilerCategory : pipelineCategory) as AgentTabCategory)
+    : DefaultTabCategory;`,
+            )
+        );
+      }
+      if (id === navigateHooks) {
+        const navTarget = `      navigate(
+        canvasCategory
+          ? \`\${Routes.Agents}?\${AgentQuery.CanvasCategory}=\${canvasCategory}\`
+          : Routes.Agents,
+      );`;
+        if (!source.includes(navTarget)) {
+          throw new Error('Could not update navigateToAgents for /knowledge-compilation');
+        }
+        return (
+          `import { pipelinesHref } from ${JSON.stringify(routes)};\n` +
+          source.replace(
+            navTarget,
+            `      navigate(
+        canvasCategory === AgentCategory.DataflowCanvas
+          ? pipelinesHref
+          : Routes.Agents,
+      );`,
+          )
+        );
+      }
       if (id === agents) {
         return (
+          `import { useLocation } from 'react-router';\n` +
           `import { CompilationFilter, compilationKind, isStandaloneCompiler } from ${JSON.stringify(filter)};\n` +
           `import { CompilationOwnerHeading, PipelineOwnerFilter, isStandalonePipeline, pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n` +
           `import { BuiltinCompilationSection } from ${JSON.stringify(builtinCompilationSection)};\n` +
           source
             .replace(
+              '  const viewer = useWorkspaceReadOnly();',
+              '  const viewer = useWorkspaceReadOnly();\n  const { pathname } = useLocation();',
+            )
+            .replace(
               'const builtinVisible = shouldShowBuiltinForCategory(activeCategory);',
-              'const builtinVisible = !pipelineOwner(searchUrl) && shouldShowBuiltinForCategory(activeCategory);',
+              'const builtinVisible = !pipelineOwner(pathname, searchUrl) && shouldShowBuiltinForCategory(activeCategory);',
             )
             .replace(
               'leftPanel={\n              <AgentTabGroup',
-              'leftPanel={\n              isStandaloneCompiler(searchUrl) ? <CompilationFilter /> : isStandalonePipeline(searchUrl) ? <PipelineOwnerFilter /> : <AgentTabGroup',
+              'leftPanel={\n              isStandaloneCompiler(pathname, searchUrl) ? <CompilationFilter /> : isStandalonePipeline(pathname, searchUrl) ? <PipelineOwnerFilter /> : <AgentTabGroup',
             )
             .replace(
               'loading: listLoading,',
@@ -768,7 +843,7 @@ const SelectedTemplateIndex = 0;`,
             .replace(
               '              {builtinVisible && (\n                <BuiltinPipelineSection',
               `              {isCompiler && (
-                <BuiltinCompilationSection kind={compilationKind(searchUrl)} searchString={debouncedSearchString} />
+                <BuiltinCompilationSection kind={compilationKind(pathname, searchUrl)} searchString={debouncedSearchString} />
               )}
               {builtinVisible && (
                 <BuiltinPipelineSection`,
@@ -821,7 +896,7 @@ const SelectedTemplateIndex = 0;`,
       const updated = hook
         .replace(
           '  const { searchString',
-          '  const [searchParams] = useSearchParams();\n  const kind = compilationKind(searchParams);\n  const { searchString',
+          '  const { pathname } = useLocation();\n  const [searchParams] = useSearchParams();\n  const kind = compilationKind(pathname, searchParams);\n  const { searchString',
         )
         .replace(
           'const { pagination, setPagination } = useGetPaginationWithRouter();',
@@ -838,7 +913,7 @@ const SelectedTemplateIndex = 0;`,
         )
         .replace(
           '  const owner = filterValue.owner;',
-          '  const ownPipelineId = pipelineOwner(searchParams);\n  const owner = ownPipelineId ? [ownPipelineId] : filterValue.owner;',
+          '  const ownPipelineId = pipelineOwner(pathname, searchParams);\n  const owner = ownPipelineId ? [ownPipelineId] : filterValue.owner;',
         )
         .replace(
           'data, isFetching: loading',
@@ -873,10 +948,20 @@ const SelectedTemplateIndex = 0;`,
           '    loading,\n    searchString,',
           '    loading,\n    compilationListError: isCompiler && isError,\n    searchString,',
         );
+      const routerImportTarget =
+        "import { useParams, useSearchParams } from 'react-router';";
+      if (!source.includes(routerImportTarget)) {
+        throw new Error('Could not add useLocation to use-agent-request.ts');
+      }
       return (
         `import { compilationKind, filterCompilationPage } from ${JSON.stringify(filter)};\n` +
         `import { pipelineOwner } from ${JSON.stringify(pipelineFilter)};\n` +
-        source.slice(0, start) +
+        source
+          .slice(0, start)
+          .replace(
+            routerImportTarget,
+            "import { useLocation, useParams, useSearchParams } from 'react-router';",
+          ) +
         updated +
         source.slice(end)
       );

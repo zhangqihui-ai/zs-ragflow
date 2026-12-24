@@ -7,11 +7,12 @@ export const searchesPath = '/searches';
 export const searchDetailPath = '/search/:id';
 export const searchSharePath = '/search/share';
 export const agentsPath = '/agents';
+export const knowledgeCompilationPath = '/knowledge-compilation';
 export const pipelineCategory = 'dataflow_canvas';
 export const compilerCategory = 'compilation_template_group';
-export const pipelinesHref = agentsPath + '?canvas_category=' + pipelineCategory + '&view=standalone';
-export const compilationOperatorsHref = agentsPath + '?canvas_category=' + compilerCategory + '&view=standalone';
-export const knowledgeCompilationHref = pipelinesHref;
+export const pipelinesHref = knowledgeCompilationPath + '?canvas_category=' + pipelineCategory;
+export const compilationOperatorsHref = knowledgeCompilationPath + '?canvas_category=' + compilerCategory;
+export const knowledgeCompilationHref = knowledgeCompilationPath;
 export const agentListPath = '/agent-list';
 export const agentTemplatesPath = '/agent-templates';
 export const agentDetailPath = '/agent/:id';
@@ -31,15 +32,14 @@ export const memoriesPath = '/memories';
 export const memoryMessagesPath = '/memory/memory-message/:id';
 export const memorySettingsPath = '/memory/memory-setting/:id';
 
-export function standaloneAgentCategory(search: string) {
+export function knowledgeCompilationCategory(path: string, search = '') {
+  if (path.replace(/\/+$/, '') !== knowledgeCompilationPath) return null;
   const params = new URLSearchParams(search);
-  const category = params.get('canvas_category');
-  return params.get('view') === 'standalone' && (category === pipelineCategory || category === compilerCategory)
-    ? category : null;
+  return params.get('canvas_category') === compilerCategory ? compilerCategory : pipelineCategory;
 }
 
 export function libraryPage(path: string, search = ''): { href: string; label: string; title?: string; detail?: string } | undefined {
-  if ([agentsPath, agentListPath, agentTemplatesPath, dataflowResultPath, compilationEditorPath].includes(path)
+  if ([knowledgeCompilationPath, agentsPath, agentListPath, agentTemplatesPath, dataflowResultPath, compilationEditorPath].includes(path)
     || path.startsWith(compilationEditorPath + '/')
     || (path !== agentSharePath && /^\/agent\/[^/]+(?:\/explore)?$/.test(path))
     || /^\/(agent-log-page|pipeline)\/[^/]+$/.test(path)) {
@@ -49,15 +49,11 @@ export function libraryPage(path: string, search = ''): { href: string; label: s
       : path === dataflowResultPath ? '运行结果'
       : path.startsWith('/pipeline/') ? '内置管道'
       : path.endsWith('/explore') ? '探索'
-      : path === agentsPath || path === agentListPath ? undefined : '工作流';
+      : path === knowledgeCompilationPath || path === agentsPath || path === agentListPath ? undefined : '工作流';
     const params = new URLSearchParams(search);
     const category = params.get('canvas_category') ?? params.get('category');
-    if ((path === agentsPath || path === agentListPath) && !standaloneAgentCategory(search)) {
-      const title = category === pipelineCategory ? '数据管道'
-        : category === compilerCategory ? '编译算子' : '智能体';
-      return { href: agentsPath, label: '智能体', title };
-    }
     if (
+      path === knowledgeCompilationPath ||
       category === compilerCategory ||
       path.startsWith(compilationEditorPath) ||
       category === pipelineCategory ||
@@ -65,6 +61,9 @@ export function libraryPage(path: string, search = ''): { href: string; label: s
       path === dataflowResultPath
     ) {
       return { href: knowledgeCompilationHref, label: '知识编译', detail };
+    }
+    if (path === agentsPath || path === agentListPath) {
+      return { href: agentsPath, label: '智能体' };
     }
     return { href: agentsPath, label: '智能体', detail };
   }

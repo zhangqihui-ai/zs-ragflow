@@ -1,13 +1,13 @@
 import { useSearchParams } from 'react-router';
 import { useFetchUserInfo } from '@/hooks/use-user-setting-request';
-import { standaloneAgentCategory } from '../library-routes';
+import { knowledgeCompilationCategory, pipelineCategory } from '../library-routes';
 
-export function isStandalonePipeline(search: URLSearchParams) {
-  return standaloneAgentCategory(search.toString()) === 'dataflow_canvas';
+export function isStandalonePipeline(pathname: string, search: URLSearchParams) {
+  return knowledgeCompilationCategory(pathname, search.toString()) === pipelineCategory;
 }
 
-export function pipelineOwner(search: URLSearchParams) {
-  return isStandalonePipeline(search) ? search.get('pipeline_owner') : null;
+export function pipelineOwner(pathname: string, search: URLSearchParams) {
+  return isStandalonePipeline(pathname, search) ? search.get('pipeline_owner') : null;
 }
 
 export function PipelineOwnerFilter() {

@@ -15,7 +15,7 @@ import weekYear from "dayjs/plugin/weekYear";
 import weekday from "dayjs/plugin/weekday";
 import { Component, lazy, Suspense, useEffect, type PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
+import { Link, MemoryRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
@@ -34,7 +34,6 @@ import {
   parsedChunksPath,
 } from "../dataset-routes";
 import { FrameReady } from "./frame-ready";
-import { isStandaloneCompiler } from "./compilation-filter";
 import { KnowledgeCompilationTabs } from "./knowledge-compilation-tabs";
 import {
   chatDetailPath,
@@ -65,8 +64,13 @@ import {
   builtinCompilationEditorPath,
   builtinPipelinePath,
   compilationEditorPath,
+  compilationOperatorsHref,
+  compilerCategory,
   dataflowResultPath,
-  standaloneAgentCategory,
+  knowledgeCompilationCategory,
+  knowledgeCompilationPath,
+  pipelineCategory,
+  pipelinesHref,
 } from "../library-routes";
 import { ApiError, clearSession, loginUrl, readSession } from "../session";
 import "@legacy/tailwind.css";
@@ -89,16 +93,32 @@ const AgentTemplates = lazy(() => import("@/pages/agents/agent-templates"));
 const AgentLogs = lazy(() => import("@/pages/agents/agent-log-page"));
 const AgentShare = lazy(() => import("@/pages/agent/share"));
 
-function AgentsView() {
-  const { search } = useLocation();
-  const standalone = standaloneAgentCategory(search);
-  const compiler = isStandaloneCompiler(new URLSearchParams(search));
+function KnowledgeCompilationView() {
+  const { pathname, search } = useLocation();
+  const category = knowledgeCompilationCategory(pathname, search) ?? pipelineCategory;
+  const compiler = category === compilerCategory;
   return (
     <div
       className={compiler ? "library-page compilation-list" : "library-page"}
-      data-agent-standalone={Boolean(standalone)}
+      data-agent-standalone="true"
     >
-      {standalone && <KnowledgeCompilationTabs activeCategory={standalone} />}
+      <KnowledgeCompilationTabs activeCategory={category} />
+      <Agents />
+    </div>
+  );
+}
+
+function AgentsView() {
+  const { search } = useLocation();
+  const category = new URLSearchParams(search).get("canvas_category");
+  if (category === pipelineCategory) {
+    return <Navigate to={pipelinesHref} replace />;
+  }
+  if (category === compilerCategory) {
+    return <Navigate to={compilationOperatorsHref} replace />;
+  }
+  return (
+    <div className="library-page">
       <Agents />
     </div>
   );
@@ -326,6 +346,7 @@ if (!publicWorkspace && !readSession()) {
                   <Suspense fallback={null}>
                     <WorkspaceAccess>
                       <Routes>
+                        <Route path={knowledgeCompilationPath} element={<KnowledgeCompilationView />} />
                         <Route path={agentsPath} element={<AgentsView />} />
                         <Route path={agentListPath} element={<AgentsView />} />
                         <Route

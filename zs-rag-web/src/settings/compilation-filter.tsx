@@ -1,5 +1,5 @@
-import { useSearchParams } from 'react-router';
-import { standaloneAgentCategory } from '../library-routes';
+import { useLocation, useSearchParams } from 'react-router';
+import { compilerCategory, knowledgeCompilationCategory } from '../library-routes';
 
 export const CompilationKinds = [
   ['knowledge_graph', 'Graph (知识图谱)'],
@@ -15,18 +15,19 @@ export const BuiltinCompilerOptions = CompilationKinds.map(([kind, label]) => ({
   label,
 }));
 
-export function isStandaloneCompiler(search: URLSearchParams) {
-  return standaloneAgentCategory(search.toString()) === 'compilation_template_group';
+export function isStandaloneCompiler(pathname: string, search: URLSearchParams) {
+  return knowledgeCompilationCategory(pathname, search.toString()) === compilerCategory;
 }
 
-export function compilationKind(search: URLSearchParams) {
+export function compilationKind(pathname: string, search: URLSearchParams) {
   const kind = search.get('operator_kind');
-  return isStandaloneCompiler(search) && CompilationKinds.some(([value]) => value === kind) ? kind : null;
+  return isStandaloneCompiler(pathname, search) && CompilationKinds.some(([value]) => value === kind) ? kind : null;
 }
 
 export function CompilationFilter() {
+  const { pathname } = useLocation();
   const [search, setSearch] = useSearchParams();
-  const selected = compilationKind(search);
+  const selected = compilationKind(pathname, search);
 
   function selectKind(kind: string | null) {
     const next = new URLSearchParams(search);

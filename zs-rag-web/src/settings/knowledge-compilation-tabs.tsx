@@ -24,7 +24,7 @@ export function KnowledgeCompilationTabs({
     if (nextCategory === activeCategory) return;
     const next = new URLSearchParams(searchParams);
     next.set('canvas_category', nextCategory);
-    next.set('view', 'standalone');
+    next.delete('view');
     next.set('page', '1');
     next.delete('operator_kind');
     next.delete('pipeline_owner');
