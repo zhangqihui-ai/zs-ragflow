@@ -2149,6 +2149,50 @@ func TestGetDocumentArtifact_UnexpectedError(t *testing.T) {
 	}
 }
 
+type previewReader struct {
+	*bytes.Reader
+	closed bool
+}
+
+func (r *previewReader) Close() error { r.closed = true; return nil }
+
+type pdfPreviewService struct {
+	*fakeDocumentService
+	reader *previewReader
+}
+
+func (s pdfPreviewService) GetDocumentPreview(context.Context, string) (*document.DocumentPreview, error) {
+	return &document.DocumentPreview{Stream: s.reader, ContentType: "application/pdf", FileName: "yearbook.pdf"}, nil
+}
+func TestGetDocumentPreviewPDFRanges(t *testing.T) {
+	for _, tc := range []struct {
+		request            string
+		status             int
+		body, contentRange string
+	}{
+		{"", 200, "0123456789", ""},
+		{"bytes=0-2", 206, "012", "bytes 0-2/10"},
+		{"bytes=5-7", 206, "567", "bytes 5-7/10"},
+		{"bytes=-3", 206, "789", "bytes 7-9/10"},
+		{"bytes=12-", 416, "", "bytes */10"},
+	} {
+		t.Run(tc.request, func(t *testing.T) {
+			reader := &previewReader{Reader: bytes.NewReader([]byte("0123456789"))}
+			h := &DocumentHandler{documentService: pdfPreviewService{&fakeDocumentService{}, reader}}
+			c, w := setupGinContextWithUser("GET", "/api/v1/documents/doc-1/preview", "")
+			c.Params = gin.Params{{Key: "id", Value: "doc-1"}}
+			c.Request.Header.Set("Range", tc.request)
+			h.GetDocumentPreview(c)
+			if !reader.closed || w.Code != tc.status || w.Header().Get("Content-Range") != tc.contentRange {
+				t.Fatalf("closed=%t status=%d headers=%v", reader.closed, w.Code, w.Header())
+			}
+			if tc.status != 416 && (w.Body.String() != tc.body || w.Header().Get("Accept-Ranges") != "bytes" || w.Header().Get("Content-Type") != "application/pdf") {
+				t.Fatalf("headers=%v body=%q", w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
 func TestGetDocumentPreview_Success(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := &DocumentHandler{

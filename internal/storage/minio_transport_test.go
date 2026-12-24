@@ -164,3 +164,35 @@ func TestMinioPutReportsLowDiskSpace(t *testing.T) {
 		}
 	}
 }
+
+func TestMinioSeekablePreview(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/test-bucket/dataset/year.pdf" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if r.Method == http.MethodGet && r.Header.Get("Range") != "bytes=6-" {
+			t.Errorf("unexpected range %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("ETag", `"example"`)
+		http.ServeContent(w, r, "year.pdf", time.Unix(100, 0), strings.NewReader("0123456789"))
+	}))
+	defer server.Close()
+	store, err := NewMinioStorage(config.MinioConfig{
+		Host: strings.TrimPrefix(server.URL, "http://"), Bucket: "test-bucket", Region: "us-east-1", User: "test-access", Password: "test-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, size, err := store.OpenSeekable(t.Context(), "dataset", "year.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	req := httptest.NewRequest(http.MethodGet, "/preview", nil)
+	req.Header.Set("Range", "bytes=6-8")
+	w := httptest.NewRecorder()
+	http.ServeContent(w, req, "year.pdf", time.Time{}, reader)
+	if size != 10 || w.Code != http.StatusPartialContent || w.Body.String() != "678" {
+		t.Fatalf("size=%d status=%d body=%q", size, w.Code, w.Body.String())
+	}
+}

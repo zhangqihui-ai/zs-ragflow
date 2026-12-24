@@ -169,6 +169,47 @@ func TestDepartmentVisibilityMatchesListAndDocumentAccess(t *testing.T) {
 	}
 }
 
+func TestDatasetShareWithImmediateParent(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.WorkspaceDepartment{}, &entity.WorkspaceDepartmentMember{}, &entity.ResourceGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	status := entity.TenantMembershipStatusJoined
+	root, parent, child, second := "root", "research", "ai", "operations"
+	for _, row := range []any{
+		&entity.Tenant{ID: "org", WorkspaceType: entity.WorkspaceEnterprise, Status: &status},
+		&entity.WorkspaceDepartment{ID: root, TenantID: "org", NameKey: root},
+		&entity.WorkspaceDepartment{ID: parent, TenantID: "org", NameKey: parent, ParentID: &root},
+		&entity.WorkspaceDepartment{ID: child, TenantID: "org", NameKey: child, ParentID: &parent},
+		&entity.WorkspaceDepartment{ID: "sibling", TenantID: "org", NameKey: "sibling", ParentID: &parent},
+		&entity.WorkspaceDepartment{ID: second, TenantID: "org", NameKey: second},
+		&entity.WorkspaceDepartment{ID: "ops", TenantID: "org", NameKey: "ops", ParentID: &second},
+		&entity.UserTenant{ID: "m", TenantID: "org", UserID: "author", Role: TenantRoleNormal, Status: &status, WorkspaceDepartmentID: &child},
+		&entity.WorkspaceDepartmentMember{ID: "extra", TenantID: "org", UserID: "author", DepartmentID: "ops"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := permission.WithWorkspaceTeam(permission.WithIdentity(t.Context(), "author", "org"), "org")
+	kb := &entity.Knowledgebase{ID: "kb", TenantID: "org", CreatedBy: "author", Permission: "department"}
+	for _, ids := range [][]string{{child}, {parent, second}, {parent}} {
+		if err := SetDatasetVisibility(ctx, db, kb, "department", ids); err != nil {
+			t.Fatalf("allowed %v: %v", ids, err)
+		}
+	}
+	for _, id := range []string{root, "sibling", "unknown"} {
+		if err := SetDatasetVisibility(ctx, db, kb, "department", []string{parent, id}); err != permission.ErrPermissionDenied {
+			t.Fatalf("unexpected result for %s: %v", id, err)
+		}
+	}
+	var ids []string
+	if err := db.Model(&entity.ResourceGrant{}).Where("resource_id=? AND subject_type=?", kb.ID, entity.GrantSubjectDepartment).Pluck("subject_id", &ids).Error; err != nil || len(ids) != 1 || ids[0] != parent {
+		t.Fatalf("expected only parent grant, got %v: %v", ids, err)
+	}
+}
+
 func TestEnterpriseOnboardingAndDirectMembership(t *testing.T) {
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)

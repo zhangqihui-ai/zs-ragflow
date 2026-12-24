@@ -1,3 +1,4 @@
+import { Pagination, useWorkspacePagination } from "../pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ChevronRight, Download, RefreshCw } from "lucide-react";
@@ -87,7 +88,7 @@ function details(row: AuditRow) {
   const resource = [row.resource_kind, row.resource_id].filter(Boolean).join(" · ");
   const permission = "event_type" in row;
   return (
-    <div className="space-y-2 bg-bg-card p-4 text-xs">
+    <div className="space-y-2 bg-bg-card p-4 enterprise-meta">
       <p>
         {permission ? row.actor_email : row.user_email} · {permission ? row.event_type : row.action}{" "}
         · {row.create_time} UTC
@@ -130,7 +131,8 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
   const [keywords, setKeywords] = useState("");
   const [range, setRange] = useState(0);
   const [until, setUntil] = useState(Date.now);
-  const [page, setPage] = useState(1);
+  const pagination = useWorkspacePagination("audit");
+  const { page, setPage, pageSize } = pagination;
   const [expanded, setExpanded] = useState("");
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ items: AuditRow[]; total: number }>();
@@ -150,21 +152,26 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
     setExpanded("");
     const params = new URLSearchParams(query);
     params.set("page", String(page));
-    params.set("page_size", "20");
+    params.set("page_size", String(pageSize));
     api<{ items: AuditRow[]; total: number }>(
       teamPath + "/audit/" + subTab + "?" + params,
       { signal: request.signal },
       readSession(),
     )
       .then((data) => {
-        if (!request.signal.aborted)
-          setResult({ items: data?.items ?? [], total: data?.total ?? 0 });
+        if (request.signal.aborted) return;
+        const last = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
+        if (page > last) {
+          setPage(last);
+          return;
+        }
+        setResult({ items: data?.items ?? [], total: data?.total ?? 0 });
       })
       .catch((reason) => {
         if (!request.signal.aborted) setError(reason.message || "加载审计日志失败");
       });
     return () => request.abort();
-  }, [query, teamPath, page, subTab, until]);
+  }, [query, teamPath, page, pageSize, subTab, until]);
   async function handleExport() {
     const token = readSession();
     if (!token) return;
@@ -241,9 +248,7 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
           <Download size={14} />
           {exporting ? "导出中…" : "导出 CSV"}
         </Button>
-        <span className="ml-auto text-xs text-text-secondary">
-          {result && "共 " + total + " 条 · "}最多导出 500 条
-        </span>
+        <span className="ml-auto enterprise-meta">最多导出 500 条</span>
       </div>
       {error && (
         <p className="text-sm text-state-error" role="alert">
@@ -251,7 +256,7 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
         </p>
       )}
       <div className="team-table-scroll rounded-lg border border-border-default">
-        <table className="enterprise-audit w-full table-fixed text-left text-sm">
+        <table className="enterprise-audit w-full table-fixed text-left">
           <thead className="bg-bg-card text-text-secondary">
             <tr>
               <th className="w-48">时间 (UTC)</th>
@@ -280,7 +285,7 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
                   <tr className="cursor-pointer" onClick={toggle}>
                     <td title={row.create_time}>
                       <button
-                        className="flex w-full items-center gap-1 text-xs"
+                        className="flex w-full items-center gap-1"
                         aria-expanded={open}
                         aria-label={(open ? "收起" : "查看") + "详情 " + row.create_time}
                         onClick={(e) => {
@@ -294,10 +299,10 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
                     </td>
                     <td title={actor}>{actor || "—"}</td>
                     <td title={code}>{label(code)}</td>
-                    <td className="text-xs text-text-secondary" title={target}>
+                    <td className="text-text-secondary" title={target}>
                       {target}
                     </td>
-                    <td className="text-xs">
+                    <td>
                       {permission ? (
                         row.before_permission === row.after_permission ? (
                           "—"
@@ -339,17 +344,7 @@ export function WorkspaceAuditPanel({ teamPath }: { teamPath: string }) {
           </tbody>
         </table>
       </div>
-      {total > 20 && (
-        <div className="flex items-center justify-end gap-2 text-sm">
-          <Button variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-            上一页
-          </Button>
-          第 {page} 页
-          <Button variant="outline" disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>
-            下一页
-          </Button>
-        </div>
-      )}
+      {total > 0 && <Pagination {...pagination} total={total} numbered />}
     </div>
   );
 }

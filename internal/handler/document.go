@@ -331,6 +331,11 @@ func (h *DocumentHandler) GetDocumentPreview(c *gin.Context) {
 	// apply_preview_file_response_headers() with the document name.
 	utility.SetPreviewFileResponseHeaders(c.Writer.Header(), preview.ContentType, ext, preview.FileName)
 
+	if preview.Stream != nil {
+		defer preview.Stream.Close()
+		http.ServeContent(c.Writer, c.Request, preview.FileName, time.Time{}, preview.Stream)
+		return
+	}
 	c.Data(http.StatusOK, preview.ContentType, preview.Data)
 }
 

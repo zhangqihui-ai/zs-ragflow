@@ -33,6 +33,7 @@ import (
 	knowledgecompiler "ragflow/internal/ingestion/component/knowledge_compiler"
 	kc "ragflow/internal/ingestion/component/knowledge_compiler/common"
 	"ragflow/internal/ingestion/knowledge_compile"
+	"ragflow/internal/ingestion/pipeline"
 	"ragflow/internal/ingestion/task/indexdoc"
 	"ragflow/internal/permission"
 	"ragflow/internal/service"
@@ -160,6 +161,9 @@ func loadWikiCompilerParams(ctx context.Context, doc *entity.Document) (map[stri
 		return params, nil
 	}
 	if doc.PipelineID == nil || strings.TrimSpace(*doc.PipelineID) == "" {
+		if doc.ParserID == "compile_wiki" {
+			return map[string]any{"compilation_template_group_id": "builtin:wiki"}, nil
+		}
 		return map[string]any{}, nil
 	}
 	canvas, err := dao.NewUserCanvasDAO().GetByID(ctx, kcWiringDeps.DB, *doc.PipelineID)
@@ -211,6 +215,10 @@ func resolveWikiTemplateIDs(ctx context.Context, tenantID string, params map[str
 	}
 	groupIDs := stringValues(params["compilation_template_group_id"])
 	groupIDs = append(groupIDs, stringValues(params["compilation_template_group_ids"])...)
+	if len(groupIDs) == 1 && pipeline.BuiltinCompilerKind(groupIDs[0]) != "" {
+		ids = append(ids, groupIDs[0])
+		groupIDs = nil
+	}
 	if len(groupIDs) > 0 {
 		resolved, err := dao.NewCompilationTemplateDAO().ResolveGroupTemplateIDs(ctx, kcWiringDeps.DB, tenantID, appcommon.DeduplicateTrimmed(groupIDs))
 		if err != nil {
@@ -219,6 +227,9 @@ func resolveWikiTemplateIDs(ctx context.Context, tenantID string, params map[str
 		ids = append(ids, resolved...)
 	}
 	ids = appcommon.DeduplicateTrimmed(ids)
+	if len(ids) == 1 && pipeline.BuiltinCompilerKind(ids[0]) == "wiki" {
+		return ids, nil
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -633,6 +644,9 @@ func stringValues(value any) []string {
 func newKnowledgeCompilerGroupResolver() kc.GroupResolver {
 	tmplDAO := dao.NewCompilationTemplateDAO()
 	return func(ctx context.Context, db *gorm.DB, tenantID string, groupIDs []string) ([]string, error) {
+		if len(groupIDs) == 1 && pipeline.BuiltinCompilerKind(groupIDs[0]) != "" {
+			return groupIDs, nil
+		}
 		return tmplDAO.ResolveGroupTemplateIDs(ctx, db, tenantID, groupIDs)
 	}
 }
@@ -645,6 +659,13 @@ func newKnowledgeCompilerGroupResolver() kc.GroupResolver {
 func newKnowledgeCompilerTemplateResolver() kc.TemplateResolver {
 	tmplDAO := dao.NewCompilationTemplateDAO()
 	return func(ctx context.Context, db *gorm.DB, tenantID, templateID string) (kc.TemplateInfo, error) {
+		if kind := pipeline.BuiltinCompilerKind(templateID); kind != "" {
+			t, err := service.ResolveBuiltinCompiler(ctx, db, tenantID, kind)
+			if err != nil {
+				return kc.TemplateInfo{}, err
+			}
+			return kc.TemplateInfo{ID: templateID, Kind: t.Kind, Config: t.Config}, nil
+		}
 		t, err := tmplDAO.GetTemplate(ctx, db, tenantID, templateID)
 		if err != nil {
 			return kc.TemplateInfo{}, err

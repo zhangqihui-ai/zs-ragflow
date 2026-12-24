@@ -19,6 +19,7 @@ package document
 import (
 	"context"
 	"errors"
+	"io"
 	"ragflow/internal/service"
 	"ragflow/internal/storage"
 	"regexp"
@@ -212,6 +213,7 @@ var artifactForceAttachmentContentTypes = map[string]struct{}{
 var artifactUnsafeFilenameChars = regexp.MustCompile(`[^\pL\pN_.-]`)
 
 type DocumentPreview struct {
+	Stream      io.ReadSeekCloser // When set, the caller must close it instead of using Data.
 	Data        []byte
 	ContentType string
 	FileName    string

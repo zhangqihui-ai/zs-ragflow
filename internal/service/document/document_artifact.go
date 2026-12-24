@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -264,14 +265,6 @@ func (s *DocumentService) GetDocumentPreview(ctx context.Context, docID string) 
 		return nil, fmt.Errorf("storage not initialized")
 	}
 
-	data, err := storageImpl.Get(ctx, bucket, name)
-	if err != nil {
-		return nil, fmt.Errorf("read document object %s/%s: %w", bucket, name, err)
-	}
-	if len(data) == 0 {
-		return nil, ErrPreviewFileEmpty
-	}
-
 	fileName := ""
 	if doc.Name != nil {
 		fileName = *doc.Name
@@ -279,6 +272,26 @@ func (s *DocumentService) GetDocumentPreview(ctx context.Context, docID string) 
 
 	ext := utility.GetFileExtension(fileName)
 	contentType := utility.GetContentType(ext, doc.Type)
+	if source, ok := storageImpl.(interface {
+		OpenSeekable(context.Context, string, string) (io.ReadSeekCloser, int64, error)
+	}); ok && contentType == "application/pdf" {
+		stream, size, err := source.OpenSeekable(ctx, bucket, name)
+		if err != nil {
+			return nil, fmt.Errorf("open document object %s/%s: %w", bucket, name, err)
+		}
+		if size == 0 {
+			stream.Close()
+			return nil, ErrPreviewFileEmpty
+		}
+		return &DocumentPreview{Stream: stream, ContentType: contentType, FileName: fileName}, nil
+	}
+	data, err := storageImpl.Get(ctx, bucket, name)
+	if err != nil {
+		return nil, fmt.Errorf("read document object %s/%s: %w", bucket, name, err)
+	}
+	if len(data) == 0 {
+		return nil, ErrPreviewFileEmpty
+	}
 
 	// Legacy .doc (OLE2) documents cannot be rendered by the
 	// .docx-only web previewer; serve extracted plain text instead.

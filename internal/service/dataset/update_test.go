@@ -449,6 +449,43 @@ func TestUpdateDatasetRejectsInvalidPages(t *testing.T) {
 	}
 }
 
+func TestGetDatasetSharedDepartments(t *testing.T) {
+	db := setupDatasetUpdateTestDB(t)
+	pushServiceDB(t, db)
+	const id = "11111111111141118111111111111111"
+	insertDatasetUpdateKB(t, id, "tenant-1", "Shared")
+	if err := db.AutoMigrate(&entity.ResourceGrant{}, &entity.WorkspaceDepartment{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", id).Update("permission", "department").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"B", "A", "expired"} {
+		dept := entity.WorkspaceDepartment{ID: name, TenantID: "tenant-1", Name: name, NameKey: name}
+		if err := db.Create(&dept).Error; err != nil {
+			t.Fatal(err)
+		}
+		grant := entity.ResourceGrant{ID: name, TenantID: dept.TenantID, ResourceKind: string(permission.ResourceKindDataset), ResourceID: id, SubjectType: entity.GrantSubjectDepartment, SubjectID: name, PermissionMask: permission.ResourcePermissionWrite}
+		if name == "expired" {
+			expired := int64(1)
+			grant.ExpiresAt = &expired
+		}
+		if err := db.Create(&grant).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := withDatasetTestContext(t.Context(), "tenant-1", "tenant-1")
+	result, _, err := testDatasetUpdateService(t).GetDataset(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"department_ids", "department_names"} {
+		if !reflect.DeepEqual(result[field], []string{"A", "B"}) {
+			t.Fatalf("%s = %v", field, result[field])
+		}
+	}
+}
+
 func TestDatasetServiceGetDatasetReturnsEmptyConnectorList(t *testing.T) {
 	db := setupDatasetUpdateTestDB(t)
 	pushServiceDB(t, db)

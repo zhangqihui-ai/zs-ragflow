@@ -373,6 +373,14 @@ func (d *DatasetService) GetDataset(ctx context.Context, datasetID string) (map[
 		return nil, code, permissionErr
 	}
 	data["operator_permission"] = access.PermissionMask
+	if kb.Permission == string(entity.TenantPermissionDepartment) {
+		departments, err := datasetDepartments(ctx, []string{kb.ID})
+		if err != nil {
+			return nil, common.CodeServerError, err
+		}
+		data["department_ids"] = departments[kb.ID].ids
+		data["department_names"] = departments[kb.ID].names
+	}
 	workspace, err := d.tenantDAO.GetByID(ctx, dao.DB, kb.TenantID)
 	if err != nil && !dao.IsNotFoundErr(err) {
 		return nil, common.CodeServerError, errors.New("database operation failed")
@@ -618,15 +626,25 @@ func datasetNameAndID(kb *entity.Knowledgebase) string {
 }
 
 func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page, pageSize int, terms []dao.OrderTerm, keywords string, ownerIDs []string, parserID string, ids []string, canvasID string) ([]map[string]interface{}, int64, common.ErrorCode, error) {
+	data, counts, code, err := d.ListDatasetsWithCounts(ctx, id, name, page, pageSize, terms, keywords, ownerIDs, parserID, ids, canvasID, "")
+	return data, counts.Total(), code, err
+}
+
+func (d *DatasetService) ListDatasetsWithCounts(ctx context.Context, id, name string, page, pageSize int, terms []dao.OrderTerm, keywords string, ownerIDs []string, parserID string, ids []string, canvasID, visibility string) ([]map[string]interface{}, dao.DatasetCounts, common.ErrorCode, error) {
+	switch entity.TenantPermission(visibility) {
+	case "", entity.TenantPermissionMe, entity.TenantPermissionTeam, entity.TenantPermissionDepartment:
+	default:
+		return nil, dao.DatasetCounts{}, common.CodeArgumentError, errors.New("invalid dataset visibility")
+	}
 	id = strings.TrimSpace(id)
 	canvasID = strings.TrimSpace(canvasID)
 	if id != "" && len(ids) > 0 {
-		return nil, 0, common.CodeDataError, fmt.Errorf("should not provide both 'id':%s and 'ids':%s", id, pythonStringListRepr(ids))
+		return nil, dao.DatasetCounts{}, common.CodeDataError, fmt.Errorf("should not provide both 'id':%s and 'ids':%s", id, pythonStringListRepr(ids))
 	}
 	if id != "" {
 		normalizedID, err := normalizeDatasetID(id)
 		if err != nil {
-			return nil, 0, common.CodeArgumentError, err
+			return nil, dao.DatasetCounts{}, common.CodeArgumentError, err
 		}
 		id = normalizedID
 	}
@@ -660,7 +678,7 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 	}
 
 	var kbs []*entity.KnowledgebaseListItem
-	var total int64
+	var counts dao.DatasetCounts
 	var deniedIDs []string
 	operatorPermissions := make(map[string]int32)
 	err := dao.DB.Transaction(func(tx *gorm.DB) error {
@@ -724,11 +742,16 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 				listQuery = listQuery.Where("knowledgebase.tenant_id = ?", teamID)
 			}
 		}
+		if visibility == string(entity.TenantPermissionMe) {
+			listQuery = listQuery.Where("(knowledgebase.permission IS NULL OR knowledgebase.permission NOT IN ?)", []string{string(entity.TenantPermissionTeam), string(entity.TenantPermissionDepartment)})
+		} else if visibility != "" {
+			listQuery = listQuery.Where("knowledgebase.permission = ?", visibility)
+		}
 		listed, count, err := d.kbDAO.ListByQuery(ctx, listQuery, filteredOwnerIDs, page, pageSize, terms, keywords, parserID, name)
 		if err != nil {
 			return err
 		}
-		kbs, total = listed, count
+		kbs, counts = listed, count
 		for _, kb := range kbs {
 			if kb == nil {
 				continue
@@ -748,9 +771,9 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 		if errors.Is(err, permission.ErrUnauthenticated) || errors.Is(err, permission.ErrPermissionDenied) ||
 			errors.Is(err, permission.ErrMembershipNotFound) || errors.Is(err, permission.ErrResourceNotFound) {
 			code, permissionErr := permissionresponse.Normalize(err)
-			return nil, 0, code, permissionErr
+			return nil, dao.DatasetCounts{}, code, permissionErr
 		}
-		return nil, 0, common.CodeServerError, errors.New("database operation failed")
+		return nil, dao.DatasetCounts{}, common.CodeServerError, errors.New("database operation failed")
 	}
 	if len(deniedIDs) > 0 {
 		common.Warn("User lacks permission for datasets",
@@ -770,21 +793,13 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 			datasetIDs = append(datasetIDs, kb.ID)
 		}
 	}
-	departmentNames := map[string][]string{}
-	departments := map[string][]string{}
-	if len(datasetIDs) > 0 && dao.DB.Migrator().HasTable(&entity.ResourceGrant{}) {
-		var grants []struct{ ResourceID, SubjectID, Name string }
-		if err := dao.DB.WithContext(ctx).Table("resource_grant g").Select("g.resource_id,g.subject_id,d.name").Joins("JOIN workspace_department d ON d.id=g.subject_id AND d.tenant_id=g.tenant_id").Where("g.resource_kind=? AND g.resource_id IN ? AND g.subject_type=? AND (g.expires_at IS NULL OR g.expires_at>?)", permission.ResourceKindDataset, datasetIDs, entity.GrantSubjectDepartment, time.Now().UnixMilli()).Order("d.name").Scan(&grants).Error; err != nil {
-			return nil, 0, common.CodeServerError, err
-		}
-		for _, g := range grants {
-			departmentNames[g.ResourceID] = append(departmentNames[g.ResourceID], g.Name)
-			departments[g.ResourceID] = append(departments[g.ResourceID], g.SubjectID)
-		}
+	departments, err := datasetDepartments(ctx, datasetIDs)
+	if err != nil {
+		return nil, dao.DatasetCounts{}, common.CodeServerError, err
 	}
 	parsingSummaries, err := dao.NewDocumentDAO().ParsingSummaries(ctx, dao.DB, datasetIDs)
 	if err != nil {
-		return nil, 0, common.CodeServerError, err
+		return nil, dao.DatasetCounts{}, common.CodeServerError, err
 	}
 	for _, kb := range kbs {
 		if kb == nil {
@@ -793,8 +808,8 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 		item := datasetListItemToMap(latestVersionByCanvas, kb)
 		item["parsing_summary"] = parsingSummaries[kb.ID]
 		item["operator_permission"] = operatorPermissions[kb.ID]
-		item["department_ids"] = departments[kb.ID]
-		item["department_names"] = departmentNames[kb.ID]
+		item["department_ids"] = departments[kb.ID].ids
+		item["department_names"] = departments[kb.ID].names
 		// Mirror the memory list: surface the concrete model display name
 		// (modelName@instance@provider) instead of a raw tenant_model ID.
 		tenantEmbdID := ptrStringValue(kb.TenantEmbdID)
@@ -805,7 +820,7 @@ func (d *DatasetService) ListDatasets(ctx context.Context, id, name string, page
 		data = append(data, item)
 	}
 
-	return data, total, common.CodeSuccess, nil
+	return data, counts, common.CodeSuccess, nil
 }
 
 func (d *DatasetService) ListDatasetFilters(ctx context.Context, canvasID string) (map[string]interface{}, common.ErrorCode, error) {
@@ -927,4 +942,33 @@ func extractUniqueFileIDs(mappings []entity.File2Document) []string {
 		ids = append(ids, *m.FileID)
 	}
 	return ids
+}
+
+type sharedDepartments struct {
+	ids, names []string
+}
+
+func datasetDepartments(ctx context.Context, datasetIDs []string) (map[string]sharedDepartments, error) {
+	result := make(map[string]sharedDepartments)
+	if len(datasetIDs) == 0 || !dao.DB.Migrator().HasTable(&entity.ResourceGrant{}) {
+		return result, nil
+	}
+	var grants []struct{ ResourceID, SubjectID, Name string }
+	err := dao.DB.WithContext(ctx).Table("resource_grant g").
+		Select("g.resource_id, g.subject_id, d.name").
+		Joins("JOIN knowledgebase kb ON kb.id = g.resource_id AND kb.tenant_id = g.tenant_id").
+		Joins("JOIN workspace_department d ON d.id = g.subject_id AND d.tenant_id = g.tenant_id").
+		Where("g.resource_kind = ? AND g.resource_id IN ? AND g.subject_type = ?", permission.ResourceKindDataset, datasetIDs, entity.GrantSubjectDepartment).
+		Where("g.expires_at IS NULL OR g.expires_at > ?", time.Now().UnixMilli()).
+		Order("d.name, d.id").Scan(&grants).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		group := result[g.ResourceID]
+		group.ids = append(group.ids, g.SubjectID)
+		group.names = append(group.names, g.Name)
+		result[g.ResourceID] = group
+	}
+	return result, nil
 }

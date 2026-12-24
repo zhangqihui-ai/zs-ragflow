@@ -92,6 +92,7 @@ func newListDatasetsTestRouter() *gin.Engine {
 }
 
 type listDatasetsTestResponse struct {
+	Counts        dao.DatasetCounts        `json:"dataset_counts"`
 	Code          int                      `json:"code"`
 	Data          []map[string]interface{} `json:"data"`
 	Message       string                   `json:"message"`
@@ -114,6 +115,54 @@ func getListDatasets(t *testing.T, r *gin.Engine, rawQuery string) listDatasetsT
 		t.Fatalf("unmarshal response: %v body=%s", err, resp.Body.String())
 	}
 	return body
+}
+
+func TestDatasetsHandlerIndependentVisibilityPages(t *testing.T) {
+	db := setupListDatasetsTestDB(t)
+	for _, scope := range []string{"me", "department", "team"} {
+		for i := 0; i < 3; i++ {
+			id := fmt.Sprintf("%s-%d", scope, i)
+			insertListDatasetsTestKB(t, id, "user-1", id)
+			if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", id).Updates(map[string]any{"permission": scope, "create_time": 12345}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	r := newListDatasetsTestRouter()
+	for _, scope := range []string{"me", "department", "team"} {
+		body := getListDatasets(t, r, "page=2&page_size=2&visibility="+scope)
+		if body.TotalDatasets != 3 || len(body.Data) != 1 || body.Data[0]["id"] != scope+"-2" {
+			t.Fatalf("second page of %s: %+v", scope, body)
+		}
+	}
+}
+
+func TestDatasetsHandlerListDatasetsGroupCounts(t *testing.T) {
+	db := setupListDatasetsTestDB(t)
+	for _, scope := range []string{"me", "team", "department"} {
+		insertListDatasetsTestKB(t, scope, "user-1", "Match "+scope)
+		if err := db.Model(&entity.Knowledgebase{}).Where("id = ?", scope).Update("permission", scope).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertListDatasetsTestKB(t, "hidden", "other", "Match private")
+	insertListDatasetsTestKB(t, "excluded", "user-1", "Excluded")
+	r := newListDatasetsTestRouter()
+	for _, scope := range []string{"me", "department", "team"} {
+		body := getListDatasets(t, r, "keywords=Match&page_size=1&visibility="+scope)
+		if body.TotalDatasets != 1 || len(body.Data) != 1 || body.Data[0]["id"] != scope {
+			t.Fatalf("scope %s: %+v", scope, body)
+		}
+	}
+	if body := getListDatasets(t, r, "visibility=invalid"); body.Code != int(common.CodeArgumentError) {
+		t.Fatalf("invalid scope: %+v", body)
+	}
+	for page := 1; page <= 3; page++ {
+		body := getListDatasets(t, r, fmt.Sprintf("page=%d&page_size=1&keywords=Match", page))
+		if body.Counts != (dao.DatasetCounts{Personal: 1, Department: 1, Team: 1}) || body.TotalDatasets != 3 || len(body.Data) != 1 {
+			t.Fatalf("page %d: %+v", page, body)
+		}
+	}
 }
 
 func TestDatasetsHandlerListDatasetsFiltersByIDs(t *testing.T) {

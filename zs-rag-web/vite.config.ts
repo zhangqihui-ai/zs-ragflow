@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, transformWithEsbuild, type Plugin } from 'vite';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const original = resolve(root, '../web');
@@ -27,6 +27,37 @@ function settingsRoutes(): Plugin {
   };
 }
 
+// PDF.js 2.16 checks the last page before resolving getDocument. Walking
+// every preceding leaf for a flat page tree defeats range loading.
+async function chunkPdfWorker(source: string) {
+  const walk = 'for (let last = kids.length - 1; last >= 0; last--) {';
+  const start = source.indexOf('async getPageDict(pageIndex)');
+  const index = source.indexOf(walk, start);
+  if (start < 0 || index < 0 || index > source.indexOf('nodesToVisit.push(kids[last])', start)) {
+    throw new Error('Review PDF.js page tree traversal for the chunk preview worker');
+  }
+  const lookup = `
+    if (count === kids.length && pageIndex > currentPageIndex) {
+      const ref = kids[pageIndex - currentPageIndex];
+      if (ref instanceof _primitives.Ref && !visitedNodes.has(ref)) {
+        const leaf = await xref.fetchAsync(ref);
+        if (leaf instanceof _primitives.Dict &&
+            _primitives.isName(leaf.getRaw("Type"), "Page") && !leaf.has("Kids") &&
+            leaf.getRaw("Parent")?.toString() === objId) {
+          pageKidsCountCache.put(ref, 1);
+          pageIndexCache.put(ref, pageIndex);
+          return [leaf, ref];
+        }
+      }
+    }
+  `;
+  const code = source.slice(0,index) + lookup + source.slice(index);
+  const result = await transformWithEsbuild(code, 'chunk-pdf.worker.js', {
+    minify: true, sourcemap: false, legalComments: 'inline',
+  });
+  return source.slice(0, source.indexOf('*/') + 2) + '\n' + result.code;
+}
+
 function workspaceLoading(): Plugin {
   const artifactLoading = resolve(
     original,
@@ -39,6 +70,10 @@ function workspaceLoading(): Plugin {
   const documentTable = resolve(
     original,
     'src/pages/dataset/dataset/dataset-table.tsx',
+  );
+  const chunkPdf = resolve(
+    original,
+    'src/pages/chunk/parsed-result/add-knowledge/components/knowledge-chunk/components/document-view-switch/pdf.tsx',
   );
   const chunkRepresentation = resolve(
     original,
@@ -69,6 +104,13 @@ function workspaceLoading(): Plugin {
             ') : !loading && (\n            <TableRow>',
           );
       }
+      if (id === chunkPdf) {
+        return source
+          .replace("'@/components/document-preview/pdf-preview'",
+            JSON.stringify(resolve(root, 'src/settings/chunk-pdf-document.tsx')))
+          .replace('  useLayoutEffect,\n', '')
+          .replace('useLayoutEffect(() => {', 'useEffect(() => {');
+      }
       if (id === chunkRepresentation) {
         return source
           .replace(
@@ -84,28 +126,57 @@ function workspaceLoading(): Plugin {
   };
 }
 
-function datasetLanguageDefaults(): Plugin {
+function datasetSettings(): Plugin {
+  const visibility = JSON.stringify(resolve(root, 'src/settings/configuration-visibility.tsx'));
+  const pickers = JSON.stringify(resolve(root, "src/settings/dataset-pickers.tsx"));
   const setting = resolve(original, 'src/pages/dataset/setting');
   const parser = resolve(original, 'src/pages/agent/form/parser-form');
   return {
-    name: 'dataset-language-defaults',
+    name: 'dataset-settings',
     enforce: 'pre',
     transform(source, id) {
-      if (id === resolve(setting, 'index.tsx'))
-        return source.replace("language: 'English'", "language: 'Chinese'");
+      if (id === resolve(setting, 'index.tsx')) {
+        return 'import { configurationPayload } from ' + visibility + ';\n' + source
+          .replace("language: 'English'", "language: 'Chinese'")
+          .replace('workspaceName={knowledgeDetails.workspace_name}', 'dataset={knowledgeDetails}')
+          .replace('const result = await handleSave(data);', `const payload = configurationPayload(data, knowledgeDetails);
+            if (payload.permission === 'department' && !payload.department_ids?.length) {
+              form.setError('permission', { message: '请至少选择一个共享部门。' });
+              return;
+            }
+            const result = await handleSave(payload);`)
+          .replace('[form, handleSave, knowledgeDetails.document_count,', '[form, handleSave, knowledgeDetails,')
+          .replace("import { ParserTreeSelect } from '@/components/parser-tree-select';",
+            'import { ConfigurationParser as ParserTreeSelect } from ' + pickers + ';');
+      }
+      // Keep the existing embedding compatibility check and rollback in EmbeddingSelect.
+      if (id === resolve(setting, 'embedding-select.tsx')) {
+        return source.replace('  field,', '  Select = ModelTreeSelect,\n  field,')
+          .replace('<ModelTreeSelect', '<Select');
+      }
+      if (id === resolve(setting, 'embedding-model-form-field.tsx')) {
+        return 'import { ConfigurationEmbedding } from ' + pickers + ';\n' +
+          source.replace('<EmbeddingSelect', '<EmbeddingSelect Select={ConfigurationEmbedding}');
+      }
+      if (id === resolve(setting, 'form-schema.ts')) {
+        return source.replace('permission: z.string().optional(),', 'permission: z.string().optional(), department_ids: z.array(z.string()).optional(),');
+      }
       if (id === resolve(setting, 'hooks.ts')) {
         return source
           .replace("        'language',\n", '')
+          .replace('      connectors: sourceData,', '      department_ids: knowledgeDetails.department_ids ?? [],\n      connectors: sourceData,')
           .replace(
             '      embedding_model: knowledgeDetails.embedding_model,',
             "      language: knowledgeDetails.language?.trim() || 'Chinese',\n      embedding_model: knowledgeDetails.embedding_model,",
           );
       }
       if (id === resolve(setting, 'general-form.tsx')) {
-        return source.replace(
-          'label: x,',
-          "label: x === 'Chinese' ? '中文' : x,",
-        );
+        return source
+          .replace('label: x,', "label: x === 'Chinese' ? '中文' : x,")
+          .replace("import { PermissionFormField } from './permission-form-field';",
+            'import { ConfigurationVisibility } from ' + visibility + ';')
+          .replace('{ workspaceName }: { workspaceName?: string }', '{ dataset }')
+          .replace('<PermissionFormField workspaceName={workspaceName} />', '<ConfigurationVisibility dataset={dataset} form={form} />');
       }
       if (id === resolve(setting, 'parser-config.ts')) {
         return source
@@ -256,6 +327,8 @@ function chatAssistantAvatar(): Plugin {
 function compilationWorkspace(): Plugin {
   const file = resolve(original, 'src/hooks/use-agent-request.ts');
   const agents = resolve(original, 'src/pages/agents/index.tsx');
+  const builtinSection = resolve(original, 'src/pages/agents/builtin-pipeline-section.tsx');
+  const compilerGroups = resolve(original, 'src/hooks/use-compilation-template-group-request.ts');
   const compilationCard = resolve(
     original,
     'src/pages/agents/compilation-template-card.tsx',
@@ -567,6 +640,28 @@ const SelectedTemplateIndex = 0;`,
             'name={data.name}\n        />}',
           );
       }
+      if (id === resolve(original, 'src/pages/agent/hooks/use-canvas-checklist.ts')) {
+        return `import { BuiltinCompilerOptions } from ${JSON.stringify(filter)};\n` +
+          source.replace('new Set(templateGroups.map((x) => x.id))',
+            'new Set([...templateGroups.map((x) => x.id), ...BuiltinCompilerOptions.map((item) => item.value)])');
+      }
+      if (id === compilerGroups) {
+        return `import { BuiltinCompilerOptions } from ${JSON.stringify(filter)};\n` +
+          source
+            .replace('groups.map((group) => ({ label: group.name, value: group.id }))',
+              'groups.map((group) => ({ label: group.name, value: group.id })).concat(BuiltinCompilerOptions)')
+            .replace('new Set(groups.map((group) => group.id))',
+              'new Set([...groups.map((group) => group.id), ...BuiltinCompilerOptions.map((item) => item.value)])');
+      }
+      if (id === builtinSection) {
+        const tabs = resolve(root, 'src/settings/builtin-pipeline-tabs.tsx');
+        return `import { BuiltinPipelineTabs, usePipelineTab } from ${JSON.stringify(tabs)};\n` +
+          source
+            .replace('  if (builtinItems.length === 0)', '  const tab = usePipelineTab(builtinItems);\n  if (builtinItems.length === 0)')
+            .replace(/<h2[^>]*>[\s\S]*?<\/h2>/,
+              `<BuiltinPipelineTabs parserLabel={t('knowledgeConfiguration.builtInPipelines')} {...tab} />`)
+            .replace('{builtinItems.map(', '{tab.items.map(');
+      }
       if (id === builtinPipelineCard) {
         return (
           `import { CompilationAvatar, builtinPipelineAppearance } from ${JSON.stringify(compilationAppearance)};\n` +
@@ -831,7 +926,7 @@ export default defineConfig(({ mode }) => {
       settingsRoutes(),
       workspaceLoading(),
       extractionWorkspace(root, original),
-      datasetLanguageDefaults(),
+      datasetSettings(),
       pipelineModels(root, original),
       chatAssistantAvatar(),
       compilationWorkspace(),
@@ -848,6 +943,12 @@ export default defineConfig(({ mode }) => {
           {
             src: resolve(original, 'public/pdfjs-dist/pdf.worker.min.js'),
             dest: 'pdfjs-dist',
+          },
+          {
+            src: resolve(original, 'node_modules/pdfjs-dist/build/pdf.worker.js'),
+            dest: 'pdfjs-dist',
+            rename: 'chunk-pdf.worker.js',
+            transform: chunkPdfWorker,
           },
           {
             src: resolve(original, 'node_modules/pdfjs-dist/cmaps'),
@@ -885,6 +986,7 @@ export default defineConfig(({ mode }) => {
         { find: '@legacy', replacement: original },
         { find: '@parent', replacement: resolve(original, '..') },
         ...[
+          'pdfjs-dist',
           '@tanstack/react-query',
           'react-router',
           'dayjs',

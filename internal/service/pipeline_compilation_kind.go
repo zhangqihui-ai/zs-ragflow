@@ -8,6 +8,7 @@ import (
 
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/ingestion/pipeline"
 )
 
 type compilationReference struct {
@@ -85,6 +86,9 @@ func pipelineCompilationKinds(ctx context.Context, canvases []*dao.UserCanvasLis
 	result := make(map[string]string, len(references))
 	for id, ref := range references {
 		result[id] = kinds[ref]
+		if kind := pipeline.BuiltinCompilerKind(ref.id); ref.group && kind != "" {
+			result[id] = kind
+		}
 	}
 	return result, nil
 }

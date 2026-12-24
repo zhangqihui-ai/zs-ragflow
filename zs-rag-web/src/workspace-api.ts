@@ -10,6 +10,7 @@ export type Workspace = {
   role_id?: string;
   role_name?: string;
   department_name?: string;
+  parent_department_name?: string;
   description?: string;
   create_time?: number;
   storage_quota_bytes?: number;
@@ -65,7 +66,9 @@ export async function switchWorkspaceAndNavigate(id: string) {
   sessionStorage.setItem("ragflow.activeWorkspace", id);
   const host = window.parent;
   const path = host.location.pathname.replace(/\/+$/, "");
-  if (!path || path === "/user-setting/team") {
+  if (path === "/user-setting/team") {
+    host.location.assign(path);
+  } else if (!path) {
     host.location.reload();
   } else {
     host.location.assign("/datasets");

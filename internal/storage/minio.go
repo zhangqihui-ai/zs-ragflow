@@ -22,6 +22,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/server/config"
@@ -174,6 +175,21 @@ func (m *MinioStorage) Put(ctx context.Context, bucket, fnm string, binary []byt
 		return fmt.Errorf("MinIO 存储磁盘空间不足（错误码 %s）：剩余空间低于允许写入的阈值。请释放 MinIO 数据卷所在磁盘的空间后重试。原始错误：%w", response.Code, err)
 	}
 	return err
+}
+
+// OpenSeekable opens a lazy reader for HTTP range requests. The caller owns Close.
+func (m *MinioStorage) OpenSeekable(ctx context.Context, bucket, name string) (io.ReadSeekCloser, int64, error) {
+	bucket, name = m.resolveBucketAndPath(bucket, name)
+	obj, err := m.client.GetObject(ctx, bucket, name, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := obj.Stat()
+	if err != nil {
+		obj.Close()
+		return nil, 0, err
+	}
+	return obj, info.Size, nil
 }
 
 // Get retrieves an object from MinIO
