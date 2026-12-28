@@ -43,6 +43,7 @@ type connectorServiceIface interface {
 	RebuildConnector(ctx context.Context, connectorID, kbID string) (bool, common.ErrorCode, error)
 	ResumeFailedSync(ctx context.Context, connectorID string, req *service.ResumeFailedSyncRequest) (bool, common.ErrorCode, error)
 	TestConnector(ctx context.Context, connectorID string, config entity.JSONMap) error
+	ListConnectorTables(ctx context.Context, connectorID string, config entity.JSONMap) ([]string, error)
 	UpdateConnector(ctx context.Context, connectorID string, req *service.UpdateConnectorRequest) (*entity.Connector, common.ErrorCode, error)
 	StartGoogleWebOAuth(ctx context.Context, source string, req *service.StartGoogleWebOAuthRequest) (*service.StartGoogleWebOAuthResponse, common.ErrorCode, error)
 	GoogleWebOAuthCallback(ctx context.Context, source, stateID, oauthError, errorDescription, code string) string
@@ -300,35 +301,7 @@ type testConnectorRequest struct {
 // @Produce json
 // @Param connector_id path string true "connector ID"
 // @Router /api/v1/connectors/{connector_id}/test [post]
-func (h *ConnectorHandler) TestConnector(c *gin.Context) {
-	// check user and connector
-
-	connectorID := c.Param("connector_id")
-	if connectorID == "" {
-		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, "connector_id is required")
-		return
-	}
-
-	ctx := c.Request.Context()
-
-	// build request
-	var request entity.JSONMap
-	if c.Request.Body != nil && c.Request.ContentLength != 0 {
-		var body testConnectorRequest
-		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
-			common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, err.Error())
-			return
-		}
-		// get source and config from web
-		if body.Source != "" || body.Config != nil {
-			request = entity.JSONMap{
-				"source": body.Source,
-				"config": body.Config,
-			}
-		}
-	}
-
-	err := h.connectorService.TestConnector(ctx, connectorID, request)
+func handleConnectorValidationError(c *gin.Context, err error) {
 	if permissionresponse.IsPermissionError(err) {
 		connectorErrorResponse(c, err)
 		return
@@ -338,8 +311,6 @@ func (h *ConnectorHandler) TestConnector(c *gin.Context) {
 		return
 	}
 	if err != nil && !errors.Is(err, service.ErrConnectorNotFound) {
-		// Schema/credential validation failures map to DATA_ERROR;
-		// anything unexpected falls back to SERVER_ERROR.
 		var (
 			valErr  *syncerconnector.ConnectorValidationError
 			credErr *syncerconnector.ConnectorMissingCredentialError
@@ -352,11 +323,70 @@ func (h *ConnectorHandler) TestConnector(c *gin.Context) {
 		common.RespondError(c, common.CodeServerError, err.Error())
 		return
 	}
-	if connectorErrorResponse(c, err) {
+	connectorErrorResponse(c, err)
+}
+
+func bindConnectorSettingsRequest(c *gin.Context) (entity.JSONMap, bool) {
+	if c.Request.Body == nil || c.Request.ContentLength == 0 {
+		return nil, true
+	}
+	var body testConnectorRequest
+	if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, err.Error())
+		return nil, false
+	}
+	if body.Source != "" || body.Config != nil {
+		return entity.JSONMap{
+			"source": body.Source,
+			"config": body.Config,
+		}, true
+	}
+	return nil, true
+}
+
+func (h *ConnectorHandler) TestConnector(c *gin.Context) {
+	connectorID := c.Param("connector_id")
+	if connectorID == "" {
+		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, "connector_id is required")
+		return
+	}
+
+	request, ok := bindConnectorSettingsRequest(c)
+	if !ok {
+		return
+	}
+
+	if err := h.connectorService.TestConnector(c.Request.Context(), connectorID, request); err != nil {
+		handleConnectorValidationError(c, err)
 		return
 	}
 
 	common.RespondSuccess(c, nil, "success")
+}
+
+// ListTables handles POST /api/v1/connectors/:connector_id/tables.
+func (h *ConnectorHandler) ListTables(c *gin.Context) {
+	connectorID := c.Param("connector_id")
+	if connectorID == "" {
+		common.Respond(c, http.StatusBadRequest, common.CodeBadRequest, nil, "connector_id is required")
+		return
+	}
+
+	request, ok := bindConnectorSettingsRequest(c)
+	if !ok {
+		return
+	}
+
+	tables, err := h.connectorService.ListConnectorTables(c.Request.Context(), connectorID, request)
+	if err != nil {
+		handleConnectorValidationError(c, err)
+		return
+	}
+	if tables == nil {
+		tables = []string{}
+	}
+
+	common.RespondSuccess(c, gin.H{"tables": tables}, "success")
 }
 
 // DeleteConnector delete connector

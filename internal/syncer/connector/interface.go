@@ -42,6 +42,11 @@ type SettingValidator interface {
 	ValidateConnectorSetting(ctx context.Context, request map[string]any) error
 }
 
+// TableLister lists available tables for database connectors.
+type TableLister interface {
+	ListTables(ctx context.Context) ([]string, error)
+}
+
 // PruneSession streams a complete slim source snapshot.
 type PruneSession interface {
 	// NextBatch returns the next slim snapshot batch.

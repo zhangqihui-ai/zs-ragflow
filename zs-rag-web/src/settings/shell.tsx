@@ -1,4 +1,4 @@
-import { Database, MessagesSquare, Unplug, User } from "lucide-react";
+import { MessagesSquare, Unplug, User } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, loginUrl, readSession } from "../session";
 import {
@@ -11,7 +11,6 @@ import {
 import { WorkspaceFrame } from "./workspace-frame";
 
 const icons = {
-  "data-source": Database,
   "chat-channel": MessagesSquare,
   profile: User,
   api: Unplug,
@@ -24,7 +23,10 @@ function resolveSettingsTarget(raw: string, viewer: boolean) {
   if (viewer && (normalized === settingsPath || normalized === defaultSettingsPath)) {
     return settingsPath + "/profile";
   }
-  return (settingsPage(normalized) || managementPage(normalized) ? normalized : defaultSettingsPath) + query;
+  return (
+    (settingsPage(normalized) || managementPage(normalized) ? normalized : defaultSettingsPath) +
+    query
+  );
 }
 
 export function SettingsShell({

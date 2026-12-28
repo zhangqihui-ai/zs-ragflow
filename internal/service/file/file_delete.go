@@ -44,9 +44,6 @@ func (s *FileService) DeleteFiles(ctx context.Context, fileIDs []string) error {
 
 	for _, fileID := range fileIDs {
 		file := filesByID[fileID]
-		if file.SourceType == FileSourceDataset {
-			continue
-		}
 		if file.Type == FileTypeFolder {
 			if err = s.deleteFolderRecursive(ctx, file); err != nil {
 				return fmt.Errorf("failed to delete folder: %w", err)

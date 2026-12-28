@@ -1,4 +1,6 @@
+import { isSourcePath } from "./library-routes";
 import JSEncrypt from "jsencrypt";
+import { platformMessage } from "./platform-message";
 import { isDatasetContentRoute } from "./dataset-routes";
 import { isSettingsRoute } from "./settings/routes";
 
@@ -12,7 +14,7 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
   ) {
-    super(message);
+    super(platformMessage(message));
   }
 }
 
@@ -40,7 +42,8 @@ export async function apiEnvelope<T>(
     const workspace = sessionStorage.getItem("ragflow.activeWorkspace");
     if (workspace && !path.endsWith("/switch")) headers.set("X-RAGFlow-Workspace", workspace);
   }
-  if (options.body) headers.set("Content-Type", "application/json");
+  if (options.body && !(options.body instanceof FormData))
+    headers.set("Content-Type", "application/json");
 
   const response = await fetch(path, { ...options, headers, cache: "no-store" });
   if (response.status === 401) throw new ApiError(401, "登录会话已失效，请重新登录。");
@@ -85,7 +88,12 @@ export function loginUrl(expired = false, current: Location = window.location) {
   const params = new URLSearchParams();
   if (expired) params.set("expired", "1");
   const path = current.pathname.replace(/\/+$/, "");
-  if (path === "/datasets" || isSettingsRoute(path) || isDatasetContentRoute(path))
+  if (
+    path === "/datasets" ||
+    isSourcePath(path) ||
+    isSettingsRoute(path) ||
+    isDatasetContentRoute(path)
+  )
     params.set("next", path + current.search);
   return LoginPath + (params.size ? "?" + params : "");
 }
@@ -96,6 +104,7 @@ export function loginDestination() {
   const destination = new URL(next, window.location.origin);
   return destination.origin === window.location.origin &&
     (destination.pathname === "/datasets" ||
+      isSourcePath(destination.pathname) ||
       isSettingsRoute(destination.pathname) ||
       isDatasetContentRoute(destination.pathname))
     ? destination.pathname + destination.search

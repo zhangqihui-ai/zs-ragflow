@@ -73,6 +73,347 @@ body {
   padding: 12px;
   color: var(--muted);
 }
+.settings-page-content {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+.settings-page-content > :first-child {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+.settings-page-content > article > div:first-of-type {
+  flex-shrink: 0;
+}
+.settings-page-content > article > div:nth-of-type(2) {
+  min-height: 0;
+}
+.settings-profile-content > article > div:nth-of-type(2) {
+  overflow-y: auto;
+}
+.settings-scroll-content {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.mysql-table-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.mysql-table-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mysql-table-picker-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.mysql-table-picker-toggle-btn:hover {
+  background: var(--bg-card);
+}
+.mysql-table-picker-selected {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--creation-primary) 24%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--creation-primary) 6%, var(--surface));
+}
+.mysql-table-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--creation-primary) 32%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--creation-primary) 11%, var(--surface));
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.mysql-table-picker-chip-icon {
+  flex-shrink: 0;
+  color: var(--creation-primary);
+}
+.mysql-table-picker-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mysql-table-picker-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mysql-table-picker-chip-remove:hover {
+  background: var(--bg-card);
+  color: var(--ink);
+}
+.mysql-table-picker-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.mysql-table-picker-load-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mysql-table-picker-load-btn:hover:not(:disabled) {
+  background: var(--bg-card);
+}
+.mysql-table-picker-load-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.mysql-table-picker-search {
+  width: 100%;
+  padding-inline: 10px;
+}
+.mysql-table-picker-card {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.mysql-table-picker-select-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 13px;
+  color: var(--ink);
+}
+.mysql-table-picker-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.mysql-table-picker-select-all input[type="checkbox"],
+.mysql-table-picker-item input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--creation-primary);
+  cursor: pointer;
+}
+.mysql-table-picker-clear-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mysql-table-picker-clear-btn:hover {
+  color: var(--ink);
+}
+.mysql-table-picker-list {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.mysql-table-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 12px;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.mysql-table-picker-item:hover {
+  background: var(--bg-card);
+}
+.mysql-table-picker-item[data-selected="true"] {
+  background: color-mix(in srgb, var(--creation-primary) 7%, var(--surface));
+  font-weight: 500;
+}
+.mysql-table-picker-item[data-selected="true"]:hover {
+  background: color-mix(in srgb, var(--creation-primary) 12%, var(--surface));
+}
+.mysql-table-picker-item[data-selected="true"] .mysql-table-picker-icon {
+  color: var(--creation-primary);
+}
+.mysql-table-picker-icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.mysql-table-picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mysql-table-picker-missing {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mysql-table-picker-error {
+  margin: 0;
+  color: var(--form-error-border);
+  font-size: 12px;
+}
+.mysql-table-picker-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mysql-table-picker-empty {
+  margin: 0;
+  padding: 16px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.ds-log-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ds-log-summary-counts {
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ds-log-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.ds-log-detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+}
+.ds-log-detail-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ds-log-detail-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.ds-log-detail-badge[data-action="added"] {
+  border-color: color-mix(in srgb, #2e7d5b 35%, var(--border));
+  background: color-mix(in srgb, #2e7d5b 10%, var(--surface));
+  color: #2e7d5b;
+}
+.ds-log-detail-badge[data-action="updated"] {
+  border-color: color-mix(in srgb, var(--creation-primary) 30%, var(--border));
+  background: color-mix(in srgb, var(--creation-primary) 8%, var(--surface));
+  color: var(--ink);
+}
+.ds-log-detail-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ds-log-detail-meta {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ds-log-detail-columns {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.ds-log-detail-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ds-log-detail-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ds-log-detail-toggle:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
 :where([role="dialog"], [role="alertdialog"]) {
   color: var(--ink);
 }

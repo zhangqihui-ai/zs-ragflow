@@ -416,32 +416,32 @@ func (s *ConnectorService) ListConnectors(ctx context.Context, requestedTenantID
 }
 
 // TestConnector validates connector settings without persisting or syncing.
-func (s *ConnectorService) TestConnector(ctx context.Context, connectorID string, config entity.JSONMap) error {
+func (s *ConnectorService) openConnectorForSettings(ctx context.Context, connectorID string, config entity.JSONMap) (syncerconnector.Connector, entity.JSONMap, error) {
 	var storedConnector *entity.Connector
 	if connectorID != "" {
 		permissionErr := permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindConnector, ID: connectorID}, permission.OperationUse)
 		if permissionErr != nil && !errors.Is(permissionErr, permission.ErrResourceNotFound) {
-			return permissionErr
+			return nil, nil, permissionErr
 		}
 		if errors.Is(permissionErr, permission.ErrResourceNotFound) {
 			if config == nil {
-				return ErrConnectorNotFound
+				return nil, nil, ErrConnectorNotFound
 			}
-			// A caller may test settings for an unsaved connector by supplying a
-			// request config, but must not use that path to test an existing
-			// connector they cannot access.
+			// A caller may test or inspect settings for an unsaved connector by
+			// supplying a request config, but must not use that path to access an
+			// existing connector they cannot access.
 			if _, lookupErr := s.connectorDAO.GetByID(ctx, dao.DB, connectorID); lookupErr == nil {
-				return ErrConnectorNotFound
+				return nil, nil, ErrConnectorNotFound
 			} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-				return lookupErr
+				return nil, nil, lookupErr
 			}
 		} else {
 			loadedConnector, err := s.connectorDAO.GetByID(ctx, dao.DB, connectorID)
 			if err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return ErrConnectorNotFound
+					return nil, nil, ErrConnectorNotFound
 				}
-				return err
+				return nil, nil, err
 			}
 			storedConnector = loadedConnector
 		}
@@ -449,14 +449,22 @@ func (s *ConnectorService) TestConnector(ctx context.Context, connectorID string
 
 	source, connectorConfig, err := testConnectorSettings(storedConnector, config)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	connector, err := s.connectorRegistry.OpenFromConfig(source, connectorConfig)
 	if err != nil {
 		var unsupported *syncerconnector.UnsupportedSourceError
 		if errors.As(err, &unsupported) {
-			return fmt.Errorf("%w: %s", ErrConnectorSourceNotImplemented, unsupported.Source)
+			return nil, nil, fmt.Errorf("%w: %s", ErrConnectorSourceNotImplemented, unsupported.Source)
 		}
+		return nil, nil, err
+	}
+	return connector, connectorConfig, nil
+}
+
+func (s *ConnectorService) TestConnector(ctx context.Context, connectorID string, config entity.JSONMap) error {
+	connector, connectorConfig, err := s.openConnectorForSettings(ctx, connectorID, config)
+	if err != nil {
 		return err
 	}
 	validator, ok := connector.(syncerconnector.SettingValidator)
@@ -464,6 +472,23 @@ func (s *ConnectorService) TestConnector(ctx context.Context, connectorID string
 		return ErrConnectorTestUnsupported
 	}
 	return wrapConnectorValidationError(validator.ValidateConnectorSetting(ctx, connectorConfig))
+}
+
+// ListConnectorTables returns available tables for a database connector.
+func (s *ConnectorService) ListConnectorTables(ctx context.Context, connectorID string, config entity.JSONMap) ([]string, error) {
+	connector, _, err := s.openConnectorForSettings(ctx, connectorID, config)
+	if err != nil {
+		return nil, err
+	}
+	lister, ok := connector.(syncerconnector.TableLister)
+	if !ok {
+		return nil, ErrConnectorTestUnsupported
+	}
+	tables, err := lister.ListTables(ctx)
+	if err != nil {
+		return nil, wrapConnectorValidationError(err)
+	}
+	return tables, nil
 }
 
 func wrapConnectorValidationError(err error) error {

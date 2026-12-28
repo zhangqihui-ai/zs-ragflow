@@ -781,3 +781,36 @@ func TestMoveFilesSingleFolderWithSubtreeStillMoves(t *testing.T) {
 	movedA := childByName(t, "D", "A")
 	childByName(t, movedA.ID, "B")
 }
+
+func TestManagedFileMutationsProtectDatasetTrees(t *testing.T) {
+	db := setupFolderTestDB(t)
+	entries := []entity.File{
+		{ID: "root", ParentID: "root", TenantID: "tenant-1", Name: "/", Type: FileTypeFolder},
+		{ID: "parent", ParentID: "root", TenantID: "tenant-1", Name: "parent", Type: FileTypeFolder},
+		{ID: "system", ParentID: "parent", TenantID: "tenant-1", Name: "managed", Type: FileTypeFolder, SourceType: FileSourceDataset},
+		{ID: "other", ParentID: "root", TenantID: "tenant-1", Name: "other", Type: FileTypeFolder},
+	}
+	if err := db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := fileTestContext(t, "tenant-1", "tenant-1")
+	svc := testFileService()
+	for _, id := range []string{"parent", "system"} {
+		if err := svc.DeleteFiles(ctx, []string{"other", id}); !errors.Is(err, permission.ErrPermissionDenied) {
+			t.Fatalf("delete %s: %v", id, err)
+		}
+		if err := svc.MoveFiles(ctx, []string{id}, "", "renamed"); !errors.Is(err, permission.ErrPermissionDenied) {
+			t.Fatalf("rename %s: %v", id, err)
+		}
+	}
+	if err := svc.MoveFiles(ctx, []string{"other"}, "system", ""); !errors.Is(err, permission.ErrPermissionDenied) {
+		t.Fatalf("move into protected folder: %v", err)
+	}
+	if _, err := svc.CreateFolder(ctx, "child", "system", FileTypeFolder); !errors.Is(err, permission.ErrPermissionDenied) {
+		t.Fatalf("create in protected folder: %v", err)
+	}
+	var count int64
+	if err := db.Model(&entity.File{}).Count(&count).Error; err != nil || count != int64(len(entries)) {
+		t.Fatalf("unexpected tree mutation: count %d, err %v", count, err)
+	}
+}

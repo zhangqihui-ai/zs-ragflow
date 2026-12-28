@@ -358,6 +358,7 @@ func (r *SyncRunner) processDocuments(ctx context.Context, taskContext dao.SyncT
 			continue
 		}
 		stats.AddResult(result)
+		stats.RecordDocument(sourceDocument, result)
 	}
 	return stats, firstErr
 }

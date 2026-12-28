@@ -162,6 +162,7 @@ type SyncLogs struct {
 	// failure count for diagnostics.
 	RetryCount         int64         `gorm:"column:retry_count;default:0" json:"retry_count"`
 	FullExceptionTrace *string       `gorm:"column:full_exception_trace;type:longtext" json:"full_exception_trace,omitempty"`
+	SyncDetail         *string       `gorm:"column:sync_detail;type:longtext" json:"sync_detail,omitempty"`
 	TimeStarted        *time.Time    `gorm:"column:time_started;index" json:"time_started,omitempty"`
 	PollRangeStart     *FlexibleTime `gorm:"column:poll_range_start;type:varchar(255);index" json:"poll_range_start,omitempty"`
 	PollRangeEnd       *FlexibleTime `gorm:"column:poll_range_end;type:varchar(255);index" json:"poll_range_end,omitempty"`
@@ -172,6 +173,26 @@ type SyncLogs struct {
 // TableName specify table name
 func (SyncLogs) TableName() string {
 	return "sync_logs"
+}
+
+// SyncLogItem describes one synced document or table recorded in sync_logs.sync_detail.
+type SyncLogItem struct {
+	Name        string `json:"name"`
+	Table       string `json:"table,omitempty"`
+	Database    string `json:"database,omitempty"`
+	Action      string `json:"action"`
+	RowCount    int    `json:"row_count,omitempty"`
+	ColumnCount int    `json:"column_count,omitempty"`
+	Columns     string `json:"columns,omitempty"`
+	Part        int    `json:"part,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+}
+
+// SyncLogDetail is the structured detail stored in sync_logs.sync_detail.
+type SyncLogDetail struct {
+	Skipped   int64         `json:"skipped,omitempty"`
+	Truncated int           `json:"truncated,omitempty"`
+	Items     []SyncLogItem `json:"items,omitempty"`
 }
 
 // ConnectorSyncLog is the API projection used by the connector logs endpoint.
@@ -186,6 +207,7 @@ type ConnectorSyncLog struct {
 	DocsRemovedFromIndex int64      `gorm:"column:docs_removed_from_index" json:"docs_removed_from_index"`
 	ErrorMsg             string     `gorm:"column:error_msg" json:"error_msg"`
 	ErrorCount           int64      `gorm:"column:error_count" json:"error_count"`
+	SyncDetailRaw        *string    `gorm:"column:sync_detail" json:"-"`
 	TimeStarted          *time.Time `gorm:"column:time_started" json:"time_started,omitempty"`
 	RefreshFreq          int64      `gorm:"column:refresh_freq" json:"refresh_freq"`
 	PruneFreq            int64      `gorm:"column:prune_freq" json:"prune_freq"`
@@ -196,21 +218,30 @@ type ConnectorSyncLog struct {
 // MarshalJSON formats datetime fields to match the Python API encoder.
 func (c ConnectorSyncLog) MarshalJSON() ([]byte, error) {
 	type connectorSyncLogJSON struct {
-		ID                   string  `json:"id"`
-		ConnectorID          string  `json:"connector_id"`
-		TaskType             string  `json:"task_type"`
-		KbID                 string  `json:"kb_id"`
-		UpdateDate           *string `json:"update_date,omitempty"`
-		NewDocsIndexed       int64   `json:"new_docs_indexed"`
-		TotalDocsIndexed     int64   `json:"total_docs_indexed"`
-		DocsRemovedFromIndex int64   `json:"docs_removed_from_index"`
-		ErrorMsg             string  `json:"error_msg"`
-		ErrorCount           int64   `json:"error_count"`
-		TimeStarted          *string `json:"time_started,omitempty"`
-		RefreshFreq          int64   `json:"refresh_freq"`
-		PruneFreq            int64   `json:"prune_freq"`
-		KbName               string  `json:"kb_name"`
-		Status               string  `json:"status"`
+		ID                   string         `json:"id"`
+		ConnectorID          string         `json:"connector_id"`
+		TaskType             string         `json:"task_type"`
+		KbID                 string         `json:"kb_id"`
+		UpdateDate           *string        `json:"update_date,omitempty"`
+		NewDocsIndexed       int64          `json:"new_docs_indexed"`
+		TotalDocsIndexed     int64          `json:"total_docs_indexed"`
+		DocsRemovedFromIndex int64          `json:"docs_removed_from_index"`
+		ErrorMsg             string         `json:"error_msg"`
+		ErrorCount           int64          `json:"error_count"`
+		SyncDetail           *SyncLogDetail `json:"sync_detail,omitempty"`
+		TimeStarted          *string        `json:"time_started,omitempty"`
+		RefreshFreq          int64          `json:"refresh_freq"`
+		PruneFreq            int64          `json:"prune_freq"`
+		KbName               string         `json:"kb_name"`
+		Status               string         `json:"status"`
+	}
+
+	var detail *SyncLogDetail
+	if c.SyncDetailRaw != nil && *c.SyncDetailRaw != "" {
+		var parsed SyncLogDetail
+		if err := json.Unmarshal([]byte(*c.SyncDetailRaw), &parsed); err == nil {
+			detail = &parsed
+		}
 	}
 
 	return json.Marshal(connectorSyncLogJSON{
@@ -224,6 +255,7 @@ func (c ConnectorSyncLog) MarshalJSON() ([]byte, error) {
 		DocsRemovedFromIndex: c.DocsRemovedFromIndex,
 		ErrorMsg:             c.ErrorMsg,
 		ErrorCount:           c.ErrorCount,
+		SyncDetail:           detail,
 		TimeStarted:          formatConnectorLogTime(c.TimeStarted),
 		RefreshFreq:          c.RefreshFreq,
 		PruneFreq:            c.PruneFreq,

@@ -88,7 +88,10 @@ func (h *FileHandler) ListFiles(c *gin.Context) {
 	parentID := c.Query("parent_id")
 	tenantID := c.Query("tenant_id")
 	if tenantID == "" {
-		tenantID = userID
+		tenantID = permission.TenantIDFromContext(c.Request.Context())
+		if tenantID == "" {
+			tenantID = userID
+		}
 	}
 	keywords := c.Query("keywords")
 

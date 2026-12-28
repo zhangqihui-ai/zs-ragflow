@@ -17,10 +17,12 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -31,39 +33,53 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/xuri/excelize/v2"
 )
 
-const defaultMySQLBatchSize = 32
+const (
+	defaultMySQLBatchSize      = 32
+	defaultMySQLMaxRowsPerFile = 5000
+	mysqlSyncModeTableXLSX     = "table_xlsx"
+	mysqlSyncModeRow           = "row"
+)
 
-// MySQLConnector imports MySQL rows as documents.
+// MySQLConnector imports MySQL data as documents.
 //
-// It mirrors the Python RDBMSConnector's MySQL dialect: a custom SQL query
-// runs verbatim, otherwise every table is loaded. Rows become documents whose
-// content is built from the configured content columns (or every column), the
-// id column (or an MD5 of the content) forms the stable document id, and the
-// timestamp column drives incremental sync and the document update time.
+// By default (sync_mode "table_xlsx"), each table (or custom SQL query result)
+// is exported as one or more .xlsx documents using raw column names as headers,
+// automatically split when exceeding max_rows_per_file (default 5000, 0 disables
+// splitting). Setting sync_mode to "row" preserves the legacy per-row document
+// export mode.
 type MySQLConnector struct {
 	host            string
 	port            int
 	database        string
 	query           string
+	tables          []string
 	contentColumns  []string
 	metadataColumns []string
 	idColumn        string
 	timestampColumn string
 	fileExtension   string
 	batchSize       int
+	syncMode        string
+	maxRowsPerFile  int
+	syncModeInvalid bool
+	maxRowsInvalid  bool
 	username        string
 	password        string
 
 	openDB func(dsn string) (*sql.DB, error)
 }
 
-// NewMySQLConnector creates a MySQL connector from Python-compatible config.
+// NewMySQLConnector creates a MySQL connector from connector config.
 func NewMySQLConnector(config map[string]any) (*MySQLConnector, error) {
 	credentials, _ := config["credentials"].(map[string]any)
+	syncMode, syncModeInvalid := parseMySQLSyncMode(config["sync_mode"])
+	maxRowsPerFile, maxRowsValid := parseNonNegativeConfigInt(config["max_rows_per_file"], defaultMySQLMaxRowsPerFile)
 	connector := &MySQLConnector{
 		host:            strings.TrimSpace(stringConfig(config["host"])),
 		port:            configInt(config["port"], 3306),
@@ -72,6 +88,10 @@ func NewMySQLConnector(config map[string]any) (*MySQLConnector, error) {
 		timestampColumn: strings.TrimSpace(stringConfig(config["timestamp_column"])),
 		fileExtension:   fileExtensionFromConfig(config["file_extension"]),
 		batchSize:       configInt(config["batch_size"], defaultMySQLBatchSize),
+		syncMode:        syncMode,
+		maxRowsPerFile:  maxRowsPerFile,
+		syncModeInvalid: syncModeInvalid,
+		maxRowsInvalid:  !maxRowsValid,
 		username:        strings.TrimSpace(stringConfig(credentials["username"])),
 		password:        stringConfig(credentials["password"]),
 	}
@@ -81,9 +101,61 @@ func NewMySQLConnector(config map[string]any) (*MySQLConnector, error) {
 		return connector.openPinned(dsn)
 	}
 	connector.query = connector.sanitizeQuery(stringConfig(config["query"]))
+	connector.tables = parseStringList(config["tables"])
 	connector.contentColumns = connector.splitColumns(config["content_columns"])
 	connector.metadataColumns = connector.splitColumns(config["metadata_columns"])
 	return connector, nil
+}
+
+func parseMySQLSyncMode(value any) (string, bool) {
+	raw := strings.ToLower(strings.TrimSpace(stringConfig(value)))
+	switch raw {
+	case "", mysqlSyncModeTableXLSX:
+		return mysqlSyncModeTableXLSX, false
+	case mysqlSyncModeRow:
+		return mysqlSyncModeRow, false
+	default:
+		return raw, true
+	}
+}
+
+func parseNonNegativeConfigInt(value any, fallback int) (int, bool) {
+	if value == nil {
+		return fallback, true
+	}
+	switch typed := value.(type) {
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return fallback, true
+		}
+		parsed, err := strconv.Atoi(trimmed)
+		if err != nil || parsed < 0 {
+			return 0, false
+		}
+		return parsed, true
+	case int:
+		if typed < 0 {
+			return 0, false
+		}
+		return typed, true
+	case int64:
+		if typed < 0 {
+			return 0, false
+		}
+		return int(typed), true
+	case float64:
+		if typed < 0 || typed != float64(int(typed)) {
+			return 0, false
+		}
+		return int(typed), true
+	default:
+		return 0, false
+	}
+}
+
+func (c *MySQLConnector) isTableXLSXMode() bool {
+	return c.syncMode != mysqlSyncModeRow
 }
 
 // Validate validates MySQL connector settings and credentials.
@@ -103,6 +175,12 @@ func (c *MySQLConnector) Validate(ctx context.Context) error {
 	if c.batchSize <= 0 {
 		return fmt.Errorf("batch_size must be a positive integer")
 	}
+	if c.syncModeInvalid {
+		return fmt.Errorf("sync_mode must be %q or %q", mysqlSyncModeTableXLSX, mysqlSyncModeRow)
+	}
+	if c.maxRowsInvalid {
+		return fmt.Errorf("max_rows_per_file must be a non-negative integer")
+	}
 	db, err := c.open()
 	if err != nil {
 		return fmt.Errorf("Failed to connect to MySQL: %w", err)
@@ -121,8 +199,101 @@ func (c *MySQLConnector) ValidateConnectorSetting(ctx context.Context, request m
 	return c.Validate(ctx)
 }
 
+// ListTables returns sorted table names from the configured MySQL database.
+func (c *MySQLConnector) ListTables(ctx context.Context) ([]string, error) {
+	if c == nil {
+		return nil, fmt.Errorf("mysql connector is nil")
+	}
+	if c.username == "" {
+		return nil, fmt.Errorf("RDBMS (mysql): missing username")
+	}
+	if c.host == "" {
+		return nil, fmt.Errorf("Database host is required")
+	}
+	if c.database == "" {
+		return nil, fmt.Errorf("Database name is required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectorSettingValidationTimeout)
+	defer cancel()
+	db, err := c.open()
+	if err != nil {
+		return nil, fmt.Errorf("Failed to connect to MySQL: %w", err)
+	}
+	defer db.Close()
+	return listMySQLTables(ctx, db)
+}
+
+func listMySQLTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "SHOW TABLES")
+	if err != nil {
+		return nil, fmt.Errorf("Failed to list MySQL tables: %w", err)
+	}
+	defer rows.Close()
+	tables := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("Failed to read MySQL table name: %w", err)
+		}
+		tables = append(tables, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("Failed to list MySQL tables: %w", err)
+	}
+	sort.Strings(tables)
+	return tables, nil
+}
+
+var simpleMySQLIdentRE = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+func quoteMySQLTable(table string) string {
+	if simpleMySQLIdentRE.MatchString(table) {
+		return table
+	}
+	return "`" + strings.ReplaceAll(table, "`", "``") + "`"
+}
+
+func parseStringList(value any) []string {
+	var raw []string
+	switch typed := value.(type) {
+	case []string:
+		raw = typed
+	case []any:
+		raw = make([]string, 0, len(typed))
+		for _, item := range typed {
+			raw = append(raw, stringConfig(item))
+		}
+	case string:
+		if strings.TrimSpace(typed) != "" {
+			raw = strings.Split(typed, ",")
+		}
+	default:
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // OpenSync opens one MySQL sync session.
 func (c *MySQLConnector) OpenSync(ctx context.Context, request SyncRequest) (SyncSession, error) {
+	if c.isTableXLSXMode() {
+		return c.openTableXLSXSync(ctx, request)
+	}
 	db, err := c.open()
 	if err != nil {
 		return nil, err
@@ -157,6 +328,9 @@ func (c *MySQLConnector) OpenSync(ctx context.Context, request SyncRequest) (Syn
 
 // OpenPrune opens one complete MySQL prune snapshot session.
 func (c *MySQLConnector) OpenPrune(ctx context.Context, request PruneRequest) (PruneSession, error) {
+	if c.isTableXLSXMode() {
+		return c.openTableXLSXPrune(ctx, request)
+	}
 	db, err := c.open()
 	if err != nil {
 		return nil, err
@@ -233,33 +407,33 @@ func mysqlPinnedDial(pinIP net.IP, port int) mysql.DialContextFunc {
 	}
 }
 
-// baseQueries returns the configured query or a SELECT per table. Table names
-// are sorted so the sync stream order is stable across runs and a resume
-// cursor can reliably skip already-processed tables.
+// baseQueries returns the configured query or a SELECT per table. When tables
+// are explicitly configured, only matching tables returned by SHOW TABLES are
+// included. Table names are sorted so the sync stream order is stable across
+// runs and a resume cursor can reliably skip already-processed tables.
 func (c *MySQLConnector) baseQueries(ctx context.Context, db *sql.DB) ([]rdbmsQuery, error) {
 	if c.query != "" {
 		return []rdbmsQuery{{name: "", sql: c.query}}, nil
 	}
-	rows, err := db.QueryContext(ctx, "SHOW TABLES")
+	tables, err := listMySQLTables(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var tables []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
+	var selected map[string]struct{}
+	if len(c.tables) > 0 {
+		selected = make(map[string]struct{}, len(c.tables))
+		for _, table := range c.tables {
+			selected[table] = struct{}{}
 		}
-		tables = append(tables, name)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.Strings(tables)
 	queries := make([]rdbmsQuery, 0, len(tables))
 	for _, table := range tables {
-		queries = append(queries, rdbmsQuery{name: table, sql: fmt.Sprintf("SELECT * FROM %s", table)})
+		if selected != nil {
+			if _, ok := selected[table]; !ok {
+				continue
+			}
+		}
+		queries = append(queries, rdbmsQuery{name: table, sql: fmt.Sprintf("SELECT * FROM %s", quoteMySQLTable(table))})
 	}
 	return queries, nil
 }
@@ -847,4 +1021,572 @@ func (s *mysqlPruneSession) closeRows() {
 		s.rows.Close()
 		s.rows = nil
 	}
+}
+
+func (c *MySQLConnector) openTableXLSXSync(ctx context.Context, request SyncRequest) (SyncSession, error) {
+	db, err := c.open()
+	if err != nil {
+		return nil, err
+	}
+	bases, err := c.baseQueries(ctx, db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	queries := c.buildTableSyncQueries(bases)
+	orderColumn := c.tableSyncOrderColumn()
+	session := &mysqlTableSyncSession{
+		connector:         c,
+		db:                db,
+		queries:           queries,
+		orderColumn:       orderColumn,
+		checkpointEnabled: orderColumn != "",
+	}
+	if err := session.applyResume(request.Resume); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return session, nil
+}
+
+// buildTableSyncQueries prepares full-table (or full custom query) snapshot
+// queries without timestamp filtering so updates never overwrite a table
+// workbook with a partial delta.
+func (c *MySQLConnector) buildTableSyncQueries(bases []rdbmsQuery) []rdbmsSyncQuery {
+	queries := make([]rdbmsSyncQuery, 0, len(bases))
+	for _, base := range bases {
+		if c.idColumn != "" {
+			queries = append(queries, rdbmsSyncQuery{
+				name:     base.name,
+				sql:      c.buildOrderedQuery(base.sql, c.idColumn),
+				ordered:  true,
+				fallback: c.wrapQuery(base.sql),
+			})
+			continue
+		}
+		queries = append(queries, rdbmsSyncQuery{
+			name:    base.name,
+			sql:     base.sql,
+			ordered: c.maxRowsPerFile == 0,
+		})
+	}
+	return queries
+}
+
+func (c *MySQLConnector) tableSyncOrderColumn() string {
+	if c.idColumn != "" {
+		return c.idColumn
+	}
+	if c.maxRowsPerFile == 0 {
+		return "table"
+	}
+	return ""
+}
+
+func (c *MySQLConnector) tableExportColumns(columns []string) []string {
+	if len(c.contentColumns) == 0 {
+		out := make([]string, len(columns))
+		copy(out, columns)
+		return out
+	}
+	present := make(map[string]struct{}, len(columns))
+	for _, col := range columns {
+		present[col] = struct{}{}
+	}
+	selected := make([]string, 0, len(c.contentColumns))
+	for _, col := range c.contentColumns {
+		if _, ok := present[col]; ok {
+			selected = append(selected, col)
+		}
+	}
+	if len(selected) == 0 {
+		out := make([]string, len(columns))
+		copy(out, columns)
+		return out
+	}
+	return selected
+}
+
+func (c *MySQLConnector) tableDocumentID(tableName string, partNum int, multiPart bool) string {
+	base := fmt.Sprintf("mysql:%s:query", c.database)
+	if tableName != "" {
+		base = fmt.Sprintf("mysql:%s:table:%s", c.database, tableName)
+	}
+	if multiPart {
+		return fmt.Sprintf("%s:part:%d", base, partNum)
+	}
+	return base
+}
+
+func (c *MySQLConnector) tableSemanticID(tableName string, partNum int, multiPart bool) string {
+	base := fmt.Sprintf("%s_query", c.database)
+	if tableName != "" {
+		base = tableName
+	}
+	if multiPart {
+		return fmt.Sprintf("%s_part_%03d", base, partNum)
+	}
+	return base
+}
+
+func sanitizeExcelSheetName(raw string) string {
+	if raw == "" {
+		return "Sheet1"
+	}
+	replacer := strings.NewReplacer(
+		":", "_",
+		"\\", "_",
+		"/", "_",
+		"?", "_",
+		"*", "_",
+		"[", "_",
+		"]", "_",
+	)
+	cleaned := replacer.Replace(raw)
+	cleaned = strings.Trim(cleaned, "' ")
+	runes := []rune(cleaned)
+	if len(runes) > 31 {
+		cleaned = strings.Trim(string(runes[:31]), "' ")
+	}
+	if cleaned == "" {
+		return "Sheet1"
+	}
+	return cleaned
+}
+
+func sanitizeExcelXMLString(s string) string {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
+			var buf strings.Builder
+			buf.Grow(len(s))
+			for _, r := range s {
+				if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
+					continue
+				}
+				if r == unicode.ReplacementChar {
+					buf.WriteRune(r)
+					continue
+				}
+				if r == 0xFFFE || r == 0xFFFF {
+					continue
+				}
+				buf.WriteRune(r)
+			}
+			return buf.String()
+		}
+	}
+	return s
+}
+
+func formatMySQLColumnsPreview(columns []string) string {
+	const maxPreview = 10
+	if len(columns) <= maxPreview {
+		return strings.Join(columns, ", ")
+	}
+	return strings.Join(columns[:maxPreview], ", ") + ", ..."
+}
+
+func formatExcelCellValue(value any) string {
+	if value == nil {
+		return ""
+	}
+	if typed, ok := value.(time.Time); ok {
+		return typed.Format("2006-01-02 15:04:05")
+	}
+	return sanitizeExcelXMLString(fmt.Sprint(value))
+}
+
+func tableFingerprint(sourceID, sheetName string, columns []string, rows [][]string) string {
+	var h bytes.Buffer
+	writeLenString := func(s string) {
+		var buf [8]byte
+		binary.BigEndian.PutUint64(buf[:], uint64(len(s)))
+		_, _ = h.Write(buf[:])
+		_, _ = h.Write([]byte(s))
+	}
+	writeLenInt := func(n int) {
+		var buf [8]byte
+		binary.BigEndian.PutUint64(buf[:], uint64(n))
+		_, _ = h.Write(buf[:])
+	}
+	writeLenString(sourceID)
+	writeLenString(sheetName)
+	writeLenInt(len(columns))
+	for _, col := range columns {
+		writeLenString(col)
+	}
+	writeLenInt(len(rows))
+	for _, row := range rows {
+		for _, cell := range row {
+			writeLenString(cell)
+		}
+	}
+	return contentFingerprint(h.Bytes())
+}
+
+func buildMySQLTableXLSX(sheetName string, columns []string, rows [][]string) ([]byte, error) {
+	f := excelize.NewFile()
+	defer f.Close()
+	if sheetName == "" {
+		sheetName = "Sheet1"
+	}
+	if sheetName != "Sheet1" {
+		if err := f.SetSheetName("Sheet1", sheetName); err != nil {
+			return nil, fmt.Errorf("set sheet name %q: %w", sheetName, err)
+		}
+	}
+	sw, err := f.NewStreamWriter(sheetName)
+	if err != nil {
+		return nil, fmt.Errorf("create stream writer: %w", err)
+	}
+	header := make([]any, len(columns))
+	for i, col := range columns {
+		header[i] = sanitizeExcelXMLString(col)
+	}
+	if err := sw.SetRow("A1", header); err != nil {
+		return nil, fmt.Errorf("write header row: %w", err)
+	}
+	for i, row := range rows {
+		cellValues := make([]any, len(row))
+		for j, cell := range row {
+			cellValues[j] = cell
+		}
+		axis, err := excelize.CoordinatesToCellName(1, i+2)
+		if err != nil {
+			return nil, fmt.Errorf("compute cell axis: %w", err)
+		}
+		if err := sw.SetRow(axis, cellValues); err != nil {
+			return nil, fmt.Errorf("write row %d: %w", i+2, err)
+		}
+	}
+	if err := sw.Flush(); err != nil {
+		return nil, fmt.Errorf("flush workbook stream: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := f.Write(&buf); err != nil {
+		return nil, fmt.Errorf("serialize workbook: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+type mysqlTableSyncSession struct {
+	connector         *MySQLConnector
+	db                *sql.DB
+	queries           []rdbmsSyncQuery
+	queryIndex        int
+	currentQuery      rdbmsSyncQuery
+	rows              *sql.Rows
+	columns           []string
+	exportColumns     []string
+	peekedRow         map[string]any
+	partNum           int
+	multiPart         bool
+	orderColumn       string
+	checkpointEnabled bool
+	orderable         bool
+	resume            *rdbmsResumeCursor
+	resumePending     bool
+}
+
+func (s *mysqlTableSyncSession) NextBatch(ctx context.Context) (SyncBatch, error) {
+	limit := s.connector.maxRowsPerFile
+	for {
+		if s.rows == nil && s.peekedRow == nil {
+			if s.queryIndex >= len(s.queries) {
+				return s.endOfStream()
+			}
+			if err := s.openNextQuery(ctx); err != nil {
+				return SyncBatch{}, err
+			}
+		}
+
+		chunk := make([]map[string]any, 0)
+		if s.peekedRow != nil {
+			chunk = append(chunk, s.peekedRow)
+			s.peekedRow = nil
+		}
+
+		for s.rows != nil && (limit == 0 || len(chunk) < limit) {
+			row, ok, err := s.readNextValidRow()
+			if err != nil {
+				return SyncBatch{}, err
+			}
+			if !ok {
+				break
+			}
+			chunk = append(chunk, row)
+		}
+
+		if len(chunk) == 0 {
+			continue
+		}
+
+		if s.rows != nil && limit > 0 && len(chunk) == limit {
+			peeked, ok, err := s.readNextValidRow()
+			if err != nil {
+				return SyncBatch{}, err
+			}
+			if ok {
+				s.peekedRow = peeked
+			}
+		}
+
+		s.partNum++
+		if s.partNum == 1 && s.peekedRow != nil {
+			s.multiPart = true
+		}
+
+		sourceID := s.connector.tableDocumentID(s.currentQuery.name, s.partNum, s.multiPart)
+		if !s.includeResumed(sourceID) {
+			continue
+		}
+
+		sheetName := sanitizeExcelSheetName(s.currentQuery.name)
+		formattedRows := make([][]string, len(chunk))
+		var maxTS time.Time
+		hasTS := false
+		for i, row := range chunk {
+			out := make([]string, len(s.exportColumns))
+			for j, col := range s.exportColumns {
+				out[j] = formatExcelCellValue(row[col])
+			}
+			formattedRows[i] = out
+			if s.connector.timestampColumn != "" {
+				if ts, ok := row[s.connector.timestampColumn].(time.Time); ok {
+					utc := ts.UTC()
+					if !hasTS || utc.After(maxTS) {
+						maxTS = utc
+						hasTS = true
+					}
+				}
+			}
+		}
+
+		blob, err := buildMySQLTableXLSX(sheetName, s.exportColumns, formattedRows)
+		if err != nil {
+			return SyncBatch{}, err
+		}
+
+		updatedAt := time.Now().UTC()
+		if hasTS {
+			updatedAt = maxTS
+		}
+		metadata := map[string]any{
+			"database":     s.connector.database,
+			"row_count":    strconv.Itoa(len(chunk)),
+			"column_count": strconv.Itoa(len(s.exportColumns)),
+			"columns":      formatMySQLColumnsPreview(s.exportColumns),
+		}
+		if s.currentQuery.name != "" {
+			metadata["table"] = s.currentQuery.name
+		}
+		if s.multiPart {
+			metadata["part"] = strconv.Itoa(s.partNum)
+		}
+
+		doc := SourceDocument{
+			SourceID:           sourceID,
+			SemanticIdentifier: s.connector.tableSemanticID(s.currentQuery.name, s.partNum, s.multiPart),
+			Extension:          ".xlsx",
+			Blob:               blob,
+			UpdatedAt:          updatedAt,
+			SizeBytes:          int64(len(blob)),
+			Metadata:           metadata,
+			Fingerprint:        tableFingerprint(sourceID, sheetName, s.exportColumns, formattedRows),
+		}
+		return SyncBatch{
+			Documents:  []SourceDocument{doc},
+			Checkpoint: s.batchCheckpoint(s.currentQuery.name, doc),
+		}, nil
+	}
+}
+
+func (s *mysqlTableSyncSession) readNextValidRow() (map[string]any, bool, error) {
+	for s.rows != nil {
+		if !s.rows.Next() {
+			if err := s.rows.Err(); err != nil {
+				s.closeRows()
+				return nil, false, err
+			}
+			s.closeRows()
+			return nil, false, nil
+		}
+		row, columns, err := s.connector.scanRow(s.rows)
+		if err != nil {
+			continue
+		}
+		if s.columns == nil {
+			s.columns = columns
+			s.exportColumns = s.connector.tableExportColumns(columns)
+		}
+		return row, true, nil
+	}
+	return nil, false, nil
+}
+
+func (s *mysqlTableSyncSession) openNextQuery(ctx context.Context) error {
+	q := s.queries[s.queryIndex]
+	s.queryIndex++
+	s.currentQuery = q
+	s.columns = nil
+	s.exportColumns = nil
+	s.peekedRow = nil
+	s.partNum = 0
+	s.multiPart = false
+
+	rows, err := s.db.QueryContext(ctx, q.sql)
+	if err != nil {
+		if q.ordered && q.fallback != "" && isMySQLUnknownColumn(err) {
+			if s.resumePending {
+				return fmt.Errorf("MySQL sync resume query lost its ordering column: %w", ErrSyncResumeInvalid)
+			}
+			s.checkpointEnabled = false
+			rows, err = s.db.QueryContext(ctx, q.fallback)
+			if err != nil {
+				return fmt.Errorf("MySQL query failed: %w", err)
+			}
+			s.orderable = false
+			s.rows = rows
+			return nil
+		}
+		return fmt.Errorf("MySQL query failed: %w", err)
+	}
+	s.orderable = q.ordered
+	s.rows = rows
+	return nil
+}
+
+func (s *mysqlTableSyncSession) closeRows() {
+	if s.rows != nil {
+		s.rows.Close()
+		s.rows = nil
+	}
+}
+
+func (s *mysqlTableSyncSession) Close() error {
+	s.closeRows()
+	return s.db.Close()
+}
+
+func (s *mysqlTableSyncSession) applyResume(checkpoint *SyncCheckpoint) error {
+	if checkpoint == nil {
+		return nil
+	}
+	cursor, err := parseRDBMSCursor(checkpoint.Cursor)
+	if err != nil {
+		return err
+	}
+	if s.orderColumn == "" || cursor.Order != s.orderColumn {
+		return fmt.Errorf("MySQL sync resume ordering changed from %q to %q: %w", cursor.Order, s.orderColumn, ErrSyncResumeInvalid)
+	}
+	idx := -1
+	for i, q := range s.queries {
+		if q.name == cursor.Query {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return fmt.Errorf("MySQL sync resume query %q no longer exists: %w", cursor.Query, ErrSyncResumeInvalid)
+	}
+	s.queryIndex = idx
+	s.resume = &cursor
+	s.resumePending = true
+	return nil
+}
+
+func (s *mysqlTableSyncSession) includeResumed(sourceID string) bool {
+	if !s.resumePending {
+		return true
+	}
+	if s.resume != nil && sourceID == s.resume.SourceID {
+		s.resumePending = false
+		return false
+	}
+	return false
+}
+
+func (s *mysqlTableSyncSession) batchCheckpoint(queryName string, doc SourceDocument) *SyncCheckpoint {
+	if !s.checkpointEnabled || !s.orderable {
+		return nil
+	}
+	updatedAt := doc.UpdatedAt
+	return &SyncCheckpoint{
+		Cursor:    encodeRDBMSCursor(queryName, s.orderColumn, doc.SourceID),
+		SourceID:  doc.SourceID,
+		UpdatedAt: &updatedAt,
+	}
+}
+
+func (s *mysqlTableSyncSession) endOfStream() (SyncBatch, error) {
+	if s.resumePending {
+		anchor := ""
+		if s.resume != nil {
+			anchor = s.resume.SourceID
+		}
+		return SyncBatch{}, fmt.Errorf("MySQL resume anchor %q was not found in the current result: %w", anchor, ErrSyncResumeInvalid)
+	}
+	return SyncBatch{}, io.EOF
+}
+
+func (c *MySQLConnector) openTableXLSXPrune(ctx context.Context, _ PruneRequest) (PruneSession, error) {
+	db, err := c.open()
+	if err != nil {
+		return nil, err
+	}
+	bases, err := c.baseQueries(ctx, db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	docs := make([]SlimDocument, 0, len(bases))
+	for _, base := range bases {
+		countSQL := fmt.Sprintf("SELECT COUNT(*) FROM (%s) AS ragflow_src", c.stripOrderBy(base.sql))
+		var count int
+		if err := db.QueryRowContext(ctx, countSQL).Scan(&count); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("MySQL count query failed: %w", err)
+		}
+		if count <= 0 {
+			continue
+		}
+		if c.maxRowsPerFile == 0 || count <= c.maxRowsPerFile {
+			docs = append(docs, SlimDocument{SourceID: c.tableDocumentID(base.name, 1, false)})
+			continue
+		}
+		parts := (count + c.maxRowsPerFile - 1) / c.maxRowsPerFile
+		for p := 1; p <= parts; p++ {
+			docs = append(docs, SlimDocument{SourceID: c.tableDocumentID(base.name, p, true)})
+		}
+	}
+	return &mysqlTablePruneSession{
+		db:        db,
+		documents: docs,
+		batchSize: c.batchSize,
+	}, nil
+}
+
+type mysqlTablePruneSession struct {
+	db        *sql.DB
+	documents []SlimDocument
+	offset    int
+	batchSize int
+}
+
+func (s *mysqlTablePruneSession) NextBatch(_ context.Context) (PruneBatch, error) {
+	if s.offset >= len(s.documents) {
+		return PruneBatch{}, io.EOF
+	}
+	end := s.offset + s.batchSize
+	if end > len(s.documents) {
+		end = len(s.documents)
+	}
+	batch := s.documents[s.offset:end]
+	s.offset = end
+	return PruneBatch{Documents: batch}, nil
+}
+
+func (s *mysqlTablePruneSession) Close() error {
+	return s.db.Close()
 }

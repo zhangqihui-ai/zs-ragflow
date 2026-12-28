@@ -564,6 +564,7 @@ func (dao *ConnectorDAO) listLogs(ctx context.Context, db *gorm.DB, taskIDs []st
 			"sync_logs.docs_removed_from_index",
 			"sync_logs.error_msg",
 			"sync_logs.error_count",
+			"sync_logs.sync_detail",
 			"sync_logs.time_started",
 			"connector.refresh_freq AS refresh_freq",
 			"connector.prune_freq AS prune_freq",

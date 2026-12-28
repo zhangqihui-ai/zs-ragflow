@@ -149,7 +149,7 @@ func (dao *FileDAO) ListDescendants(ctx context.Context, db *gorm.DB, folderID s
 			}
 			var children []entity.File
 			if err := db.WithContext(ctx).Model(&entity.File{}).
-				Select("id", "parent_id", "type").
+				Select("id", "parent_id", "type", "source_type").
 				Where("parent_id IN ?", frontier[start:end]).
 				Find(&children).Error; err != nil {
 				return nil, err
