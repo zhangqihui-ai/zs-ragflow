@@ -44,6 +44,9 @@ func (s *FileService) checkFileTreeAccess(ctx context.Context, file *entity.File
 		}
 		refs := make([]permission.ResourceRef, 0, end-start)
 		for _, entry := range entries[start:end] {
+			if entry.SourceType == FileSourceDataset {
+				return permission.ErrPermissionDenied
+			}
 			kind := permission.ResourceKindFile
 			if entry.Type == FileTypeFolder {
 				kind = permission.ResourceKindFolder

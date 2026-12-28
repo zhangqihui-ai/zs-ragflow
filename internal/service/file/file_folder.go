@@ -483,6 +483,9 @@ func (s *FileService) CreateFolder(ctx context.Context, name, parentID, fileType
 	if parentFolder.TenantID != tenantID {
 		return nil, permission.ErrResourceNotFound
 	}
+	if parentFolder.SourceType == FileSourceDataset {
+		return nil, permission.ErrPermissionDenied
+	}
 	if err = checkFileAccess(ctx, parentFolder, permission.OperationCreate); err != nil {
 		return nil, err
 	}
@@ -559,6 +562,9 @@ func (s *FileService) MoveFiles(ctx context.Context, srcFileIDs []string, destFi
 		if file.TenantID == "" {
 			return errors.New("tenant not found")
 		}
+		if file.ID == file.ParentID {
+			return permission.ErrPermissionDenied
+		}
 		if err := s.checkFileTreeAccess(ctx, file, permission.OperationUpdate); err != nil {
 			return err
 		}
@@ -573,6 +579,9 @@ func (s *FileService) MoveFiles(ctx context.Context, srcFileIDs []string, destFi
 		destFolder, err = s.fileDAO.GetByID(ctx, dao.DB, destFileID)
 		if err != nil || destFolder == nil || destFolder.Type != FileTypeFolder {
 			return errors.New("parent folder not found")
+		}
+		if destFolder.SourceType == FileSourceDataset {
+			return permission.ErrPermissionDenied
 		}
 		if err := checkFileAccess(ctx, destFolder, permission.OperationCreate); err != nil {
 			return err

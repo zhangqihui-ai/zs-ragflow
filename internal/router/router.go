@@ -674,6 +674,7 @@ func (r *Router) Setup(engine *gin.Engine) {
 				connectors.POST("/:connector_id/rebuild", r.connectorHandler.RebuildConnector)
 				connectors.POST("/:connector_id/resume-failed-sync", r.connectorHandler.ResumeFailedSync)
 				connectors.POST("/:connector_id/test", r.connectorHandler.TestConnector)
+				connectors.POST("/:connector_id/tables", r.connectorHandler.ListTables)
 			}
 
 			// MCP server routes.

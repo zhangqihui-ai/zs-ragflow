@@ -62,7 +62,12 @@ import {
 import { isWorkspaceRoute } from "./settings/workspace-frame";
 import { ThemeControl } from "./theme-control";
 import { WorkspaceTeamControl } from "./workspace-team-control";
-import { loadWorkspaces, publishSharedWorkspace, type Workspace, type WorkspaceTeams } from "./workspace-api";
+import {
+  loadWorkspaces,
+  publishSharedWorkspace,
+  type Workspace,
+  type WorkspaceTeams,
+} from "./workspace-api";
 import { useDashboard, type Metric, type Period } from "./dashboard-data";
 import { api, LoginPath, readSession } from "./session";
 
@@ -77,7 +82,7 @@ const groups = [
     items: [
       datasets,
       { label: "知识编译", icon: Workflow, href: knowledgeCompilationHref },
-      { label: "文件管理", icon: FolderOpen, href: filesPath },
+      { label: "知识源", icon: FolderOpen, href: filesPath },
     ],
   },
   {
@@ -334,7 +339,10 @@ export function App() {
   const libraryDetail =
     library &&
     (library.detail ||
-      (path !== agentsPath && path !== agentListPath && path !== library.href
+      (path !== agentsPath &&
+      path !== agentListPath &&
+      path !== library.href &&
+      (library.href !== filesPath || path === skillsPath)
         ? library.href === chatsPath
           ? "会话"
           : library.href === searchesPath
@@ -549,7 +557,9 @@ export function App() {
             </button>
             <NavLink
               item={home}
-              active={!onPlatform && !isSettingsPage && !isDatasetsPage && !isDatasetDetail && !library}
+              active={
+                !onPlatform && !isSettingsPage && !isDatasetsPage && !isDatasetDetail && !library
+              }
             />
           </div>
           {navigation.map((group) => (
@@ -647,7 +657,11 @@ export function App() {
             {keepList && (!hasSession || accountProfile !== undefined) && (
               <div hidden={!isDatasetsPage}>
                 <DatasetsPage
-                  key={JSON.stringify([datasetListRevision, accountProfile?.id, activeWorkspace?.id])}
+                  key={JSON.stringify([
+                    datasetListRevision,
+                    accountProfile?.id,
+                    activeWorkspace?.id,
+                  ])}
                   workspaceId={activeWorkspace?.id}
                   active={isDatasetsPage}
                   profile={accountProfile}

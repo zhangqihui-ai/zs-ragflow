@@ -179,6 +179,92 @@ func TestConnectorServiceTestConnectorRejectsConnectorWithoutValidator(t *testin
 
 type plainConnector struct{}
 
+type tableListerConnector struct {
+	plainConnector
+	tables []string
+	err    error
+}
+
+func (c tableListerConnector) ListTables(context.Context) ([]string, error) {
+	return c.tables, c.err
+}
+
+func TestConnectorServiceListConnectorTables(t *testing.T) {
+	t.Run("unsaved config returns tables", func(t *testing.T) {
+		db := setupServiceTestDB(t)
+		pushServiceDB(t, db)
+		if err := db.AutoMigrate(&entity.Connector{}, &entity.UserTenant{}); err != nil {
+			t.Fatalf("migrate connector tables: %v", err)
+		}
+		registry := syncerconnector.NewRegistry()
+		registry.RegisterConfigFactory("mysql", func(config map[string]any) (syncerconnector.Connector, error) {
+			return tableListerConnector{tables: []string{"alarm_result", "device"}}, nil
+		})
+		svc := NewConnectorService()
+		svc.connectorRegistry = registry
+
+		tables, err := svc.ListConnectorTables(serviceTestContext(t, "tenant-1", "tenant-1"), "mysql", entity.JSONMap{
+			"source": "mysql",
+			"config": entity.JSONMap{"host": "127.0.0.1"},
+		})
+		if err != nil {
+			t.Fatalf("ListConnectorTables failed: %v", err)
+		}
+		if strings.Join(tables, ",") != "alarm_result,device" {
+			t.Fatalf("tables = %v", tables)
+		}
+	})
+
+	t.Run("unauthorized existing connector rejected", func(t *testing.T) {
+		db := setupServiceTestDB(t)
+		pushServiceDB(t, db)
+		if err := db.AutoMigrate(&entity.Connector{}, &entity.UserTenant{}); err != nil {
+			t.Fatalf("migrate connector tables: %v", err)
+		}
+		if err := db.Create(&entity.Connector{
+			ID:        "conn-1",
+			TenantID:  "tenant-1",
+			Name:      "conn-1",
+			Source:    "mysql",
+			InputType: "poll",
+			Config:    entity.ConnectorConfig{"ok": true},
+			Status:    "0",
+		}).Error; err != nil {
+			t.Fatalf("insert connector: %v", err)
+		}
+
+		_, err := NewConnectorService().ListConnectorTables(serviceTestContext(t, "user-2", "user-2"), "conn-1", entity.JSONMap{
+			"source": "mysql",
+			"config": entity.JSONMap{"ok": true},
+		})
+		if !errors.Is(err, ErrConnectorNotFound) && !errors.Is(err, permission.ErrPermissionDenied) {
+			t.Fatalf("error = %v, want hidden connector not found", err)
+		}
+	})
+
+	t.Run("connector without TableLister returns unsupported", func(t *testing.T) {
+		db := setupServiceTestDB(t)
+		pushServiceDB(t, db)
+		if err := db.AutoMigrate(&entity.Connector{}, &entity.UserTenant{}); err != nil {
+			t.Fatalf("migrate connector tables: %v", err)
+		}
+		registry := syncerconnector.NewRegistry()
+		registry.RegisterConfigFactory("plain", func(config map[string]any) (syncerconnector.Connector, error) {
+			return plainConnector{}, nil
+		})
+		svc := NewConnectorService()
+		svc.connectorRegistry = registry
+
+		_, err := svc.ListConnectorTables(serviceTestContext(t, "tenant-1", "tenant-1"), "plain", entity.JSONMap{
+			"source": "plain",
+			"config": entity.JSONMap{"ok": true},
+		})
+		if !errors.Is(err, ErrConnectorTestUnsupported) {
+			t.Fatalf("error = %v, want ErrConnectorTestUnsupported", err)
+		}
+	})
+}
+
 func (plainConnector) Validate(context.Context) error { return nil }
 
 func (plainConnector) OpenSync(context.Context, syncerconnector.SyncRequest) (syncerconnector.SyncSession, error) {

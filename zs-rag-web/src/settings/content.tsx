@@ -1,4 +1,4 @@
-import { DocumentArtifactPanel } from './document-artifacts';
+import { DocumentArtifactPanel } from "./document-artifacts";
 import { WorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
 import { loadWorkspaces, readSharedWorkspace, teamsEndpoint } from "../workspace-api";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -15,7 +15,16 @@ import weekYear from "dayjs/plugin/weekYear";
 import weekday from "dayjs/plugin/weekday";
 import { Component, lazy, Suspense, useEffect, useRef, type PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import {
+  Link,
+  MemoryRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router";
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
@@ -46,7 +55,11 @@ import {
   searchSharePath,
 } from "../library-routes";
 import {
-  filesPath,
+  sourcesPath,
+  externalPath,
+  databasesPath,
+  oldSourcesPath,
+  sourceRedirect,
   libraryPage,
   memoriesPath,
   memoryMessagesPath,
@@ -130,13 +143,12 @@ const CompilationEditor = lazy(
 const BuiltinCompilationEditor = lazy(() => import("./builtin-compilation-editor"));
 const BuiltinPipeline = lazy(() => import("@/pages/builtin-pipeline"));
 const DataflowResult = lazy(() => import("@/pages/dataflow-result"));
-const Files = lazy(() => import("@/pages/files"));
+const KnowledgeSources = lazy(() => import("../knowledge-sources"));
 const Skills = lazy(() => import("@/pages/skills"));
 const Memories = lazy(() => import("@/pages/memories"));
 const Memory = lazy(() => import("@/pages/memory"));
 const MemoryMessages = lazy(() => import("@/pages/memory/memory-message"));
 const MemorySettings = lazy(() => import("@/pages/memory/memory-setting"));
-const DataSource = lazy(() => import("@/pages/user-setting/data-source"));
 const DataSourceDetail = lazy(
   () => import("@/pages/user-setting/data-source/data-source-detail-page"),
 );
@@ -192,7 +204,11 @@ function ParsedChunksView() {
   }, [id, name]);
   return (
     <div className="knowledge-parser">
-      <ParsedChunks key={knowledgeId + "/" + documentId} artifactPanel={DocumentArtifactPanel} onFocusChange={onChunkFocusChange} />
+      <ParsedChunks
+        key={knowledgeId + "/" + documentId}
+        artifactPanel={DocumentArtifactPanel}
+        onFocusChange={onChunkFocusChange}
+      />
     </div>
   );
 }
@@ -216,7 +232,10 @@ const initialPath =
   libraryPage(path)
     ? requested
     : defaultSettingsPath;
-if (!publicWorkspace && (path === knowledgeCompilationPath || path === agentsPath || path === agentListPath)) {
+if (
+  !publicWorkspace &&
+  (path === knowledgeCompilationPath || path === agentsPath || path === agentListPath)
+) {
   void loadAgents();
 }
 
@@ -260,6 +279,7 @@ function SyncShell() {
   }, [navigate]);
 
   useEffect(() => {
+    if (sourceRedirect(route.pathname) || route.pathname === dataSourceDetail) return;
     if (
       isSettingsRoute(route.pathname) ||
       isDatasetContentRoute(route.pathname) ||
@@ -309,6 +329,9 @@ function WorkspaceAccess({ children }: PropsWithChildren) {
     (viewer &&
       (pathname.startsWith("/dataset/configuration/") ||
         pathname.startsWith("/memory/memory-setting/") ||
+        pathname === dataSourceDetail ||
+        pathname.startsWith(externalPath) ||
+        pathname.startsWith(databasesPath) ||
         pathname === agentTemplatesPath ||
         pathname === compilationEditorPath ||
         (pathname.startsWith(settingsPath + "/") &&
@@ -321,7 +344,11 @@ function WorkspaceAccess({ children }: PropsWithChildren) {
       </>
     );
   }
-  return <WorkspaceReadOnly.Provider value={viewer}>{children}</WorkspaceReadOnly.Provider>;
+  return (
+    <WorkspaceReadOnly.Provider key={data.current_id} value={viewer}>
+      {children}
+    </WorkspaceReadOnly.Provider>
+  );
 }
 
 function NonDatasetLayoutReady() {
@@ -365,8 +392,8 @@ if (!publicWorkspace && !readSession()) {
             <ThemeProvider storageKey="zs-rag-settings-theme">
               <MemoryRouter
                 initialEntries={
-                  path === dataSourceDetail
-                    ? [settingsPath + "/data-source", initialPath]
+                  path === dataSourceDetail || path.endsWith("/detail")
+                    ? [path.startsWith(databasesPath) ? databasesPath : externalPath, initialPath]
                     : [initialPath]
                 }
               >
@@ -375,7 +402,10 @@ if (!publicWorkspace && !readSession()) {
                   <Suspense fallback={null}>
                     <WorkspaceAccess>
                       <Routes>
-                        <Route path={knowledgeCompilationPath} element={<KnowledgeCompilationView />} />
+                        <Route
+                          path={knowledgeCompilationPath}
+                          element={<KnowledgeCompilationView />}
+                        />
                         <Route path={agentsPath} element={<AgentsView />} />
                         <Route path={agentListPath} element={<AgentsView />} />
                         <Route
@@ -484,14 +514,22 @@ if (!publicWorkspace && !readSession()) {
                         {publicWorkspace && (
                           <Route path={chatWidgetPath} element={<ChatWidget />} />
                         )}
-                        <Route
-                          path={filesPath}
-                          element={
-                            <div className="library-page">
-                              <Files />
-                            </div>
-                          }
-                        />
+                        {[sourcesPath + "/*", "/files", oldSourcesPath, dataSourceDetail].map(
+                          (route) => (
+                            <Route key={route} path={route} element={<KnowledgeSources />} />
+                          ),
+                        )}
+                        {[externalPath, databasesPath].map((base) => (
+                          <Route
+                            key={base}
+                            path={base + "/detail"}
+                            element={
+                              <div className="settings-scroll-content">
+                                <DataSourceDetail />
+                              </div>
+                            }
+                          />
+                        ))}
                         <Route
                           path={skillsPath}
                           element={
@@ -526,9 +564,14 @@ if (!publicWorkspace && !readSession()) {
                             </div>
                           }
                         />
-                        <Route path={settingsPath + "/data-source"} element={<DataSource />} />
-                        <Route path={dataSourceDetail} element={<DataSourceDetail />} />
-                        <Route path={settingsPath + "/chat-channel"} element={<ChatChannel />} />
+                        <Route
+                          path={settingsPath + "/chat-channel"}
+                          element={
+                            <div className="settings-page-content settings-chat-channel-content">
+                              <ChatChannel />
+                            </div>
+                          }
+                        />
                         <Route
                           path={settingsPath + "/mcp"}
                           element={
@@ -541,12 +584,19 @@ if (!publicWorkspace && !readSession()) {
                         <Route
                           path={settingsPath + "/profile"}
                           element={
-                            <div className="settings-profile-content h-full">
+                            <div className="settings-page-content settings-profile-content">
                               <Profile />
                             </div>
                           }
                         />
-                        <Route path={settingsPath + "/api"} element={<Api />} />
+                        <Route
+                          path={settingsPath + "/api"}
+                          element={
+                            <div className="settings-page-content settings-api-content">
+                              <Api />
+                            </div>
+                          }
+                        />
                         <Route element={<DatasetLayout />}>
                           <Route path={datasetFilesPath} element={<DatasetDocuments />} />
                           <Route path={originalDatasetFilesPath} element={<DatasetDocuments />} />

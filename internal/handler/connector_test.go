@@ -22,6 +22,7 @@ import (
 type fakeConnectorService struct {
 	connector *entity.Connector
 	logs      []*entity.ConnectorSyncLog
+	tables    []string
 	total     int64
 	code      common.ErrorCode
 	err       error
@@ -40,6 +41,13 @@ func (s fakeConnectorService) ListConnectors(context.Context, string) (*service.
 
 func (s fakeConnectorService) TestConnector(context.Context, string, entity.JSONMap) error {
 	return s.err
+}
+
+func (s fakeConnectorService) ListConnectorTables(context.Context, string, entity.JSONMap) ([]string, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.tables, nil
 }
 
 func (s fakeConnectorService) CreateConnector(context.Context, *service.CreateConnectorRequest) (*entity.Connector, error) {
@@ -449,6 +457,83 @@ func TestConnectorHandlerTestConnector(t *testing.T) {
 			}
 			if tt.wantMessage != "" && body["message"] != tt.wantMessage {
 				t.Fatalf("message=%v want=%v body=%v", body["message"], tt.wantMessage, body)
+			}
+		})
+	}
+}
+
+func TestConnectorHandlerListTables(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name       string
+		tables     []string
+		err        error
+		wantCode   common.ErrorCode
+		wantTables []string
+	}{
+		{
+			name:       "success",
+			tables:     []string{"alarm_result", "device"},
+			wantCode:   common.CodeSuccess,
+			wantTables: []string{"alarm_result", "device"},
+		},
+		{
+			name:       "nil tables normalized to empty array",
+			tables:     nil,
+			wantCode:   common.CodeSuccess,
+			wantTables: []string{},
+		},
+		{
+			name:     "validation error",
+			err:      &syncerconnector.ConnectorValidationError{Message: "Database name is required"},
+			wantCode: common.CodeDataError,
+		},
+		{
+			name:     "unsupported source",
+			err:      service.ErrConnectorTestUnsupported,
+			wantCode: common.CodeNotImplemented,
+		},
+		{
+			name:     "permission denied",
+			err:      permission.ErrPermissionDenied,
+			wantCode: common.CodeNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &ConnectorHandler{connectorService: fakeConnectorService{tables: tt.tables, err: tt.err}}
+			router := gin.New()
+			router.POST("/api/v1/connectors/:connector_id/tables", func(c *gin.Context) {
+				c.Set("user", &entity.User{ID: "tenant-1"})
+				h.ListTables(c)
+			})
+
+			resp := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/connectors/mysql/tables", strings.NewReader(`{"source":"mysql","config":{"host":"127.0.0.1"}}`))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(resp, req)
+			if resp.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+			}
+
+			var body struct {
+				Code common.ErrorCode `json:"code"`
+				Data struct {
+					Tables []string `json:"tables"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+				t.Fatalf("unmarshal response: %v", err)
+			}
+			if body.Code != tt.wantCode {
+				t.Fatalf("code=%v want=%v body=%s", body.Code, tt.wantCode, resp.Body.String())
+			}
+			if tt.wantCode == common.CodeSuccess {
+				if body.Data.Tables == nil || strings.Join(body.Data.Tables, ",") != strings.Join(tt.wantTables, ",") {
+					t.Fatalf("tables=%#v want=%#v", body.Data.Tables, tt.wantTables)
+				}
 			}
 		})
 	}

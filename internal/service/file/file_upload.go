@@ -52,6 +52,9 @@ func (s *FileService) UploadFile(ctx context.Context, parentID string, files []*
 	if parentFolder.TenantID != tenantID {
 		return nil, permission.ErrResourceNotFound
 	}
+	if parentFolder.SourceType == FileSourceDataset {
+		return nil, permission.ErrPermissionDenied
+	}
 	if err := checkFileAccess(ctx, parentFolder, permission.OperationCreate); err != nil {
 		return nil, err
 	}
