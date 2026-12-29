@@ -595,6 +595,62 @@ func TestManagedSourceSkipsMovedFile(t *testing.T) {
 	}
 }
 
+func TestManagedSourcePreservesSubdirectoriesAndPrunes(t *testing.T) {
+	s, db, store, in := setupSyncDocumentTest(t, false)
+	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {
+		t.Fatal(err)
+	}
+	c := &in.TaskContext.Connector
+	c.ID = "connector-nested"
+	c.Config = entity.ConnectorConfig{}
+	in.SourceType = service.SourceType("minio", c.ID)
+	c.Source = "minio"
+	c.TargetFolderID = "root-sync"
+	in.TaskContext.Knowledgebase = entity.Knowledgebase{}
+	in.TaskContext.Task = entity.SyncLogs{ID: "running", ConnectorID: c.ID, Status: dao.SyncStatusRunning}
+	in.SourceDocument.SemanticIdentifier = "docs / ops-runbook.md"
+	in.SourceDocument.Extension = ".md"
+	in.SourceDocument.Blob = []byte("# Runbook")
+	for _, row := range []any{
+		c,
+		&in.TaskContext.Task,
+		&entity.File{ID: "root-sync", Name: "minio-zqh", ParentID: "root-sync", CreatedBy: c.UserID, UserID: c.UserID, TenantID: c.TenantID, Type: "folder"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	got, err := s.Upsert(ctx, in)
+	if err != nil || got.Action != service.DocumentActionAdded {
+		t.Fatalf("nested sync %+v: %v", got, err)
+	}
+	var sub entity.File
+	if err := db.Where("parent_id = ? AND name = ? AND type = ?", "root-sync", "docs", "folder").First(&sub).Error; err != nil {
+		t.Fatalf("expected docs subfolder: %v", err)
+	}
+	var f entity.File
+	if err := db.Where("id = ?", in.DocumentID).First(&f).Error; err != nil {
+		t.Fatalf("load nested file: %v", err)
+	}
+	if f.ParentID != sub.ID || f.Name != "ops-runbook.md" || f.Location == nil {
+		t.Fatalf("unexpected nested file: %+v (sub=%s)", f, sub.ID)
+	}
+	blob, err := store.Get(ctx, sub.ID, *f.Location)
+	if err != nil || string(blob) != "# Runbook" {
+		t.Fatalf("expected blob in subfolder bucket %s: %q err=%v", sub.ID, blob, err)
+	}
+	// Prune with empty retain set removes nested file AND empty connector-owned subfolder.
+	n, err := service.NewSyncPruneService(s, nil).DeleteStale(ctx, in.TaskContext, map[string]struct{}{})
+	if err != nil || n != 1 {
+		t.Fatalf("prune nested removed=%d err=%v", n, err)
+	}
+	var remaining int64
+	if err := db.Model(&entity.File{}).Where("id IN ?", []string{f.ID, sub.ID}).Count(&remaining).Error; err != nil || remaining != 0 {
+		t.Fatalf("expected nested file and empty docs folder removed, remaining=%d err=%v", remaining, err)
+	}
+}
+
 func TestManagedPruneOnlyOwnFiles(t *testing.T) {
 	s, db, _, in := setupSyncDocumentTest(t, false)
 	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {

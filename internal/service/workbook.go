@@ -41,7 +41,7 @@ type WorkbookUpload struct {
 var staleBook = errors.New("版本已变化，请刷新后重新操作")
 
 func workbookBucket(tenantID string) string {
-	return tenantID + "-books"
+	return Hash128("books:" + tenantID)
 }
 
 func (b *BookView) storageBucket() string {

@@ -16,27 +16,77 @@ import (
 
 // ConnectorTargets is supplied only on explicit edits from the source manager.
 type ConnectorTargets struct {
-	FolderID string   `json:"folder_id"`
-	KBIDs    []string `json:"kb_ids"`
+	AutoFolder bool     `json:"auto_folder,omitempty"`
+	FolderID   string   `json:"folder_id"`
+	KBIDs      []string `json:"kb_ids"`
+}
+
+func sanitizeAutoFolderName(raw string) string {
+	name := strings.TrimSpace(raw)
+	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(name, "\\", "_")
+	if name == "" {
+		name = "外部同步"
+	}
+	if strings.EqualFold(name, "skills") || strings.EqualFold(name, ".knowledgebase") {
+		name += "_sync"
+	}
+	return name
 }
 
 func (targets *ConnectorTargets) apply(ctx context.Context, tx *gorm.DB, c *entity.Connector) error {
 	if targets == nil {
 		return nil
 	}
-	if !c.IsSQLSource() && targets.FolderID == "" && len(targets.KBIDs) == 0 {
+	if !c.IsSQLSource() && !targets.AutoFolder && targets.FolderID == "" && len(targets.KBIDs) == 0 {
 		return fmt.Errorf("请选择目录或知识库")
 	}
 	switch c.Source {
 	case "mysql", "postgresql":
-		if targets.FolderID != "" {
+		if targets.FolderID != "" || targets.AutoFolder {
 			return fmt.Errorf("数据库仅支持知识库目标")
 		}
-	case "feishu_wiki", "confluence", "s3", "github", "gitlab", "outlook", "imap", "rest_api":
+	case "feishu_wiki", "confluence", "s3", "minio", "github", "gitlab", "outlook", "imap", "rest_api":
 	default:
 		return fmt.Errorf("该连接类型不支持文档目录")
 	}
 	checker := permission.NewDatabaseChecker(tx)
+	if targets.AutoFolder && targets.FolderID == "" {
+		root, err := dao.NewFileDAO().GetRootFolder(ctx, tx, c.TenantID)
+		if err != nil {
+			return fmt.Errorf("获取根目录失败: %w", err)
+		}
+		if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindFolder, ID: root.ID}, permission.OperationCreate); err != nil {
+			return err
+		}
+		baseName := sanitizeAutoFolderName(c.Name)
+		folderName, err := common.UniqueFileName(baseName, common.NameLimit255, func(v string) (bool, error) {
+			return dao.NewFileDAO().NameExists(ctx, tx, v, root.ID, c.TenantID, "")
+		})
+		if err != nil {
+			return err
+		}
+		folder := &entity.File{
+			ID:        common.GenerateToken(),
+			ParentID:  root.ID,
+			TenantID:  c.TenantID,
+			UserID:    c.UserID,
+			CreatedBy: c.UserID,
+			Name:      folderName,
+			Type:      "folder",
+		}
+		if err := tx.Create(folder).Error; err != nil {
+			return err
+		}
+		if err := checker.GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindFolder, ID: folder.ID}); err != nil {
+			return err
+		}
+		targets.FolderID = folder.ID
+		c.TargetFolderID = folder.ID
+		if err := tx.Model(&entity.Connector{}).Where("id = ?", c.ID).Update("target_folder_id", folder.ID).Error; err != nil {
+			return err
+		}
+	}
 	if targets.FolderID != "" {
 		var folder entity.File
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND tenant_id = ? AND type = ?", targets.FolderID, c.TenantID, "folder").First(&folder).Error; err != nil {

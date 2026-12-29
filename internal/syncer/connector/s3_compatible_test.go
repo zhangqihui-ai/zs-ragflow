@@ -485,3 +485,61 @@ func newTestS3CompatibleConnector(t *testing.T, objects []s3Object) *S3Compatibl
 	}
 	return connector
 }
+
+func TestMinIOConnectorDefaultsAndRegistry(t *testing.T) {
+	cfg := map[string]any{
+		"bucket_name": "docs",
+		"credentials": map[string]any{
+			"endpoint_url":          "http://172.16.48.44:31381",
+			"aws_access_key_id":     "access",
+			"aws_secret_access_key": "secret",
+		},
+	}
+	c, err := NewMinIOConnector(cfg)
+	if err != nil {
+		t.Fatalf("NewMinIOConnector: %v", err)
+	}
+	if c.addressingStyle != "path" {
+		t.Fatalf("addressingStyle = %q, want path", c.addressingStyle)
+	}
+	if c.sourceName() != "MinIO" {
+		t.Fatalf("sourceName = %q, want MinIO", c.sourceName())
+	}
+	if got := c.sourceID("a/b.pdf"); got != "minio:docs:a/b.pdf" {
+		t.Fatalf("sourceID = %q, want minio:docs:a/b.pdf", got)
+	}
+	registry := NewRegistry()
+	RegisterBuiltIns(registry)
+	opened, err := registry.OpenFromConfig("minio", cfg)
+	if err != nil {
+		t.Fatalf("OpenFromConfig(minio): %v", err)
+	}
+	if _, ok := opened.(*S3CompatibleConnector); !ok {
+		t.Fatalf("OpenFromConfig(minio) type = %T, want *S3CompatibleConnector", opened)
+	}
+}
+
+func TestS3CompatibleEndpointRespectsAllowAnyHost(t *testing.T) {
+	t.Setenv("ALLOW_ANY_HOST", "")
+	if err := validateS3CompatibleEndpoint("http://172.16.48.44:31381"); err == nil {
+		t.Fatal("expected HTTP private endpoint to be rejected when ALLOW_ANY_HOST is unset")
+	}
+	if err := validateS3CompatibleEndpoint("172.16.48.44:31381"); err == nil {
+		t.Fatal("expected bare private endpoint to be rejected when ALLOW_ANY_HOST is unset")
+	}
+	t.Setenv("ALLOW_ANY_HOST", "1")
+	if err := validateS3CompatibleEndpoint("http://172.16.48.44:31381"); err != nil {
+		t.Fatalf("expected HTTP private endpoint to be accepted when ALLOW_ANY_HOST=1: %v", err)
+	}
+	if got := normalizeS3CompatibleEndpoint("172.16.48.44:31381"); got != "http://172.16.48.44:31381" {
+		t.Fatalf("normalizeS3CompatibleEndpoint = %q, want http://172.16.48.44:31381", got)
+	}
+	if err := validateS3CompatibleEndpoint("172.16.48.44:31381"); err != nil {
+		t.Fatalf("expected bare private endpoint to auto-prepend http:// when ALLOW_ANY_HOST=1: %v", err)
+	}
+	for _, bad := range []string{"evil.example#", "ftp://evil.example", ":31381"} {
+		if err := validateS3CompatibleEndpoint(bad); err == nil {
+			t.Fatalf("expected invalid endpoint %q to be rejected", bad)
+		}
+	}
+}

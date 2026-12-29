@@ -158,6 +158,56 @@ func (s *FileService) listFiles(ctx context.Context, tenantID, pfID string, page
 		return nil, permission.ErrResourceNotFound
 	}
 
+	// Batch-lookup connector metadata for synced files/subfolders and sync target root folders.
+	type connectorMeta struct {
+		ID             string
+		Name           string
+		Source         string
+		TargetFolderID string
+	}
+	byConnectorID := make(map[string]connectorMeta)
+	byTargetFolder := make(map[string]connectorMeta)
+	var connectorIDs []string
+	var folderIDs []string
+	seenConn := make(map[string]struct{})
+	seenFolder := make(map[string]struct{})
+	for _, f := range files {
+		if f.ConnectorID != "" {
+			if _, ok := seenConn[f.ConnectorID]; !ok {
+				seenConn[f.ConnectorID] = struct{}{}
+				connectorIDs = append(connectorIDs, f.ConnectorID)
+			}
+		}
+		if f.Type == FileTypeFolder {
+			if _, ok := seenFolder[f.ID]; !ok {
+				seenFolder[f.ID] = struct{}{}
+				folderIDs = append(folderIDs, f.ID)
+			}
+		}
+	}
+	if (len(connectorIDs) > 0 || len(folderIDs) > 0) && dao.DB.Migrator().HasTable(&entity.Connector{}) {
+		var rows []connectorMeta
+		q := dao.DB.WithContext(ctx).Model(&entity.Connector{}).
+			Select("id", "name", "source", "target_folder_id").
+			Where("tenant_id = ?", tenantID)
+		switch {
+		case len(connectorIDs) > 0 && len(folderIDs) > 0:
+			q = q.Where("id IN ? OR target_folder_id IN ?", connectorIDs, folderIDs)
+		case len(connectorIDs) > 0:
+			q = q.Where("id IN ?", connectorIDs)
+		default:
+			q = q.Where("target_folder_id IN ?", folderIDs)
+		}
+		if err := q.Find(&rows).Error; err == nil {
+			for _, row := range rows {
+				byConnectorID[row.ID] = row
+				if row.TargetFolderID != "" {
+					byTargetFolder[row.TargetFolderID] = row
+				}
+			}
+		}
+	}
+
 	// Process files to add additional info, deduplicating by ID as a safety net
 	// against any leftover duplicate rows (e.g. duplicate 'skills' or '.knowledgebase' folders).
 	fileResponses := make([]map[string]interface{}, 0, len(files))
@@ -190,6 +240,19 @@ func (s *FileService) listFiles(ctx context.Context, tenantID, pfID string, page
 		}
 
 		fileResponse := s.fileInfoToResponse(fileInfo)
+		if file.ConnectorID != "" {
+			if meta, ok := byConnectorID[file.ConnectorID]; ok {
+				fileResponse["connector_id"] = meta.ID
+				fileResponse["connector_name"] = meta.Name
+				fileResponse["connector_source"] = meta.Source
+			}
+		} else if file.Type == FileTypeFolder {
+			if meta, ok := byTargetFolder[file.ID]; ok {
+				fileResponse["connector_id"] = meta.ID
+				fileResponse["connector_name"] = meta.Name
+				fileResponse["connector_source"] = meta.Source
+			}
+		}
 		fileResponse["operator_permission"] = accesses[refsByFileID[file.ID]].PermissionMask
 		fileResponses = append(fileResponses, fileResponse)
 	}
@@ -572,6 +635,14 @@ func (s *FileService) MoveFiles(ctx context.Context, srcFileIDs []string, destFi
 			var count int64
 			if err := dao.DB.WithContext(ctx).Model(&entity.Connector{}).Where("id = ? AND target_folder_id = ?", file.ConnectorID, file.ParentID).Count(&count).Error; err != nil {
 				return err
+			}
+			if count == 0 {
+				var parent entity.File
+				if err := dao.DB.WithContext(ctx).Select("connector_id").Where("id = ?", file.ParentID).First(&parent).Error; err == nil && parent.ConnectorID == file.ConnectorID {
+					if err := dao.DB.WithContext(ctx).Model(&entity.Connector{}).Where("id = ? AND target_folder_id <> ?", file.ConnectorID, "").Count(&count).Error; err != nil {
+						return err
+					}
+				}
 			}
 			if count > 0 {
 				return errors.New("文件正由外部文档源同步，请先更改同步目标")

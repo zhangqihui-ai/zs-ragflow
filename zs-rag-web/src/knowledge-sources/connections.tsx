@@ -4,7 +4,7 @@ import { DatabaseCard } from "./database-detail";
 import { SourceEditor } from "./source-editor";
 import { ExternalCard } from "./source-card";
 import { useState, type MouseEvent } from "react";
-import { Plus } from "lucide-react";
+import { HardDrive, Plus } from "lucide-react";
 import { AddedSourceCard } from "@/pages/user-setting/data-source/component/added-source-card";
 import { useAddDataSource } from "@/pages/user-setting/data-source/hooks";
 import { useDataSourceInfo } from "@/pages/user-setting/data-source/constant";
@@ -12,9 +12,16 @@ import AddDataSourceModal from "@/pages/user-setting/data-source/add-datasource-
 import { Dialog } from "./dialogs";
 
 export const Databases = ["mysql", "postgresql", "bigquery"];
+export const CustomSources: Record<string, Omit<SourceTemplate, "id">> = {
+  minio: {
+    name: "MinIO",
+    description: "连接自建 MinIO 对象存储服务",
+    icon: <HardDrive size={18} />,
+  },
+};
 const External = [
   { title: "Wiki / 知识库文档", keys: ["feishu_wiki", "confluence"] },
-  { title: "网盘 / 对象存储 / 文件协议", keys: ["s3"] },
+  { title: "网盘 / 对象存储 / 文件协议", keys: ["s3", "minio"] },
   { title: "代码库 / 研发管理", keys: ["github", "gitlab"] },
   { title: "即时通讯 / 邮箱", keys: ["outlook", "imap"] },
   { title: "CRM / 客服 / 网页与接口", keys: ["rest_api"] },
@@ -49,9 +56,10 @@ export function AddConnection({ database }: { database: boolean }) {
       setSource(id);
       return;
     }
-    showAddingModal({ id, ...dataSourceInfo[id] });
+    showAddingModal({ id, ...(CustomSources[id] ?? dataSourceInfo[id]) });
   }
   const categories = database ? [{ title: "数据库类型", keys: Databases }] : External;
+  const resolveInfo = (id: string) => CustomSources[id] ?? dataSourceInfo[id];
   return (
     <>
       <button className="ks-primary" onClick={show}>
@@ -63,12 +71,15 @@ export function AddConnection({ database }: { database: boolean }) {
           {categories.map((category) => (
             <section key={category.title} className="ks-providers">
               <p>{category.title}</p>
-              {category.keys.map((id) => (
-                <button type="button" key={id} value={id} onClick={choose}>
-                  {dataSourceInfo[id].icon}
-                  {dataSourceInfo[id].name}
-                </button>
-              ))}
+              {category.keys.map((id) => {
+                const info = resolveInfo(id);
+                return (
+                  <button type="button" key={id} value={id} onClick={choose}>
+                    {info.icon}
+                    {info.name}
+                  </button>
+                );
+              })}
             </section>
           ))}
         </Dialog>
@@ -77,7 +88,7 @@ export function AddConnection({ database }: { database: boolean }) {
         (engines.includes(source) ? (
           <DatabaseEditor source={source} close={finish} />
         ) : (
-          <SourceEditor source={source} title={dataSourceInfo[source].name} close={finish} />
+          <SourceEditor source={source} title={resolveInfo(source).name} close={finish} />
         ))}
       {addingModalVisible && addSource && (
         <AddDataSourceModal

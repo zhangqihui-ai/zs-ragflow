@@ -285,6 +285,34 @@ func TestFileDAO_GetByPfID_OrderBySeveralTerms(t *testing.T) {
 	}
 }
 
+func TestFileDAO_GetByPfID_FoldersFirst(t *testing.T) {
+	db := setupFileTestDB(t)
+	testFile(t, db, "root", "root", "t1", "/", "folder")
+	entries := []entity.File{
+		{ID: "f-new", ParentID: "root", TenantID: "t1", CreatedBy: "t1", Name: "aaa.txt", Type: "doc", BaseModel: entity.BaseModel{CreateTime: int64Ptr(900)}},
+		{ID: "d-old", ParentID: "root", TenantID: "t1", CreatedBy: "t1", Name: "zzz", Type: "folder", BaseModel: entity.BaseModel{CreateTime: int64Ptr(100)}},
+		{ID: "f-old", ParentID: "root", TenantID: "t1", CreatedBy: "t1", Name: "bbb.txt", Type: "doc", BaseModel: entity.BaseModel{CreateTime: int64Ptr(50)}},
+		{ID: "d-new", ParentID: "root", TenantID: "t1", CreatedBy: "t1", Name: "mmm", Type: "folder", BaseModel: entity.BaseModel{CreateTime: int64Ptr(500)}},
+	}
+	for i := range entries {
+		if err := db.Create(&entries[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := NewFileDAO()
+	rows, _, err := d.GetByPfID(t.Context(), db, "t1", "root", 1, 15, []OrderTerm{{Column: "create_time", Desc: true}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFileOrder(t, rows, []string{"d-new", "d-old", "f-new", "f-old"}, "create_time desc folders first")
+
+	rows, _, err = d.GetByPfID(t.Context(), db, "t1", "root", 1, 15, []OrderTerm{{Column: "name"}}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFileOrder(t, rows, []string{"d-new", "d-old", "f-new", "f-old"}, "name asc folders first")
+}
+
 func TestFileDAO_GetByIDAndTenant(t *testing.T) {
 	db := setupFileTestDB(t)
 	seedFileTree(t, db) // f-t2 belongs to tenant t2

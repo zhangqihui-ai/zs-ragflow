@@ -34,6 +34,7 @@ import (
 const (
 	defaultS3CompatibleRegion = "us-east-1"
 	s3CompatibleSource        = "s3_compatible"
+	minioSource               = "minio"
 )
 
 // S3CompatibleConnector reads objects from any S3-compatible object store.
@@ -63,6 +64,12 @@ func NewS3CompatibleConnector(config map[string]any) (*S3CompatibleConnector, er
 	return newS3CompatibleConnector(config, s3CompatibleSource)
 }
 
+// NewMinIOConnector creates a standalone MinIO connector backed by the
+// S3-compatible client, defaulting to path-style addressing.
+func NewMinIOConnector(config map[string]any) (*S3CompatibleConnector, error) {
+	return newS3CompatibleConnector(config, minioSource)
+}
+
 // newS3CompatibleConnector creates the connector under the source name it is
 // registered as, which names the ID namespace of its documents.
 func newS3CompatibleConnector(config map[string]any, source string) (*S3CompatibleConnector, error) {
@@ -72,12 +79,16 @@ func newS3CompatibleConnector(config map[string]any, source string) (*S3Compatib
 	if sizeThreshold <= 0 {
 		sizeThreshold = defaultS3SizeThreshold
 	}
-	addressingStyle := firstNonEmpty(stringConfig(credentials["addressing_style"]), "virtual")
+	defaultStyle := "virtual"
+	if source == minioSource {
+		defaultStyle = "path"
+	}
+	addressingStyle := firstNonEmpty(stringConfig(credentials["addressing_style"]), defaultStyle)
 	return &S3CompatibleConnector{
 		source:          source,
 		bucketName:      strings.TrimSpace(stringConfig(config["bucket_name"])),
 		prefix:          normalizeS3Prefix(stringConfig(config["prefix"])),
-		endpointURL:     strings.TrimSpace(stringConfig(credentials["endpoint_url"])),
+		endpointURL:     normalizeS3CompatibleEndpoint(stringConfig(credentials["endpoint_url"])),
 		region:          firstNonEmpty(stringConfig(credentials["region"]), defaultS3CompatibleRegion),
 		accessKeyID:     strings.TrimSpace(stringConfig(credentials["aws_access_key_id"])),
 		secretKey:       stringConfig(credentials["aws_secret_access_key"]),
@@ -250,6 +261,9 @@ func (c *S3CompatibleConnector) download(ctx context.Context, key string) ([]byt
 }
 
 func (c *S3CompatibleConnector) sourceName() string {
+	if c.source == minioSource {
+		return "MinIO"
+	}
 	return "S3-compatible"
 }
 
@@ -268,6 +282,14 @@ func validateS3CompatibleAddressingStyle(addressingStyle string) error {
 	return nil
 }
 
+func normalizeS3CompatibleEndpoint(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.Contains(raw, "://") {
+		return raw
+	}
+	return "http://" + raw
+}
+
 func validateS3CompatibleEndpoint(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -276,6 +298,7 @@ func validateS3CompatibleEndpoint(raw string) error {
 	if strings.ContainsAny(raw, " \t\r\n") || strings.Contains(raw, "#") {
 		return fmt.Errorf("invalid S3-compatible endpoint_url %q", raw)
 	}
+	raw = normalizeS3CompatibleEndpoint(raw)
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid S3-compatible endpoint_url %q: %w", raw, err)

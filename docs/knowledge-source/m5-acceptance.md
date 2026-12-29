@@ -23,3 +23,29 @@ docker compose -f docker-compose-dev.yml exec -T backend bash -c 'env -u ALLOW_A
 ```
 
 服务包通过。浏览器和接口验证通过本机临时 Playwright 脚本执行，使用工作区会话和临时数据库密码，不随报告分发。下一轮需在配置好向量模型的测试空间重跑解析、索引和检索，补测外部服务真实凭据、故障续跑、历史库迁移与回滚。当前结果仅覆盖上表所列场景。
+
+## M5 第二轮真实联调
+
+基线为 `main` 的 `796067066` 加本轮发现并修复的 `workbookBucket` 32 位哈希补丁（[workbook.go](../../internal/service/workbook.go)）。复用开发栈 `docker-compose-dev.yml`（Go API / admin / syncer / ingestor / MySQL 8 / MinIO / Elasticsearch 8）与「zqh企业空间」活跃向量模型 `qwen3-embedding-0.6b-router`（GPUStack），使用临时注册账号（admin / normal / viewer / 跨空间 outsider）与 `m5-r2-*` 资源执行，联调结束后已全部清理（`115mysql` 与既有业务数据未改动）。
+
+### 联调发现并修复的问题
+
+- **工作簿共享桶超过 MySQL `file.parent_id` 长度限制（P0 #2 回归）**：`tenantID + "-books"` 为 38 字符，真实 MySQL `POST /api/v1/workbooks` 报 `Error 1406 (22001): Data too long for column 'parent_id' at row 1`（SQLite 单测不校验 `varchar(32)` 长度）。已改为 `Hash128("books:" + tenantID)`（32 位小写十六进制，兼容 MySQL 与 MinIO 桶命名规范），并更新 [workbook_test.go](../../internal/service/workbook_test.go) 回归通过。
+
+### 验收结果（13/13 通过）
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 工作簿共享桶与协作者 RBAC（P0 #2、P0 #3） | 新建工作簿 `file.parent_id` 为 32 位确定性哈希 `7487fc712e271cd1f85e0e65b7fbd998`；同空间 `normal` 成员可修改表头/启停列并关联至 `team` 可见知识库。 |
+| 工作簿解析、索引、检索与版本切换（P0 #1、T02） | 启用真实向量模型解析 `table` 知识库文档（2 chunks），检索命中 `SKU-M5R2-ALPHA`，禁用列 `SECRET-MARGIN-999` 未进入预览与检索索引。经官方重解析接口 `POST /api/v1/datasets/:dataset_id/chunks`，同一文档 ID 依次命中 `ALPHA -> BETA -> ALPHA`（V1 → V2 → 撤回）。 |
+| 数据库预览防护与翻页上限（P1 #2） | 样本预览隐藏 `secret_token`、`customer_name` 掩码为 `******`，`page=51` 被后端拒绝。 |
+| MySQL 分片同步、解析检索（D03） | 24 行 `orders` 按 10/10/4 同步为 3 份 Excel 并自动解析入库，检索命中 `ORD-M5R2-017`，禁用列 `DB-SECRET-TOKEN-017` 未泄露。 |
+| MySQL 范围感知取消与新表确认（P1 #1、P0 #4） | 调度态下切换排除表 `audit_log` 字段保持 `status=5`，切换同步表 `orders` 字段触发取消 `status=2`；`scope=all` 在刷新确认前跳过新表 `m5_unconfirmed`（0 篇），刷新保存后同步入库（1 篇）。 |
+| 外部文档源同步、解析检索与移出目录保留（P1 #3） | 白名单 `rest_api` 连接器同步 2 篇文档至托管目录并解析检索命中 `EXT-API-M5R2-ALPHA-901`；模拟用户将 `beta-policy` 移出目标目录后再次同步正常完成，移动文件保留且未被覆盖。 |
+| 外部文档源故障恢复 | 第 2 页返回 HTTP 404 触发同步失败（`status=4`）；无断点时 `resume-failed-sync` 按预期拒绝（`checkpoint not found`），恢复上游后重新调度同步成功。 |
+| 真实多用户 RBAC 与跨空间隔离（N01） | `viewer` 可只读查看目录与工作簿（示例值已剥离），请求样本预览、改结构、改工作簿配置、导出备注、关联知识库均被拒绝；独立企业空间 outsider 访问目录与工作簿均被拒绝。 |
+
+### 待后续确认的边界项
+
+- `connector_targets.go` 托管目录白名单当前包含 `feishu_wiki`、`confluence`、`s3`、`github`、`gitlab`、`outlook`、`imap`、`rest_api`，不包含 `s3_compatible`（本轮因此改用 `rest_api` 验证托管目录全链路；若后续需支持自建 MinIO/OSS 同步托管目录，需将 `s3_compatible` 纳入白名单并补测）。
+- 生产发版前仍建议在预发环境演练一次历史库迁移/回滚，并视业务需要用真实第三方 SaaS 凭据（如飞书、GitHub、IMAP）抽检。

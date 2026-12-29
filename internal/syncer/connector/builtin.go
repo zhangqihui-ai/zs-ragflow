@@ -50,6 +50,7 @@ func RegisterBuiltIns(registry *Registry) {
 	registerBuiltIn(registry, "airtable", NewAirtableConnector)
 	registerBuiltIn(registry, "r2", NewR2Connector)
 	registerBuiltIn(registry, "s3", newS3SourceConnector)
+	registerBuiltIn(registry, "minio", NewMinIOConnector)
 	registerBuiltIn(registry, "s3_compatible", NewS3CompatibleConnector)
 	registerBuiltIn(registry, "dingtalk_ai_table", NewDingTalkAITableConnector)
 	registerBuiltIn(registry, "imap", NewIMAPConnector)

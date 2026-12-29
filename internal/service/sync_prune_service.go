@@ -98,8 +98,34 @@ func (s *SyncPruneService) pruneFolder(ctx context.Context, task SyncTaskContext
 	}
 	ctx = permission.WithIdentity(ctx, c.UserID, c.TenantID)
 	db := dao.DB.WithContext(ctx)
+	subtreeFolders := []string{c.TargetFolderID}
+	seenFolders := map[string]struct{}{c.TargetFolderID: {}}
+	frontier := []string{c.TargetFolderID}
+	var ownedSubfolders []entity.File
+	for len(frontier) > 0 {
+		var children []entity.File
+		if err := db.Model(&entity.File{}).
+			Select("id", "parent_id", "connector_id").
+			Where("tenant_id = ? AND parent_id IN ? AND type = ?", c.TenantID, frontier, "folder").
+			Find(&children).Error; err != nil {
+			return 0, err
+		}
+		var next []string
+		for _, child := range children {
+			if _, ok := seenFolders[child.ID]; ok {
+				continue
+			}
+			seenFolders[child.ID] = struct{}{}
+			subtreeFolders = append(subtreeFolders, child.ID)
+			next = append(next, child.ID)
+			if child.ConnectorID == c.ID {
+				ownedSubfolders = append(ownedSubfolders, child)
+			}
+		}
+		frontier = next
+	}
 	var ids []string
-	if err := db.Model(&entity.File{}).Where("tenant_id = ? AND connector_id = ? AND parent_id = ? AND type <> ?", c.TenantID, c.ID, c.TargetFolderID, "folder").Pluck("id", &ids).Error; err != nil {
+	if err := db.Model(&entity.File{}).Where("tenant_id = ? AND connector_id = ? AND parent_id IN ? AND type <> ?", c.TenantID, c.ID, subtreeFolders, "folder").Pluck("id", &ids).Error; err != nil {
 		return 0, err
 	}
 	files := file.NewFileService(remover)
@@ -126,6 +152,17 @@ func (s *SyncPruneService) pruneFolder(ctx context.Context, task SyncTaskContext
 			return removed, err
 		}
 		removed++
+	}
+	// Clean up empty connector-owned subfolders bottom-up.
+	for i := len(ownedSubfolders) - 1; i >= 0; i-- {
+		sub := ownedSubfolders[i]
+		var childCount int64
+		if err := db.Model(&entity.File{}).Where("tenant_id = ? AND parent_id = ?", c.TenantID, sub.ID).Count(&childCount).Error; err != nil {
+			return removed, err
+		}
+		if childCount == 0 {
+			_ = files.DeleteFiles(ctx, []string{sub.ID})
+		}
 	}
 	return removed, nil
 }

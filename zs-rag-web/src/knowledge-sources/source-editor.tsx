@@ -24,7 +24,77 @@ function stepFor(name: string) {
     ? 0
     : 1;
 }
-function sourceFields(source: string) {
+const minioDefaults: SourceValues = {
+  name: "",
+  source: "minio",
+  config: {
+    bucket_name: "",
+    prefix: "",
+    allow_images: false,
+    credentials: {
+      endpoint_url: "",
+      region: "us-east-1",
+      addressing_style: "path",
+      aws_access_key_id: "",
+      aws_secret_access_key: "",
+    },
+  },
+};
+function sourceFields(source: string): SourceField[] {
+  if (source === "minio") {
+    return [
+      { name: "name", label: "连接名称", type: "text", required: true },
+      {
+        name: "config.credentials.endpoint_url",
+        label: "服务地址 (Endpoint URL)",
+        type: "text",
+        required: true,
+        placeholder: "172.16.48.44:31381 或 http://172.16.48.44:31381",
+      },
+      {
+        name: "config.credentials.aws_access_key_id",
+        label: "Access Key",
+        type: "text",
+        required: true,
+      },
+      {
+        name: "config.credentials.aws_secret_access_key",
+        label: "Secret Key",
+        type: "password",
+        required: true,
+      },
+      {
+        name: "config.bucket_name",
+        label: "存储桶名称 (Bucket)",
+        type: "text",
+        required: true,
+      },
+      {
+        name: "config.credentials.addressing_style",
+        label: "访问风格",
+        type: "select",
+        defaultValue: "path",
+        options: [
+          { label: "Path-style (推荐 MinIO)", value: "path" },
+          { label: "Virtual-hosted style", value: "virtual" },
+        ],
+      },
+      {
+        name: "config.credentials.region",
+        label: "区域 (Region，可选)",
+        type: "text",
+        defaultValue: "us-east-1",
+      },
+      {
+        name: "config.prefix",
+        label: "路径前缀（可选）",
+        type: "text",
+        placeholder: "留空同步整个桶，例如 docs/",
+      },
+      { name: "config.allow_images", label: "包含图片", type: "checkbox" },
+      { name: "config.size_threshold", label: "单文件大小上限（字节）", type: "number" },
+    ];
+  }
   const t = i18n.t.bind(i18n);
   const fields = [
     ...getDataSourceFormBaseFields(t),
@@ -108,6 +178,17 @@ function normalize(source: string, values: SourceValues) {
       }
     }
   }
+  if (source === "minio" || source === "s3") {
+    const creds = c.credentials as Record<string, unknown> | undefined;
+    if (creds && typeof creds.endpoint_url === "string") {
+      const raw = creds.endpoint_url.trim();
+      if (raw && !raw.includes("://")) {
+        c.credentials = { ...creds, endpoint_url: "http://" + raw };
+      } else if (raw !== creds.endpoint_url) {
+        c.credentials = { ...creds, endpoint_url: raw };
+      }
+    }
+  }
   return c;
 }
 
@@ -122,6 +203,8 @@ export function SourceEditor({ source, title, entry, close }: Props) {
   const [defaults, setDefaults] = useState<SourceValues>();
   const [path, setPath] = useState<Target[]>([]);
   const [useFolder, setUseFolder] = useState(!entry || !!entry.target_folder_id);
+  const [autoFolder, setAutoFolder] = useState(!entry);
+  const [draftName, setDraftName] = useState(entry?.name || "");
   const [chosen, setChosen] = useState<Target[]>(
     () => entry?.kb_ids?.map((id) => ({ id, name: entry.kb_names?.[id] || "未命名知识库" })) ?? [],
   );
@@ -148,7 +231,7 @@ export function SourceEditor({ source, title, entry, close }: Props) {
         ? await connector<SourceDetail>("/" + id, "GET", undefined, signal)
         : undefined;
       const values = mergeDataSourceFormValues(
-        DataSourceFormDefaultValues[source],
+        source === "minio" ? minioDefaults : DataSourceFormDefaultValues[source],
         detail ? { name: detail.name, config: detail.config } : {},
       );
       if (source === "rest_api")
@@ -178,6 +261,7 @@ export function SourceEditor({ source, title, entry, close }: Props) {
   useEffect(() => {
     if (!defaults || !tested) return;
     return ref.current?.watchDirty((_, v) => {
+      if (typeof v.name === "string") setDraftName(v.name.trim());
       try {
         if (JSON.stringify(normalize(source, ref.current?.getFilteredValues() ?? v)) !== tested)
           setTested("");
@@ -187,6 +271,8 @@ export function SourceEditor({ source, title, entry, close }: Props) {
     });
   }, [defaults, source, tested]);
   function go(n: number) {
+    const nextName = ref.current?.getFilteredValues()?.name;
+    if (typeof nextName === "string") setDraftName(nextName.trim());
     setStep(n);
     setError("");
     body.current?.scrollTo(0, 0);
@@ -199,6 +285,9 @@ export function SourceEditor({ source, title, entry, close }: Props) {
   }
   function toggleFolder(e: ChangeEvent<HTMLInputElement>) {
     setUseFolder(e.target.checked);
+  }
+  function toggleAutoFolder(e: ChangeEvent<HTMLInputElement>) {
+    setAutoFolder(e.target.checked);
   }
   function togglePrune(e: ChangeEvent<HTMLInputElement>) {
     setPrune(e.target.checked);
@@ -245,8 +334,9 @@ export function SourceEditor({ source, title, entry, close }: Props) {
         setTested("");
         throw Error("请先测试当前连接配置和内容范围");
       }
-      const folder_id = useFolder ? path.at(-1)?.id : "";
-      if ((useFolder && !folder_id) || (!folder_id && !chosen.length))
+      const useAutoFolder = useFolder && autoFolder && (!id || path.length <= 1);
+      const folder_id = useFolder && !useAutoFolder ? path.at(-1)?.id : "";
+      if ((useFolder && !useAutoFolder && !folder_id) || (!useAutoFolder && !folder_id && !chosen.length))
         throw Error("请选择有效的目录或知识库");
       if (Object.values(settings).some((x) => !Number.isSafeInteger(x) || x < 1))
         throw Error("同步参数需要填写正整数");
@@ -255,7 +345,11 @@ export function SourceEditor({ source, title, entry, close }: Props) {
         ...sync,
         name: v.name.trim(),
         source,
-        targets: { folder_id, kb_ids: chosen.map((x) => x.id) },
+        targets: {
+          ...(useAutoFolder ? { auto_folder: true } : {}),
+          folder_id: folder_id || "",
+          kb_ids: chosen.map((x) => x.id),
+        },
         config: { ...config, batch_size, ...(supportsPrune ? { sync_deleted_files: prune } : {}) },
         ...(supportsPrune && prune ? { prune_freq } : {}),
       };
@@ -340,7 +434,20 @@ export function SourceEditor({ source, title, entry, close }: Props) {
                 <input type="checkbox" checked={useFolder} onChange={toggleFolder} />
                 同步到托管文件目录
               </label>
+              {useFolder && (!id || path.length <= 1) && (
+                <label>
+                  <input type="checkbox" checked={autoFolder} onChange={toggleAutoFolder} />
+                  自动在根目录创建专属文件夹（{draftName || "连接名称"}）
+                </label>
+              )}
+              {useFolder && autoFolder && (!id || path.length <= 1) && (
+                <small>将自动同步到：全部文件 / {draftName || "连接名称"}</small>
+              )}
+              {id && useFolder && !autoFolder && path.length === 1 && (
+                <small>当前同步目录为根目录，建议勾选自动创建专属文件夹或选择子目录</small>
+              )}
               {useFolder &&
+                !(autoFolder && (!id || path.length <= 1)) &&
                 (path.length ? (
                   <Destination path={path} setPath={setPath} rows={[]} />
                 ) : (

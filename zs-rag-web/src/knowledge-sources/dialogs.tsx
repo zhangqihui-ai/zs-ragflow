@@ -1,5 +1,6 @@
+import { FileIcon } from "@/components/icon-font";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Folder, Upload, X } from "lucide-react";
+import { ChevronRight, Upload, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -111,7 +112,7 @@ export function Destination({
                     onClick={navigate}
                     disabled={rows.some((r) => r.id === x.id)}
                   >
-                    <Folder size={16} />
+                    <FileIcon name={x.name} type="folder" className="ks-entry-icon" />
                     {x.name}
                   </button>
                 ))}

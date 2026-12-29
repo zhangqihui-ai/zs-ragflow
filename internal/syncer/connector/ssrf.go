@@ -188,6 +188,9 @@ func assertConnectorSchemeHTTPS(parsed *url.URL) error {
 	if scheme == "https" {
 		return nil
 	}
+	if scheme == "http" && common.AllowConfiguredPrivateHost() {
+		return nil
+	}
 	if connectorAllowLoopbackForTest {
 		if _, _, ok := loopbackTestAllow(parsed.Hostname()); ok {
 			return nil

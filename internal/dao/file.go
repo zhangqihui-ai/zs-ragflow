@@ -92,7 +92,7 @@ func (dao *FileDAO) GetByPfID(ctx context.Context, db *gorm.DB, tenantID, pfID s
 	// against fileOrderableColumns (a closed allowlist) and falls back to
 	// "create_time" on a miss.
 	// codeql[go/sql-injection] False positive: fileOrderClause
-	query = query.Order(fileOrderClause(terms))
+	query = query.Order("CASE WHEN type = 'folder' THEN 0 ELSE 1 END ASC").Order(fileOrderClause(terms))
 
 	// Apply pagination
 	if page > 0 && pageSize > 0 {

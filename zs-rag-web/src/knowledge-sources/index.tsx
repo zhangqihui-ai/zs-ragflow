@@ -27,7 +27,7 @@ import {
   tablesPath,
 } from "../library-routes";
 import { dataSourceDetail } from "../settings/routes";
-import { AddConnection, Connections, Databases } from "./connections";
+import { AddConnection, Connections, CustomSources, Databases } from "./connections";
 import { FileDialog, type Operation } from "./dialogs";
 import { FileList } from "./file-list";
 import { ancestors, droppedFiles, FileKeys, listFiles, protectedEntry } from "./files-api";
@@ -291,6 +291,14 @@ function SourcePage({
     { name: "表格", to: tablesPath, icon: Sheet, count: books.data?.length },
     { name: "数据库", to: databasesPath, icon: Database, count },
   ];
+  const mergedGroups = [...categorizedList];
+  if (list?.length) {
+    for (const [sourceId, info] of Object.entries(CustomSources)) {
+      if (mergedGroups.some((g) => g.id === sourceId)) continue;
+      const items = list.filter((entry) => entry.source === sourceId);
+      if (items.length) mergedGroups.push({ id: sourceId, ...info, list: items });
+    }
+  }
   return (
     <div className="library-page ks" onDragOver={drag} onDrop={drop}>
       <div className="ks-top">
@@ -314,12 +322,9 @@ function SourcePage({
       {(isFiles || external) && (
         <div className="ks-tools">
           <nav>
-            <Link
-              to={isFiles ? filesPath + "?" + params : fileHref}
-              aria-current={isFiles ? "page" : undefined}
-            >
+            <Link to={isFiles ? filesPath : fileHref} aria-current={isFiles ? "page" : undefined}>
               <FolderOpen size={15} />
-              托管文件
+              全部文件
             </Link>
             {!viewer && (
               <Link to={externalPath} aria-current={external ? "page" : undefined}>
@@ -330,19 +335,20 @@ function SourcePage({
           </nav>
           {isFiles && (
             <>
-              <div className="ks-crumb">
-                <Link to={filesPath}>全部文件</Link>
-                {crumbs.data?.slice(1).map((x) => (
-                  <Link
-                    key={x.id}
-                    title={x.name}
-                    to={filesPath + "?folderId=" + encodeURIComponent(x.id)}
-                  >
-                    <ChevronRight size={14} />
-                    <span>{x.name}</span>
-                  </Link>
-                ))}
-              </div>
+              {crumbs.data && crumbs.data.length > 1 && (
+                <div className="ks-crumb">
+                  {crumbs.data.slice(1).map((x) => (
+                    <Link
+                      key={x.id}
+                      title={x.name}
+                      to={filesPath + "?folderId=" + encodeURIComponent(x.id)}
+                    >
+                      <ChevronRight size={14} />
+                      <span>{x.name}</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
               <label className="form-field ks-search">
                 <Search size={15} />
                 <input
@@ -395,7 +401,7 @@ function SourcePage({
           <p className="ks-empty">{isFetching ? "正在加载连接…" : "连接列表加载失败"}</p>
         ) : (
           <Connections
-            groups={categorizedList.filter((x) =>
+            groups={mergedGroups.filter((x) =>
               viewer ? engines.includes(x.id) : Databases.includes(x.id) === database,
             )}
           />

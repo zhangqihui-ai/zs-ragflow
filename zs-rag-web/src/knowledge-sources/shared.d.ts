@@ -55,6 +55,13 @@ declare module "@/pages/user-setting/data-source/add-datasource-modal" {
   }>;
   export default Modal;
 }
+declare module "@/components/icon-font" {
+  export function FileIcon(props: {
+    name: string;
+    className?: string;
+    type?: string;
+  }): import("react").ReactElement;
+}
 declare module "@/utils/document-util" {
   export function getExtension(name: string): string;
   export function isSupportedPreviewDocumentType(extension: string): boolean;
@@ -65,8 +72,10 @@ type SourceField = {
   hidden?: boolean;
   type: string;
   label?: string;
+  placeholder?: string;
   required?: boolean;
   defaultValue?: unknown;
+  options?: { label: string; value: string }[];
   shouldRender?: (values: SourceValues) => boolean;
 };
 type SourceFormRef = {

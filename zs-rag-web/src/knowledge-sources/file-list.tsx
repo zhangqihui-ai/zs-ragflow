@@ -1,11 +1,10 @@
+import { FileIcon } from "@/components/icon-font";
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Download,
   Eye,
-  FileText,
-  Folder,
   FolderInput,
   Link2,
   Pencil,
@@ -46,6 +45,26 @@ type Props = {
   update: (values: Record<string, string>) => void;
   report: (error: string) => void;
 };
+const SourcePrefixes: Record<string, string> = {
+  minio: "MinIO",
+  s3: "S3",
+  github: "GitHub",
+  gitlab: "GitLab",
+  feishu_wiki: "飞书",
+  confluence: "Confluence",
+  outlook: "Outlook",
+  imap: "IMAP",
+  rest_api: "REST API",
+};
+function sourceLabel(row: Entry) {
+  if (protectedEntry(row)) return "系统保护";
+  const prefix = row.connector_source ? SourcePrefixes[row.connector_source] : "";
+  if (row.connector_name) {
+    return prefix ? `${prefix} · ${row.connector_name}` : row.connector_name;
+  }
+  if (row.source_type === "external") return "外部同步";
+  return row.source_type || (row.type === "folder" ? "文件夹" : "本地上传");
+}
 function bytes(size: number) {
   if (!size) return "0 B";
   const unit = Math.min(4, Math.max(0, Math.floor(Math.log(size) / Math.log(1024))));
@@ -143,7 +162,7 @@ export function FileList({ data, readOnly, open, params, update, report, scroll 
         )}
         <td>
           <div className="ks-name">
-            {folder ? <Folder size={18} /> : <FileText size={18} />}
+            <FileIcon name={row.name} type={row.type} className="ks-entry-icon" />
             {folder ? (
               <Link
                 to={
@@ -165,13 +184,7 @@ export function FileList({ data, readOnly, open, params, update, report, scroll 
         </td>
         <td>{new Date(row.create_time).toLocaleString("zh-CN", { hour12: false })}</td>
         <td>{folder ? "—" : bytes(row.size)}</td>
-        <td>
-          {protectedEntry(row)
-            ? "系统保护"
-            : row.source_type === "external"
-              ? "外部同步"
-              : row.source_type || (folder ? "文件夹" : "本地上传")}
-        </td>
+        <td>{sourceLabel(row)}</td>
         <td>
           <span className="ks-kb" title={linked}>
             {linked || "—"}

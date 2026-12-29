@@ -9,6 +9,9 @@ export interface Entry {
   type: string;
   size: number;
   create_time: number;
+  connector_id?: string;
+  connector_name?: string;
+  connector_source?: string;
   kbs_info?: { kb_id: string; kb_name: string }[] | null;
 }
 

@@ -172,7 +172,14 @@ func TestWorkbookLifecycleSharedBucketQuotaAndProjection(t *testing.T) {
 	if err := db.Create(&entity.Tenant{ID: "team", Name: &teamName, Status: &activeStatus, StorageQuotaBytes: entity.DefaultWorkspaceQuotaBytes}).Error; err != nil {
 		t.Fatal(err)
 	}
-	// 1. Create workbook -> uses shared tenant bucket "team-books" and stores projected OutputKey.
+	// 1. Create workbook -> uses deterministic 32-char shared tenant bucket and stores projected OutputKey.
+	wantBucket := workbookBucket("team")
+	if len(wantBucket) != 32 || wantBucket == "team" {
+		t.Fatalf("invalid workbookBucket: %q", wantBucket)
+	}
+	if len(workbookBucket("8044cdd8401941d9a4c7c5dc87dfd216")) != 32 {
+		t.Fatalf("workbookBucket must fit MySQL file.parent_id varchar(32)")
+	}
 	raw1 := []byte("code,secret,note\n001,topsecret,hello\n")
 	res, err := Workbooks(ctx, "", BookRequest{Action: "create"}, WorkbookUpload{Name: "orders.csv", Data: raw1})
 	if err != nil {
@@ -184,8 +191,8 @@ func TestWorkbookLifecycleSharedBucketQuotaAndProjection(t *testing.T) {
 	if err := db.Where("id = ?", bookID).Take(&fileRow).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fileRow.ParentID != "team-books" {
-		t.Fatalf("bucket = %q, want team-books", fileRow.ParentID)
+	if fileRow.ParentID != wantBucket {
+		t.Fatalf("bucket = %q, want %q", fileRow.ParentID, wantBucket)
 	}
 
 	view, err := loadBook(ctx, bookID)
@@ -212,7 +219,7 @@ func TestWorkbookLifecycleSharedBucketQuotaAndProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projBytes, err := mem.Get(ctx, "team-books", view2.OutputKey)
+	projBytes, err := mem.Get(ctx, wantBucket, view2.OutputKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +276,7 @@ func TestWorkbookLifecycleSharedBucketQuotaAndProjection(t *testing.T) {
 	if err := db.Where("id = ?", bookID).Take(&afterFile).Error; err != nil {
 		t.Fatal(err)
 	}
-	restoredBytes, err := mem.Get(ctx, "team-books", *afterFile.Location)
+	restoredBytes, err := mem.Get(ctx, wantBucket, *afterFile.Location)
 	if err != nil {
 		t.Fatal(err)
 	}
