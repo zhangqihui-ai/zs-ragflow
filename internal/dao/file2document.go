@@ -18,6 +18,8 @@ package dao
 
 import (
 	"context"
+	"sort"
+
 	"ragflow/internal/entity"
 
 	"gorm.io/gorm"
@@ -59,6 +61,59 @@ func (dao *File2DocumentDAO) GetKBInfoByFileID(ctx context.Context, db *gorm.DB,
 		})
 	}
 
+	return results, nil
+}
+
+// GetKBInfoByFileIDs returns deduplicated knowledge base summaries linked to any
+// of the provided file IDs, ordered stably by name then ID.
+func (dao *File2DocumentDAO) GetKBInfoByFileIDs(ctx context.Context, db *gorm.DB, fileIDs []string) ([]map[string]interface{}, error) {
+	if len(fileIDs) == 0 {
+		return []map[string]interface{}{}, nil
+	}
+	const batchSize = 500
+	type kbRow struct {
+		ID   string
+		Name string
+	}
+	seen := make(map[string]kbRow)
+	for start := 0; start < len(fileIDs); start += batchSize {
+		end := start + batchSize
+		if end > len(fileIDs) {
+			end = len(fileIDs)
+		}
+		var rows []kbRow
+		if err := db.WithContext(ctx).Table("file2document").
+			Select("DISTINCT knowledgebase.id AS id, knowledgebase.name AS name").
+			Joins("JOIN document ON document.id = file2document.document_id").
+			Joins("JOIN knowledgebase ON knowledgebase.id = document.kb_id").
+			Where("file2document.file_id IN ?", fileIDs[start:end]).
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			if r.ID == "" {
+				continue
+			}
+			seen[r.ID] = r
+		}
+	}
+	ordered := make([]kbRow, 0, len(seen))
+	for _, r := range seen {
+		ordered = append(ordered, r)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Name != ordered[j].Name {
+			return ordered[i].Name < ordered[j].Name
+		}
+		return ordered[i].ID < ordered[j].ID
+	})
+	results := make([]map[string]interface{}, 0, len(ordered))
+	for _, r := range ordered {
+		results = append(results, map[string]interface{}{
+			"kb_id":   r.ID,
+			"kb_name": r.Name,
+		})
+	}
 	return results, nil
 }
 

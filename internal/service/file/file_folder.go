@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
@@ -219,7 +220,7 @@ func (s *FileService) listFiles(ctx context.Context, tenantID, pfID string, page
 		seenIDs[file.ID] = struct{}{}
 		fileInfo := s.toFileInfo(file)
 
-		// If folder, calculate size and check for child folders
+		// If folder, calculate size, check for child folders, and aggregate linked KBs
 		if file.Type == FileTypeFolder {
 			folderSize, err := s.fileDAO.GetFolderSize(ctx, dao.DB, file.ID)
 			if err == nil {
@@ -230,6 +231,66 @@ func (s *FileService) listFiles(ctx context.Context, tenantID, pfID string, page
 				fileInfo.HasChildFolder = hasChild
 			}
 			fileInfo.KbsInfo = []map[string]interface{}{}
+			isProtected := file.SourceType == FileSourceDataset || strings.EqualFold(file.Name, ".knowledgebase") || strings.EqualFold(file.Name, SkillsFolderName)
+			if !isProtected {
+				merged := make(map[string]string)
+				if descendants, err := s.fileDAO.ListDescendants(ctx, dao.DB, file.ID); err == nil {
+					var leafIDs []string
+					for _, d := range descendants {
+						if d.Type != FileTypeFolder {
+							leafIDs = append(leafIDs, d.ID)
+						}
+					}
+					if len(leafIDs) > 0 {
+						if kbs, err := s.file2DocumentDAO.GetKBInfoByFileIDs(ctx, dao.DB, leafIDs); err == nil {
+							for _, kb := range kbs {
+								id, _ := kb["kb_id"].(string)
+								name, _ := kb["kb_name"].(string)
+								if id != "" {
+									merged[id] = name
+								}
+							}
+						}
+					}
+				}
+				if meta, ok := byTargetFolder[file.ID]; ok && dao.DB.Migrator().HasTable(&entity.Connector2Kb{}) && dao.DB.Migrator().HasTable(&entity.Knowledgebase{}) {
+					var rows []struct {
+						ID   string
+						Name string
+					}
+					if err := dao.DB.WithContext(ctx).Table("connector2kb").
+						Select("DISTINCT knowledgebase.id AS id, knowledgebase.name AS name").
+						Joins("JOIN knowledgebase ON knowledgebase.id = connector2kb.kb_id").
+						Where("connector2kb.connector_id = ?", meta.ID).
+						Scan(&rows).Error; err == nil {
+						for _, r := range rows {
+							if r.ID != "" {
+								merged[r.ID] = r.Name
+							}
+						}
+					}
+				}
+				if len(merged) > 0 {
+					ids := make([]string, 0, len(merged))
+					for id := range merged {
+						ids = append(ids, id)
+					}
+					sort.Slice(ids, func(i, j int) bool {
+						if merged[ids[i]] != merged[ids[j]] {
+							return merged[ids[i]] < merged[ids[j]]
+						}
+						return ids[i] < ids[j]
+					})
+					kbsInfo := make([]map[string]interface{}, 0, len(ids))
+					for _, id := range ids {
+						kbsInfo = append(kbsInfo, map[string]interface{}{
+							"kb_id":   id,
+							"kb_name": merged[id],
+						})
+					}
+					fileInfo.KbsInfo = kbsInfo
+				}
+			}
 		} else {
 			// Get KB info for non-folder files
 			kbsInfo, err := s.file2DocumentDAO.GetKBInfoByFileID(ctx, dao.DB, file.ID)

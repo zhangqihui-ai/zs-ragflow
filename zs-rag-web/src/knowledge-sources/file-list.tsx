@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BookOpen,
   Download,
   Eye,
   FolderInput,
@@ -14,6 +15,7 @@ import {
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
 import { Link } from "react-router";
 import { isSupportedPreviewDocumentType, getExtension } from "@/utils/document-util";
+import { datasetFiles } from "../dataset-routes";
 import { Pagination } from "../pagination";
 import { filesPath, skillsPath } from "../library-routes";
 import { download, protectedEntry, type Entry, type FilePage } from "./files-api";
@@ -143,7 +145,8 @@ export function FileList({ data, readOnly, open, params, update, report, scroll 
     const preview =
       "/document/" + encodeURIComponent(row.id) + "?resource=files&ext=" + encodeURIComponent(ext);
     const supported = !folder && isSupportedPreviewDocumentType(ext);
-    const linked = row.kbs_info?.map((x) => x.kb_name).join("、");
+    const kbs = row.kbs_info ?? [];
+    const sourceText = sourceLabel(row);
     const isSelected = selected.some((x) => x.id === row.id);
     const name = <span title={row.name}>{row.name}</span>;
     return (
@@ -184,11 +187,29 @@ export function FileList({ data, readOnly, open, params, update, report, scroll 
         </td>
         <td>{new Date(row.create_time).toLocaleString("zh-CN", { hour12: false })}</td>
         <td>{folder ? "—" : bytes(row.size)}</td>
-        <td>{sourceLabel(row)}</td>
         <td>
-          <span className="ks-kb" title={linked}>
-            {linked || "—"}
+          <span className="ks-source" title={sourceText}>
+            {sourceText}
           </span>
+        </td>
+        <td>
+          {kbs.length ? (
+            <div className="ks-kb-list">
+              {kbs.map((kb) => (
+                <Link
+                  key={kb.kb_id}
+                  className="ks-kb-tag"
+                  to={datasetFiles(kb.kb_id)}
+                  title={"进入知识库：" + kb.kb_name}
+                >
+                  <BookOpen size={12} />
+                  <span>{kb.kb_name}</span>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <span className="ks-kb-empty">—</span>
+          )}
         </td>
         <td>
           <div className="ks-actions">
@@ -220,7 +241,16 @@ export function FileList({ data, readOnly, open, params, update, report, scroll 
         </div>
       )}
       <div ref={viewport} className="ks-scroll">
-        <table>
+        <table className="ks-file-table">
+          <colgroup>
+            {!readOnly && <col className="ks-col-check" />}
+            <col className="ks-col-name" />
+            <col className="ks-col-date" />
+            <col className="ks-col-size" />
+            <col className="ks-col-source" />
+            <col className="ks-col-kb" />
+            <col className="ks-col-actions" />
+          </colgroup>
           <thead>
             <tr>
               {!readOnly && (

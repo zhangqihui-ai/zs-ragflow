@@ -827,3 +827,57 @@ func TestManagedTargetProtectsParent(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 }
+
+func TestFileService_ListFiles_FolderAggregatesLinkedKBs(t *testing.T) {
+	db := setupFolderTestDB(t)
+	if err := db.AutoMigrate(&entity.Connector2Kb{}, &entity.Knowledgebase{}, &entity.Document{}, &entity.File2Document{}); err != nil {
+		t.Fatal(err)
+	}
+	kb1Name, kb2Name := "测试minio", "补充知识库"
+	doc1Name, doc2Name := "ops-runbook.md", "faq.txt"
+	file1ID, file2ID, doc1ID, doc2ID := "leaf-1", "leaf-2", "doc-1", "doc-2"
+	for _, row := range []any{
+		&entity.File{ID: "root", ParentID: "root", TenantID: "tenant-1", UserID: "tenant-1", CreatedBy: "tenant-1", Name: "/", Type: FileTypeFolder},
+		&entity.File{ID: "sync-dir", ParentID: "root", TenantID: "tenant-1", UserID: "tenant-1", CreatedBy: "tenant-1", Name: "测试minio", Type: FileTypeFolder, ConnectorID: "conn-1"},
+		&entity.File{ID: "nested-dir", ParentID: "sync-dir", TenantID: "tenant-1", UserID: "tenant-1", CreatedBy: "tenant-1", Name: "docs", Type: FileTypeFolder, ConnectorID: "conn-1"},
+		&entity.File{ID: file1ID, ParentID: "nested-dir", TenantID: "tenant-1", UserID: "tenant-1", CreatedBy: "tenant-1", Name: doc1Name, Type: "doc", ConnectorID: "conn-1"},
+		&entity.File{ID: file2ID, ParentID: "sync-dir", TenantID: "tenant-1", UserID: "tenant-1", CreatedBy: "tenant-1", Name: doc2Name, Type: "doc", ConnectorID: "conn-1"},
+		&entity.File{ID: "kb-sys", ParentID: "root", TenantID: "tenant-1", UserID: "tenant-1", CreatedBy: "tenant-1", Name: ".knowledgebase", Type: FileTypeFolder, SourceType: FileSourceDataset},
+		&entity.Connector{ID: "conn-1", TenantID: "tenant-1", UserID: "tenant-1", Name: "测试minio", Source: "minio", TargetFolderID: "sync-dir", Config: entity.ConnectorConfig{}},
+		&entity.Knowledgebase{ID: "kb-1", TenantID: "tenant-1", Name: kb1Name},
+		&entity.Knowledgebase{ID: "kb-2", TenantID: "tenant-1", Name: kb2Name},
+		&entity.Connector2Kb{ID: "c2k-1", ConnectorID: "conn-1", KbID: "kb-2"},
+		&entity.Document{ID: doc1ID, KbID: "kb-1", Name: &doc1Name, ParserConfig: entity.JSONMap{}},
+		&entity.Document{ID: doc2ID, KbID: "kb-1", Name: &doc2Name, ParserConfig: entity.JSONMap{}},
+		&entity.File2Document{ID: "f2d-1", FileID: &file1ID, DocumentID: &doc1ID},
+		&entity.File2Document{ID: "f2d-2", FileID: &file2ID, DocumentID: &doc2ID},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := testFileService().ListFilesForTenant(fileTestContext(t, "tenant-1", "tenant-1"), "tenant-1", "root", 1, 20, nil, "")
+	if err != nil {
+		t.Fatalf("ListFilesForTenant: %v", err)
+	}
+	var syncRow, sysRow map[string]interface{}
+	for _, row := range res.Files {
+		switch row["id"] {
+		case "sync-dir":
+			syncRow = row
+		case "kb-sys":
+			sysRow = row
+		}
+	}
+	if syncRow == nil || sysRow == nil {
+		t.Fatalf("missing expected rows: %+v", res.Files)
+	}
+	gotKBs, _ := syncRow["kbs_info"].([]map[string]interface{})
+	if len(gotKBs) != 2 {
+		t.Fatalf("sync folder kbs_info = %+v, want 2 deduplicated KBs (file2document + connector2kb)", gotKBs)
+	}
+	sysKBs, _ := sysRow["kbs_info"].([]map[string]interface{})
+	if len(sysKBs) != 0 {
+		t.Fatalf("protected folder kbs_info = %+v, want empty", sysKBs)
+	}
+}

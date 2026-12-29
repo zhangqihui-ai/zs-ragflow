@@ -252,6 +252,86 @@
 .ks-kb {
   max-width: 165px;
 }
+.ks-file-table {
+  table-layout: fixed;
+  min-width: 860px;
+}
+.ks-col-check {
+  width: 40px;
+}
+.ks-col-name {
+  width: 22%;
+  min-width: 180px;
+}
+.ks-col-date {
+  width: 168px;
+}
+.ks-col-size {
+  width: 92px;
+}
+.ks-col-source {
+  width: 170px;
+}
+.ks-col-kb {
+  width: auto;
+}
+.ks-col-actions {
+  width: 160px;
+}
+.ks-file-table td {
+  height: auto;
+  min-height: 50px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.ks-file-table .ks-name {
+  width: 100%;
+  max-width: 100%;
+}
+.ks-source {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ks-kb-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  white-space: normal;
+}
+.ks-kb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--form-accent);
+  background: color-mix(in srgb, var(--form-accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--form-accent) 28%, var(--border));
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+.ks-kb-tag:hover {
+  color: var(--form-accent);
+  background: color-mix(in srgb, var(--form-accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--form-accent) 48%, var(--border));
+}
+.ks-kb-tag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ks-kb-empty {
+  color: var(--muted);
+}
 .ks-actions {
   gap: 2px;
   min-width: 145px;
