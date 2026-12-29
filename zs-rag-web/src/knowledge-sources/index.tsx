@@ -1,3 +1,4 @@
+import { BookList, Workbook, ImportBook, useBooks } from "./workbooks";
 import { DatabaseDetail } from "./database-detail";
 import { engines, linkDB } from "./database-model";
 
@@ -139,6 +140,7 @@ function SourcePage({
   scroll: { query: string; top: number };
 }) {
   const viewer = useWorkspaceReadOnly();
+  const books = useBooks();
   const [params, setParams] = useSearchParams();
   const isFiles = path === filesPath;
   const database = path === databasesPath;
@@ -281,10 +283,12 @@ function SourcePage({
       </p>
     );
   }
+  if (path === tablesPath && params.get("id"))
+    return <Workbook key={params.get("id")} id={params.get("id")!} viewer={viewer} />;
   const count = list?.filter((x) => Databases.includes(x.source)).length;
   const tabs = [
     { name: "文件", to: filesPath, icon: Files, count: root.data?.total },
-    { name: "表格", to: tablesPath, icon: Sheet, count: 0 },
+    { name: "表格", to: tablesPath, icon: Sheet, count: books.data?.length },
     { name: "数据库", to: databasesPath, icon: Database, count },
   ];
   return (
@@ -304,6 +308,7 @@ function SourcePage({
           ))}
         </nav>
         {writable && <FileMenu open={setOp} />}
+        {!viewer && path === tablesPath && <ImportBook />}
         {!viewer && (database || external) && <AddConnection database={database} />}
       </div>
       {(isFiles || external) && (
@@ -395,13 +400,7 @@ function SourcePage({
             )}
           />
         ))}
-      {path === tablesPath && (
-        <div className="ks-empty">
-          <Sheet size={32} />
-          <h2>结构化表格</h2>工作簿导入与工作表设置尚未开放。可在「文件」中上传普通 Excel 或 CSV
-          文件。
-        </div>
-      )}
+      {path === tablesPath && <BookList query={books} />}
     </div>
   );
   function dismiss() {

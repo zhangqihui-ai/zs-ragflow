@@ -91,7 +91,7 @@ func ResolveDocumentStorage(ctx context.Context, db *gorm.DB, docID string) (*Do
 		if err != nil {
 			return nil, err
 		}
-		if file.SourceType == "" || entity.FileSource(file.SourceType) == entity.FileSourceLocal {
+		if file.UsesFileStorage() {
 			if file.Location == nil || *file.Location == "" {
 				return nil, fmt.Errorf("file location is empty")
 			}

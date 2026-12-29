@@ -278,6 +278,7 @@ func autoMigrateModels() []interface{} {
 		&entity.TenantLangfuse{},
 		&entity.SystemSettings{},
 		&entity.Connector{},
+		&entity.Workbook{},
 		&entity.Connector2Kb{},
 		&entity.SyncLogs{},
 		&entity.MCPServer{},

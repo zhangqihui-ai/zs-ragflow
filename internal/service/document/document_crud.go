@@ -38,7 +38,7 @@ func (s *DocumentService) GetDocumentStorageAddress(ctx context.Context, doc *en
 			return "", "", err
 		}
 
-		if file.SourceType == "" || entity.FileSource(file.SourceType) == entity.FileSourceLocal {
+		if file.UsesFileStorage() {
 			if file.Location == nil || *file.Location == "" {
 				return "", "", fmt.Errorf("file location is empty")
 			}

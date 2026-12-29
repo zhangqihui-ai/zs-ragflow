@@ -1,3 +1,4 @@
+import { Remarks } from "./remarks";
 import { useWorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -264,6 +265,7 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
             全量重建
           </button>
         )}{" "}
+        {manage && tab !== 2 && <Remarks database id={id} name={name} refresh={refresh} />}
         {manage && tab !== 2 && (
           <button disabled={busy} onClick={check}>
             检查结构变更

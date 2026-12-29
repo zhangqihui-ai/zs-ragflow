@@ -10,7 +10,7 @@ import (
 )
 
 func checkFileAccess(ctx context.Context, file *entity.File, operation permission.Operation) error {
-	if file == nil {
+	if file == nil || file.SourceType == entity.WorkbookSource {
 		return permission.ErrResourceNotFound
 	}
 	kind := permission.ResourceKindFile
@@ -24,7 +24,7 @@ func checkFileAccess(ctx context.Context, file *entity.File, operation permissio
 }
 
 func (s *FileService) checkFileTreeAccess(ctx context.Context, file *entity.File, operation permission.Operation) error {
-	if file == nil {
+	if file == nil || file.SourceType == entity.WorkbookSource {
 		return permission.ErrResourceNotFound
 	}
 	entries := []entity.File{*file}

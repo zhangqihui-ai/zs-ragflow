@@ -231,6 +231,11 @@ func (r *Router) Setup(engine *gin.Engine) {
 	{
 		// API v1 route group
 		v1 := authorized.Group("/api/v1")
+		v1.GET("/workbooks", handler.Workbook)
+		v1.POST("/workbooks", handler.Workbook)
+		v1.GET("/workbooks/:id", handler.Workbook)
+		v1.POST("/workbooks/:id", handler.Workbook)
+		v1.POST("/workbooks/:id/notes/:kind", handler.Workbook)
 		{
 			v1.GET("/platform/overview", handler.PlatformOverview)
 			v1.POST("/platform/:action", handler.PlatformAction)

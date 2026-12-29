@@ -111,6 +111,12 @@ func (s *File2DocumentService) LinkToDatasets(ctx context.Context, req *LinkToDa
 	// ── 3. Expand folders to leaf files, then deduplicate ─────────────────────
 	checker := permission.NewDatabaseChecker(dao.DB)
 	checkFileRead := func(file *entity.File) error {
+		if file.SourceType == entity.WorkbookSource {
+			role, err := permission.WorkspaceRole(ctx, dao.DB, permission.UserIDFromContext(ctx), file.TenantID)
+			if err != nil || role == permission.RoleViewer || file.CreatedBy != permission.UserIDFromContext(ctx) {
+				return permission.ErrPermissionDenied
+			}
+		}
 		kind := permission.ResourceKindFile
 		if file.Type == "folder" {
 			kind = permission.ResourceKindFolder

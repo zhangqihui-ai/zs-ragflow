@@ -48,7 +48,7 @@ func (s *FileService) GetStorageAddress(ctx context.Context, fileID string) (*St
 	}
 
 	// If source_type is empty or local, return file's parent_id and location
-	if file.SourceType == "" || entity.FileSource(file.SourceType) == entity.FileSourceLocal {
+	if file.UsesFileStorage() {
 		if file.Location == nil || *file.Location == "" {
 			return nil, fmt.Errorf("file location is empty")
 		}
