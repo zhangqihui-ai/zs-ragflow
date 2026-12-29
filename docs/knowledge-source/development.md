@@ -2,7 +2,7 @@
 
 **状态**　交互已定版，M1 至 M4 已实现并合并到 `main`，M5 处于联调阶段。本文供产品、前端、Go 后端和测试共同使用。
 
-**交互基准**　[打开 V3 HTML 原型](./knowledge-source-preview-v3.html)。本仓库文档以本文的页面、状态和验收约束为准。原型 SHA-256 `28944f80752cc390d2e7cae8fbeb926e4b162c657f7264488be993a44c29eea7`
+**交互基准**　[打开 V3 HTML 原型](./knowledge-source-preview-v3.html)。本仓库文档以本文的页面、状态和验收约束为准。原型 SHA-256 `66f21d247d639641ed39f39b2090ba9f6c4a020911ac7c21ce8c786abf87e917`
 
 **代码基准**　远程 `main` 包含 M1 至 M5 当前提交。实现状态和未验证项以各阶段验收文档为准。
 
