@@ -646,3 +646,37 @@ func TestIMAPPruneReturnsSlimDocs(t *testing.T) {
 		t.Fatalf("prune fetch = %v, want [1 2]", client.fetched)
 	}
 }
+
+func TestIMAPPollRangeRespectsIncrementalWindow(t *testing.T) {
+	for _, v := range []any{-1, 1.5, "bad", 36501} {
+		if _, err := NewIMAPConnector(map[string]any{"poll_range": v}); err == nil {
+			t.Fatalf("accepted invalid range %v", v)
+		}
+	}
+	c, err := NewIMAPConnector(map[string]any{"poll_range": 7, "attachment_size_limit": 128})
+	if err != nil || c.sizeThreshold != 128 {
+		t.Fatalf("config: %v", err)
+	}
+	c.dial = newTestIMAPConnector(&fakeIMAPClient{}, 2).dial
+	end := time.Now().UTC()
+	for _, days := range []int{0, 2, 14} {
+		req := SyncRequest{WindowEnd: end}
+		start := end.AddDate(0, 0, -days)
+		if days > 0 {
+			req.WindowStart = &start
+		}
+		session, err := c.OpenSync(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := end.AddDate(0, 0, -7)
+		if days == 2 {
+			want = start
+		}
+		got := session.(*imapSyncSession).windowStart
+		if got == nil || !got.Equal(want) {
+			t.Fatalf("window %d: got %v want %v", days, got, want)
+		}
+		_ = session.Close()
+	}
+}

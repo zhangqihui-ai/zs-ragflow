@@ -166,7 +166,11 @@ export function FileList({ data, readOnly, open, params, update, report, scroll 
         <td>{new Date(row.create_time).toLocaleString("zh-CN", { hour12: false })}</td>
         <td>{folder ? "—" : bytes(row.size)}</td>
         <td>
-          {protectedEntry(row) ? "系统保护" : row.source_type || (folder ? "文件夹" : "本地上传")}
+          {protectedEntry(row)
+            ? "系统保护"
+            : row.source_type === "external"
+              ? "外部同步"
+              : row.source_type || (folder ? "文件夹" : "本地上传")}
         </td>
         <td>
           <span className="ks-kb" title={linked}>

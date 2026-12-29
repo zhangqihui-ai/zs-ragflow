@@ -102,6 +102,7 @@ func (s *SyncStats) RecordDocument(doc syncerconnector.SourceDocument, result Do
 		sizeBytes = int64(len(doc.Blob))
 	}
 	item := entity.SyncLogItem{
+		Targets:   result.Targets,
 		Name:      name,
 		Action:    result.Action,
 		SizeBytes: sizeBytes,

@@ -64,6 +64,7 @@ type IMAPConnector struct {
 	password      string
 	batchSize     int
 	sizeThreshold int64
+	pollDays      int
 
 	dial func(ctx context.Context, host string, port int, username, password string) (imapClient, error)
 }
@@ -85,7 +86,19 @@ func NewIMAPConnector(config map[string]any) (*IMAPConnector, error) {
 	if rawThreshold, err := strconv.ParseInt(os.Getenv("IMAP_CONNECTOR_SIZE_THRESHOLD"), 10, 64); err == nil && rawThreshold > 0 {
 		threshold = rawThreshold
 	}
+	days := 0
+	if value := strings.TrimSpace(stringConfig(config["poll_range"])); value != "" {
+		var err error
+		days, err = strconv.Atoi(value)
+		if err != nil || days < 0 || days > 36500 {
+			return nil, fmt.Errorf("poll_range must be between 0 and 36500 days")
+		}
+	}
+	if limit := configInt(config["attachment_size_limit"], 0); limit > 0 && int64(limit) < threshold {
+		threshold = int64(limit)
+	}
 	return &IMAPConnector{
+		pollDays:      days,
 		host:          strings.TrimSpace(stringConfig(config["imap_host"])),
 		port:          configInt(config["imap_port"], defaultIMAPPort),
 		mailboxes:     imapMailboxList(config["imap_mailbox"]),
@@ -136,6 +149,12 @@ func (c *IMAPConnector) OpenSync(ctx context.Context, request SyncRequest) (Sync
 	client, err := c.dial(ctx, c.host, c.port, c.username, c.password)
 	if err != nil {
 		return nil, err
+	}
+	if c.pollDays > 0 && !request.WindowEnd.IsZero() {
+		start := request.WindowEnd.AddDate(0, 0, -c.pollDays)
+		if request.WindowStart == nil || request.WindowStart.Before(start) {
+			request.WindowStart = &start
+		}
 	}
 	session := &imapSyncSession{
 		connector:   c,

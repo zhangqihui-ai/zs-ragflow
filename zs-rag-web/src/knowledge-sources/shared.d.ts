@@ -4,7 +4,20 @@ type SourceTemplate = {
   name: string;
   description: string;
 };
-type SourceEntry = { id: string; name: string; source: string };
+type SourceEntry = {
+  id: string;
+  name: string;
+  source: string;
+  status: string;
+  refresh_freq: number;
+  target_folder_id: string;
+  kb_ids?: string[];
+  kb_names?: Record<string, string>;
+  can_manage?: boolean;
+  folder_name?: string;
+  managed_count?: number;
+  next_sync_at?: number;
+};
 type ConnectorGroup = SourceTemplate & { list: SourceEntry[] };
 declare module "@/pages/user-setting/data-source/hooks" {
   export function useListDataSource(
@@ -45,4 +58,43 @@ declare module "@/pages/user-setting/data-source/add-datasource-modal" {
 declare module "@/utils/document-util" {
   export function getExtension(name: string): string;
   export function isSupportedPreviewDocumentType(extension: string): boolean;
+}
+type SourceValues = { name: string; source: string; config: Record<string, unknown> };
+type SourceField = {
+  name: string;
+  hidden?: boolean;
+  type: string;
+  label?: string;
+  required?: boolean;
+  defaultValue?: unknown;
+  shouldRender?: (values: SourceValues) => boolean;
+};
+type SourceFormRef = {
+  getFilteredValues: () => SourceValues;
+  trigger: (fields: string[]) => Promise<boolean>;
+  watchDirty: (watch: (dirty: boolean, values: SourceValues) => void) => () => void;
+};
+declare module "@/locales/config" {
+  const i18n: { t: (key: string, options?: object) => string };
+  export default i18n;
+}
+declare module "@/components/dynamic-form" {
+  export const DynamicForm: {
+    Root: import("react").ComponentType<{
+      fields: SourceField[];
+      ref: import("react").Ref<SourceFormRef>;
+      onSubmit: () => void;
+      defaultValues: SourceValues;
+      resetOptions: { keepValues: boolean };
+    }>;
+  };
+}
+declare module "@/pages/user-setting/data-source/constant" {
+  export const DataSourceFormDefaultValues: Record<string, SourceValues>;
+  export function getDataSourceFormBaseFields(t: unknown): SourceField[];
+  export function getDataSourceFieldsWithExtras(t: unknown, source: string): SourceField[];
+  export function mergeDataSourceFormValues(
+    initial: SourceValues,
+    stored: Partial<SourceValues>,
+  ): SourceValues;
 }

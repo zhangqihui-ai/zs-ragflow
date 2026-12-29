@@ -215,6 +215,7 @@ func setupFolderTestDB(t *testing.T) *gorm.DB {
 	}
 
 	if err = db.AutoMigrate(
+		&entity.Connector{},
 		&entity.File{},
 		&entity.File2Document{},
 		&entity.Document{},
@@ -812,5 +813,17 @@ func TestManagedFileMutationsProtectDatasetTrees(t *testing.T) {
 	var count int64
 	if err := db.Model(&entity.File{}).Count(&count).Error; err != nil || count != int64(len(entries)) {
 		t.Fatalf("unexpected tree mutation: count %d, err %v", count, err)
+	}
+}
+
+func TestManagedTargetProtectsParent(t *testing.T) {
+	db := setupFolderTestDB(t)
+	for _, row := range []any{&entity.File{ID: "parent", ParentID: "root", Name: "parent", TenantID: "tenant-1", Type: FileTypeFolder}, &entity.File{ID: "target", ParentID: "parent", Name: "target", TenantID: "tenant-1", Type: FileTypeFolder}, &entity.Connector{ID: "c", TenantID: "tenant-1", TargetFolderID: "target", Config: entity.ConnectorConfig{}}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := testFileService().DeleteFiles(fileTestContext(t, "tenant-1", "tenant-1"), []string{"parent"}); err == nil || !strings.Contains(err.Error(), "同步目标") {
+		t.Fatalf("delete: %v", err)
 	}
 }

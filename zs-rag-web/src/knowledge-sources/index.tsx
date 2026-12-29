@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useListDataSource } from "@/pages/user-setting/data-source/hooks";
 import {
   ChevronRight,
@@ -136,6 +136,14 @@ function SourcePage({
   const isFiles = path === filesPath;
   const database = path === databasesPath;
   const external = path === externalPath;
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!external || viewer) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) void client.invalidateQueries({ queryKey: ["data-source"] });
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [client, external, viewer]);
   const { list, categorizedList, isFetching } = useListDataSource(undefined, !viewer);
   const [op, setOp] = useState<Operation>();
   const [message, report] = useState("");

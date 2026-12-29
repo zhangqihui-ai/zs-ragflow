@@ -258,3 +258,41 @@ func TestGetTaskContextKeepsCredentialsEncrypted(t *testing.T) {
 		t.Fatalf("connector config = %#v, want the stored value", taskContext.Connector.Config)
 	}
 }
+
+func TestManagedSourceSchedule(t *testing.T) {
+	db := setupSyncTaskTestDB(t)
+	if err := db.AutoMigrate(&entity.Connector{}, &entity.Connector2Kb{}, &entity.Knowledgebase{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.Connector{ID: "c", TargetFolderID: "folder", TenantID: "tenant", Source: "github", RefreshFreq: 15, Config: entity.ConnectorConfig{}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	d := NewSyncTaskDAO(db)
+	sources := NewConnectorDAO()
+	for range 2 {
+		if _, err := sources.ScheduleConnectorTasks(ctx, db, "c"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, err := d.ListScheduledTasks(ctx, 10, nil)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks %v: %v", tasks, err)
+	}
+	id := tasks[0].ID
+	if ok, err := d.ClaimTask(ctx, id, time.Now()); !ok || err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	task, err := d.GetTaskContext(ctx, id)
+	if err != nil || task.Connector.TargetFolderID != "folder" {
+		t.Fatalf("context: %v", err)
+	}
+	next, err := d.CompleteSyncTask(ctx, task, time.Now(), 1, 1, 0, "", "")
+	if err != nil || next == "" {
+		t.Fatalf("reschedule: %v", err)
+	}
+	_, count, err := sources.ListLogsByTaskIDs(ctx, db, []string{id, next}, "", 0, 10, "")
+	if err != nil || count != 2 {
+		t.Fatalf("logs %d: %v", count, err)
+	}
+}

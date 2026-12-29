@@ -471,3 +471,102 @@ func TestSyncDocumentParseContextUsesConnectorIdentity(t *testing.T) {
 		t.Fatalf("parse context tenant id = %q, want connector-tenant", got)
 	}
 }
+
+func TestManagedSourceLifecycle(t *testing.T) {
+	s, db, store, in := setupSyncDocumentTest(t, false)
+	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {
+		t.Fatal(err)
+	}
+	c := &in.TaskContext.Connector
+	c.ID = "connector-1"
+	c.Config = entity.ConnectorConfig{}
+	in.SourceType = service.SourceType("github", c.ID)
+	c.Source = "github"
+	c.TargetFolderID = "folder"
+	in.TaskContext.Knowledgebase = entity.Knowledgebase{}
+	in.TaskContext.Task = entity.SyncLogs{ID: "running", ConnectorID: c.ID, Status: dao.SyncStatusRunning}
+	for _, row := range []any{c, &in.TaskContext.Task, &entity.File{ID: "folder", Name: "folder", ParentID: "folder", CreatedBy: c.UserID, UserID: c.UserID, TenantID: c.TenantID, Type: "folder"}, &entity.File{ID: "manual", Name: "source.txt", ParentID: "folder", TenantID: c.TenantID, Type: "txt"}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	got, err := s.Upsert(ctx, in)
+	if err != nil || got.Action != service.DocumentActionAdded {
+		t.Fatalf("first sync %v: %v", got, err)
+	}
+	var f entity.File
+	if err := db.First(&f, "id = ?", in.DocumentID).Error; err != nil || f.Name == "source.txt" || f.Location == nil {
+		t.Fatalf("file %v: %v", f, err)
+	}
+	blob, err := store.Get(ctx, "folder", *f.Location)
+	if err != nil || string(blob) != "new content" {
+		t.Fatalf("blob %q: %v", blob, err)
+	}
+	insertTestKB(t, "other", c.TenantID, 0, 0, 0)
+	for _, id := range []string{"kb-sync", "other"} {
+		if err := db.Create(&entity.Connector2Kb{ID: id, KbID: id, ConnectorID: c.ID, AutoParse: "0"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{service.DocumentActionAdded, service.DocumentActionSkipped} {
+		got, err := s.Upsert(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Targets) != 2 || got.Targets[0].ID == got.Targets[1].ID || got.Targets[0].Action != want || got.Targets[1].Action != want {
+			t.Fatalf("target log: %+v", got.Targets)
+		}
+	}
+	var n int64
+	if err := db.Model(&entity.File2Document{}).Where("file_id = ?", f.ID).Count(&n).Error; err != nil || n != 2 {
+		t.Fatalf("want two links, got %d: %v", n, err)
+	}
+	in.SourceDocument.Blob = []byte("changed")
+	if got, err = s.Upsert(ctx, in); err != nil || got.Action != service.DocumentActionUpdated {
+		t.Fatalf("update %v: %v", got, err)
+	}
+	if err := db.Model(&in.TaskContext.Task).Update("status", dao.SyncStatusCancel).Error; err != nil {
+		t.Fatal(err)
+	}
+	in.DocumentID = "late"
+	if _, err = s.Upsert(ctx, in); err == nil {
+		t.Fatal("late write accepted")
+	}
+	if err := db.Model(&entity.File{}).Where("connector_id = ?", c.ID).Count(&n).Error; err != nil || n != 1 {
+		t.Fatalf("file count %d: %v", n, err)
+	}
+}
+
+func TestManagedPruneOnlyOwnFiles(t *testing.T) {
+	s, db, _, in := setupSyncDocumentTest(t, false)
+	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {
+		t.Fatal(err)
+	}
+	c := &in.TaskContext.Connector
+	c.ID = "source"
+	c.TargetFolderID = "folder"
+	c.Source = "github"
+	c.Config = entity.ConnectorConfig{}
+	in.TaskContext.Task = entity.SyncLogs{ID: "prune", ConnectorID: c.ID, TaskType: "prune", Status: dao.SyncStatusRunning}
+	if err := db.Create(&in.TaskContext.Task).Error; err != nil {
+		t.Fatal(err)
+	}
+	for id, owner := range map[string]string{"manual": "", "another": "other", "keep": "source", "stale": "source", "shared": "source"} {
+		if err := db.Create(&entity.File{ID: id, ParentID: "folder", TenantID: c.TenantID, CreatedBy: c.UserID, Name: id + ".txt", Type: "txt", ConnectorID: owner}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	fileID, docID := "shared", "manualDoc"
+	if err := db.Create(&entity.File2Document{ID: "link", FileID: &fileID, DocumentID: &docID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := service.NewSyncPruneService(s, nil).DeleteStale(t.Context(), in.TaskContext, map[string]struct{}{"keep": {}})
+	if err != nil || n != 1 {
+		t.Fatalf("prune removed %d: %v", n, err)
+	}
+	var count int64
+	if err := db.Model(&entity.File{}).Where("id <> ?", "stale").Count(&count).Error; err != nil || count != 4 {
+		t.Fatalf("remaining %d: %v", count, err)
+	}
+}

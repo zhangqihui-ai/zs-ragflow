@@ -402,3 +402,203 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.ks-connections {
+  align-content: start;
+}
+.ks-provider {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 385px), 1fr));
+}
+.ks-provider h3,
+.ks-card-title,
+.ks-card-actions,
+.ks-metrics,
+.ks-steps,
+.ks-settings label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ks-provider h3 {
+  grid-column: 1/-1;
+  font-weight: 600;
+  margin: 6px 0;
+}
+.ks-provider h3 :is(svg, img) {
+  width: 21px;
+  height: 21px;
+}
+.ks-connection {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 16px;
+  border-radius: 12px;
+  display: grid;
+  gap: 16px;
+}
+.ks-card-title {
+  justify-content: space-between;
+}
+.ks-card-title span {
+  font-size: 12px;
+  padding: 3px 9px;
+  background: var(--ks-hover);
+  border-radius: 10px;
+  color: var(--muted);
+}
+.ks-card-title [data-status="1"],
+.ks-metrics a {
+  color: var(--nav-active-text);
+}
+.ks-card-title [data-status="4"],
+.ks-connection [role="alert"],
+.ks-editor [role="alert"] {
+  color: var(--text-destructive, var(--ink));
+}
+.ks-metrics {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 8px 20px;
+}
+.ks-metrics a {
+  display: inline;
+}
+.ks-card-actions {
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.ks-card-actions button,
+.ks-steps button,
+.ks-editor-actions button {
+  padding: 6px 9px;
+  cursor: pointer;
+  font-size: 13px;
+  border-radius: 7px;
+}
+.ks-card-actions button:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.ks-log {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ks-log summary {
+  flex-wrap: wrap;
+}
+.ks-log p {
+  margin: 8px 0;
+}
+.ks-editor[role="dialog"] {
+  width: min(94vw, 660px);
+  max-width: none;
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 22px;
+  gap: 16px;
+  border-radius: 14px;
+}
+.ks-edit-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px 10px 3px 3px;
+}
+.ks-edit-scroll fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.ks-edit-scroll fieldset[hidden],
+.ks-edit-scroll form > .hidden {
+  display: none;
+}
+.ks-edit-scroll form > div:not(.hidden) {
+  margin: 0 0 15px;
+  min-width: 0;
+}
+.ks-edit-scroll form :is(input, textarea) {
+  max-width: 100%;
+}
+.ks-edit-scroll form textarea {
+  min-height: 76px;
+}
+.ks-steps {
+  border-bottom: 1px solid var(--border);
+  gap: 6px;
+  color: var(--muted);
+}
+.ks-steps button {
+  padding: 8px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.ks-steps [aria-current] {
+  color: var(--nav-active-text);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.ks-editor .ks {
+  background: transparent;
+  padding: 0;
+  gap: 12px;
+}
+.ks-settings .ks-options {
+  border: 1px solid var(--border);
+  padding: 8px;
+  border-radius: 8px;
+  max-height: 150px;
+  overflow: auto;
+  color: var(--muted);
+}
+.ks-settings .ks-options button,
+.ks-settings .ks-chosen button {
+  border-radius: 6px;
+  padding: 5px;
+}
+.ks-settings :is(p, small) {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ks-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+.ks-settings input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.ks-editor .ks-editor-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  flex-direction: row;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.ks-editor-actions button {
+  border: 1px solid var(--border);
+}
+.ks-editor-actions button:first-child {
+  margin-right: auto;
+}
+.ks-editor [role="alert"] {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  max-height: 12dvh;
+}
+.ks-settings input:not([type="checkbox"]) {
+  padding-inline: 10px;
+}
+.ks-settings p {
+  color: var(--muted);
+  font-size: 13px;
+}

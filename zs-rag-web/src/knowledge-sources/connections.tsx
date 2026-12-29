@@ -1,3 +1,5 @@
+import { SourceEditor } from "./source-editor";
+import { ExternalCard } from "./source-card";
 import { useState, type MouseEvent } from "react";
 import { Plus } from "lucide-react";
 import { AddedSourceCard } from "@/pages/user-setting/data-source/component/added-source-card";
@@ -17,6 +19,10 @@ const External = [
 
 export function AddConnection({ database }: { database: boolean }) {
   const [visible, setVisible] = useState(false);
+  const [source, setSource] = useState("");
+  function finish() {
+    setSource("");
+  }
   const { dataSourceInfo } = useDataSourceInfo();
   const {
     addSource,
@@ -36,6 +42,10 @@ export function AddConnection({ database }: { database: boolean }) {
   function choose(e: MouseEvent<HTMLButtonElement>) {
     const id = e.currentTarget.value;
     close();
+    if (!database) {
+      setSource(id);
+      return;
+    }
     showAddingModal({ id, ...dataSourceInfo[id] });
   }
   const categories = database ? [{ title: "数据库类型", keys: Databases }] : External;
@@ -60,6 +70,9 @@ export function AddConnection({ database }: { database: boolean }) {
           ))}
         </Dialog>
       )}
+      {source && (
+        <SourceEditor source={source} title={dataSourceInfo[source].name} close={finish} />
+      )}
       {addingModalVisible && addSource && (
         <AddDataSourceModal
           visible
@@ -77,7 +90,22 @@ export function Connections({ groups }: { groups: ConnectorGroup[] }) {
   return (
     <div className="ks-connections">
       {groups.length ? (
-        groups.map((group) => <AddedSourceCard key={group.id} {...group} />)
+        groups.map((group) =>
+          External.some((cat) => cat.keys.includes(group.id)) ? (
+            <section key={group.id} className="ks-provider">
+              <h3>
+                {group.icon}
+                {group.name}
+                <small>{group.list.length}</small>
+              </h3>
+              {group.list.map((entry) => (
+                <ExternalCard key={entry.id} title={group.name} entry={entry} />
+              ))}
+            </section>
+          ) : (
+            <AddedSourceCard key={group.id} {...group} />
+          ),
+        )
       ) : (
         <p className="ks-empty">暂无已配置的连接</p>
       )}

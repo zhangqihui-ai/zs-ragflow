@@ -26,6 +26,9 @@ import (
 
 // Connector connector model
 type Connector struct {
+	ResetAt        int64  `gorm:"column:reset_at;default:0" json:"-"`
+	TargetFolderID string `gorm:"column:target_folder_id;size:32;default:'';index" json:"target_folder_id"`
+
 	ID            string          `gorm:"column:id;primaryKey;size:32" json:"id"`
 	UserID        string          `gorm:"column:user_id;size:32;not null;default:'';index" json:"user_id"`
 	TenantID      string          `gorm:"column:tenant_id;size:32;not null;index" json:"tenant_id"`
@@ -83,39 +86,41 @@ func (c *ConnectorConfig) GormDataType() string {
 // MarshalJSON formats connector timestamps to match the Python API contract.
 func (c Connector) MarshalJSON() ([]byte, error) {
 	type connectorJSON struct {
-		ID            string  `json:"id"`
-		TenantID      string  `json:"tenant_id"`
-		Name          string  `json:"name"`
-		Source        string  `json:"source"`
-		InputType     string  `json:"input_type"`
-		Config        JSONMap `json:"config"`
-		RefreshFreq   int64   `json:"refresh_freq"`
-		PruneFreq     int64   `json:"prune_freq"`
-		TimeoutSecs   int64   `json:"timeout_secs"`
-		IndexingStart *string `json:"indexing_start"`
-		Status        string  `json:"status"`
-		CreateTime    *int64  `json:"create_time,omitempty"`
-		CreateDate    *string `json:"create_date,omitempty"`
-		UpdateTime    *int64  `json:"update_time,omitempty"`
-		UpdateDate    *string `json:"update_date,omitempty"`
+		TargetFolderID string  `json:"target_folder_id,omitempty"`
+		ID             string  `json:"id"`
+		TenantID       string  `json:"tenant_id"`
+		Name           string  `json:"name"`
+		Source         string  `json:"source"`
+		InputType      string  `json:"input_type"`
+		Config         JSONMap `json:"config"`
+		RefreshFreq    int64   `json:"refresh_freq"`
+		PruneFreq      int64   `json:"prune_freq"`
+		TimeoutSecs    int64   `json:"timeout_secs"`
+		IndexingStart  *string `json:"indexing_start"`
+		Status         string  `json:"status"`
+		CreateTime     *int64  `json:"create_time,omitempty"`
+		CreateDate     *string `json:"create_date,omitempty"`
+		UpdateTime     *int64  `json:"update_time,omitempty"`
+		UpdateDate     *string `json:"update_date,omitempty"`
 	}
 
 	return json.Marshal(connectorJSON{
-		ID:            c.ID,
-		TenantID:      c.TenantID,
-		Name:          c.Name,
-		Source:        c.Source,
-		InputType:     c.InputType,
-		Config:        JSONMap(c.Config),
-		RefreshFreq:   c.RefreshFreq,
-		PruneFreq:     c.PruneFreq,
-		TimeoutSecs:   c.TimeoutSecs,
-		IndexingStart: formatConnectorTime(c.IndexingStart),
-		Status:        c.Status,
-		CreateTime:    c.CreateTime,
-		CreateDate:    formatConnectorTime(c.CreateDate),
-		UpdateTime:    c.UpdateTime,
-		UpdateDate:    formatConnectorTime(c.UpdateDate),
+		TargetFolderID: c.TargetFolderID,
+		ID:             c.ID,
+		TenantID:       c.TenantID,
+		Name:           c.Name,
+		Source:         c.Source,
+		InputType:      c.InputType,
+		Config:         JSONMap(c.Config),
+		RefreshFreq:    c.RefreshFreq,
+		PruneFreq:      c.PruneFreq,
+		TimeoutSecs:    c.TimeoutSecs,
+		IndexingStart:  formatConnectorTime(c.IndexingStart),
+		Status:         c.Status,
+		CreateTime:     c.CreateTime,
+		CreateDate:     formatConnectorTime(c.CreateDate),
+		UpdateTime:     c.UpdateTime,
+		UpdateDate:     formatConnectorTime(c.UpdateDate),
 	})
 }
 
@@ -175,17 +180,25 @@ func (SyncLogs) TableName() string {
 	return "sync_logs"
 }
 
+// SyncLogTarget records what happened to the link in each destination dataset.
+type SyncLogTarget struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Action string `json:"action"`
+}
+
 // SyncLogItem describes one synced document or table recorded in sync_logs.sync_detail.
 type SyncLogItem struct {
-	Name        string `json:"name"`
-	Table       string `json:"table,omitempty"`
-	Database    string `json:"database,omitempty"`
-	Action      string `json:"action"`
-	RowCount    int    `json:"row_count,omitempty"`
-	ColumnCount int    `json:"column_count,omitempty"`
-	Columns     string `json:"columns,omitempty"`
-	Part        int    `json:"part,omitempty"`
-	SizeBytes   int64  `json:"size_bytes,omitempty"`
+	Targets     []SyncLogTarget `json:"targets,omitempty"`
+	Name        string          `json:"name"`
+	Table       string          `json:"table,omitempty"`
+	Database    string          `json:"database,omitempty"`
+	Action      string          `json:"action"`
+	RowCount    int             `json:"row_count,omitempty"`
+	ColumnCount int             `json:"column_count,omitempty"`
+	Columns     string          `json:"columns,omitempty"`
+	Part        int             `json:"part,omitempty"`
+	SizeBytes   int64           `json:"size_bytes,omitempty"`
 }
 
 // SyncLogDetail is the structured detail stored in sync_logs.sync_detail.

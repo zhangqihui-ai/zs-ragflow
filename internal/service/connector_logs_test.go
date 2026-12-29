@@ -183,7 +183,7 @@ func TestListLogsStatusPriority(t *testing.T) {
 	svc := NewConnectorService()
 	ctx := serviceTestContext(t, "user-1", "user-1")
 
-	byConnector, total, code, err := svc.ListLog(ctx, "conn-1", 1, 100)
+	byConnector, total, code, err := svc.ListLog(ctx, "conn-1", 1, 100, "")
 	if err != nil || code != common.CodeSuccess {
 		t.Fatalf("ListLog: code=%v err=%v", code, err)
 	}

@@ -154,12 +154,13 @@ type ListConnectorsResponse struct {
 
 // CreateConnectorRequest holds the fields used to create a connector.
 type CreateConnectorRequest struct {
-	Name        string         `json:"name"`
-	Source      string         `json:"source"`
-	Config      entity.JSONMap `json:"config"`
-	RefreshFreq *int64         `json:"refresh_freq,omitempty"`
-	PruneFreq   *int64         `json:"prune_freq,omitempty"`
-	TimeoutSecs *int64         `json:"timeout_secs,omitempty"`
+	Targets     *ConnectorTargets `json:"targets,omitempty"`
+	Name        string            `json:"name"`
+	Source      string            `json:"source"`
+	Config      entity.JSONMap    `json:"config"`
+	RefreshFreq *int64            `json:"refresh_freq,omitempty"`
+	PruneFreq   *int64            `json:"prune_freq,omitempty"`
+	TimeoutSecs *int64            `json:"timeout_secs,omitempty"`
 }
 
 // RebuildConnectorRequest rebuild connector request.
@@ -337,15 +338,31 @@ func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConne
 		Status:      connectorStatusUnstarted,
 	}
 
+	var scheduled []string
 	if err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if req.Targets != nil {
+			connector.TargetFolderID = req.Targets.FolderID
+		}
 		if err := s.connectorDAO.Create(ctx, tx, connector); err != nil {
 			return err
 		}
-		return permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindConnector, ID: connector.ID})
+		if err := req.Targets.apply(ctx, tx, connector); err != nil {
+			return err
+		}
+		if err := permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindConnector, ID: connector.ID}); err != nil {
+			return err
+		}
+		if req.Targets != nil {
+			var err error
+			scheduled, err = s.connectorDAO.ScheduleConnectorTasks(ctx, tx, connector.ID)
+			return err
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
 
+	publishSyncerTasks(scheduled)
 	created, err := s.connectorDAO.GetByID(ctx, dao.DB, connector.ID)
 	if err != nil {
 		return nil, err
@@ -410,6 +427,15 @@ func (s *ConnectorService) ListConnectors(ctx context.Context, requestedTenantID
 		return nil, err
 	}
 
+	for _, c := range connectors {
+		c.CanManage = tenantID == userID || c.UserID == userID
+		if !c.CanManage {
+			c.KBIDs = nil
+			c.KBNames = nil
+			c.FolderName = ""
+			c.TargetFolderID = ""
+		}
+	}
 	return &ListConnectorsResponse{
 		Connectors: connectors,
 	}, nil
@@ -1050,12 +1076,14 @@ func (s *ConnectorService) DeleteConnector(ctx context.Context, connectorID stri
 }
 
 type UpdateConnectorRequest struct {
-	PruneFreq   *int64         `json:"prune_freq,omitempty"`
-	RefreshFreq *int64         `json:"refresh_freq,omitempty"`
-	Config      entity.JSONMap `json:"config,omitempty"`
-	TimeoutSecs *int64         `json:"timeout_secs,omitempty"`
-	Reschedule  bool           `json:"reschedule,omitempty"`
-	Status      string         `json:"status,omitempty"`
+	Targets     *ConnectorTargets `json:"targets,omitempty"`
+	Name        *string           `json:"name,omitempty"`
+	PruneFreq   *int64            `json:"prune_freq,omitempty"`
+	RefreshFreq *int64            `json:"refresh_freq,omitempty"`
+	Config      entity.JSONMap    `json:"config,omitempty"`
+	TimeoutSecs *int64            `json:"timeout_secs,omitempty"`
+	Reschedule  bool              `json:"reschedule,omitempty"`
+	Status      string            `json:"status,omitempty"`
 }
 
 func (s *ConnectorService) UpdateConnector(ctx context.Context, connectorID string, req *UpdateConnectorRequest) (*entity.Connector, common.ErrorCode, error) {
@@ -1115,8 +1143,15 @@ func (s *ConnectorService) UpdateConnector(ctx context.Context, connectorID stri
 		}
 	}
 
-	if len(updates) > 0 {
-		if err = s.connectorDAO.UpdateByID(ctx, dao.DB, connectorID, updates); err != nil {
+	if req != nil && req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if err := common.ValidateNameRunes(name, common.NameLimit128); err != nil {
+			return nil, common.CodeDataError, err
+		}
+		updates["name"] = name
+	}
+	if len(updates) > 0 || (req != nil && req.Targets != nil) {
+		if err = s.saveSource(ctx, connector, req.Targets, updates); err != nil {
 			return nil, common.CodeServerError, err
 		}
 	}
@@ -1242,7 +1277,10 @@ func (s *ConnectorService) ResumeFailedSync(ctx context.Context, connectorID str
 	req.KbID = strings.TrimSpace(req.KbID)
 	req.TaskID = strings.TrimSpace(req.TaskID)
 	if req.KbID == "" {
-		return false, common.CodeArgumentError, fmt.Errorf("required argument is missing: kb_id")
+		conn, err := s.connectorDAO.GetByID(ctx, dao.DB, connectorID)
+		if err != nil || conn.TargetFolderID == "" {
+			return false, common.CodeArgumentError, fmt.Errorf("required argument is missing: kb_id")
+		}
 	}
 	if req.TaskID == "" {
 		return false, common.CodeArgumentError, fmt.Errorf("required argument is missing: task_id")
@@ -1274,9 +1312,11 @@ func (s *ConnectorService) ResumeFailedSync(ctx context.Context, connectorID str
 		code, permissionErr := permissionresponse.NormalizeHidden(permission.ErrResourceNotFound)
 		return false, code, permissionErr
 	}
-	if err := permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: req.KbID}, permission.OperationRun); err != nil {
-		code, permissionErr := permissionresponse.NormalizeHidden(err)
-		return false, code, permissionErr
+	if req.KbID != "" {
+		if err := permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: req.KbID}, permission.OperationRun); err != nil {
+			code, permissionErr := permissionresponse.NormalizeHidden(err)
+			return false, code, permissionErr
+		}
 	}
 	// load the checkpoint
 	loader, ok := getSyncCheckpointLoader()
@@ -1369,7 +1409,7 @@ func (s *ConnectorService) deleteConnectorDocumentChunks(ctx context.Context, te
 	}
 }
 
-func (s *ConnectorService) ListLog(ctx context.Context, connectorID string, page, pageSize int) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error) {
+func (s *ConnectorService) ListLog(ctx context.Context, connectorID string, page, pageSize int, status string) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error) {
 	if connectorID == "" {
 		return nil, 0, common.CodeDataError, fmt.Errorf("connector_id is required")
 	}
@@ -1404,7 +1444,7 @@ func (s *ConnectorService) ListLog(ctx context.Context, connectorID string, page
 	}
 	offset := (page - 1) * pageSize
 
-	logs, total, err := s.connectorDAO.ListLogsByTaskIDs(ctx, dao.DB, taskIDs, "", offset, pageSize)
+	logs, total, err := s.connectorDAO.ListLogsByTaskIDs(ctx, dao.DB, taskIDs, "", offset, pageSize, status)
 	if err != nil {
 		return nil, 0, common.CodeServerError, fmt.Errorf("failed to fetch connector logs: %w", err)
 	}
@@ -1472,7 +1512,7 @@ func (s *ConnectorService) ListLogs(ctx context.Context, datasetID string, page,
 		offset = (page - 1) * limit
 	}
 
-	logs, total, err := s.connectorDAO.ListLogsByTaskIDs(ctx, dao.DB, taskIDs, datasetID, offset, limit)
+	logs, total, err := s.connectorDAO.ListLogsByTaskIDs(ctx, dao.DB, taskIDs, datasetID, offset, limit, "")
 	if err != nil {
 		return nil, 0, common.CodeServerError, fmt.Errorf("failed to fetch sync logs: %w", err)
 	}

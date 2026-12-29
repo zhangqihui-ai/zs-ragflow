@@ -302,6 +302,9 @@ func (s *FileService) fileInfoToResponse(info *FileInfo) map[string]interface{} 
 		result["location"] = *info.File.Location
 	}
 	result["source_type"] = info.File.SourceType
+	if info.File.ConnectorID != "" {
+		result["source_type"] = "external"
+	}
 
 	if info.File.Type == "folder" {
 		result["has_child_folder"] = info.HasChildFolder
@@ -564,6 +567,15 @@ func (s *FileService) MoveFiles(ctx context.Context, srcFileIDs []string, destFi
 		}
 		if file.ID == file.ParentID {
 			return permission.ErrPermissionDenied
+		}
+		if destFileID != "" && file.ConnectorID != "" && file.ParentID != destFileID {
+			var count int64
+			if err := dao.DB.WithContext(ctx).Model(&entity.Connector{}).Where("id = ? AND target_folder_id = ?", file.ConnectorID, file.ParentID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return errors.New("文件正由外部文档源同步，请先更改同步目标")
+			}
 		}
 		if err := s.checkFileTreeAccess(ctx, file, permission.OperationUpdate); err != nil {
 			return err

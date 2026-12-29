@@ -37,7 +37,7 @@ type connectorServiceIface interface {
 	ListConnectors(ctx context.Context, tenantID string) (*service.ListConnectorsResponse, error)
 	CreateConnector(ctx context.Context, req *service.CreateConnectorRequest) (*entity.Connector, error)
 	GetConnector(ctx context.Context, connectorID string) (*entity.Connector, error)
-	ListLog(ctx context.Context, connectorID string, page, pageSize int) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error)
+	ListLog(ctx context.Context, connectorID string, page, pageSize int, status string) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error)
 	ListLogs(ctx context.Context, datasetID string, page, pageSize int) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error)
 	DeleteConnector(ctx context.Context, connectorID string) (bool, common.ErrorCode, error)
 	RebuildConnector(ctx context.Context, connectorID, kbID string) (bool, common.ErrorCode, error)
@@ -200,7 +200,7 @@ func (h *ConnectorHandler) ListLogs(c *gin.Context) {
 
 	ctx := c.Request.Context()
 
-	logs, total, code, err := h.connectorService.ListLog(ctx, c.Param("connector_id"), page, pageSize)
+	logs, total, code, err := h.connectorService.ListLog(ctx, c.Param("connector_id"), page, pageSize, c.Query("status"))
 	if err != nil {
 		common.RespondError(c, code, err.Error())
 		return

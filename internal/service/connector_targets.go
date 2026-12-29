@@ -1,0 +1,105 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"ragflow/internal/common"
+	"ragflow/internal/dao"
+	"ragflow/internal/entity"
+	"ragflow/internal/permission"
+)
+
+// ConnectorTargets is supplied only on explicit edits from the source manager.
+type ConnectorTargets struct {
+	FolderID string   `json:"folder_id"`
+	KBIDs    []string `json:"kb_ids"`
+}
+
+func (targets *ConnectorTargets) apply(ctx context.Context, tx *gorm.DB, c *entity.Connector) error {
+	if targets == nil {
+		return nil
+	}
+	if targets.FolderID == "" && len(targets.KBIDs) == 0 {
+		return fmt.Errorf("请选择目录或知识库")
+	}
+	switch c.Source {
+	case "feishu_wiki", "confluence", "s3", "github", "gitlab", "outlook", "imap", "rest_api":
+	default:
+		return fmt.Errorf("该连接类型不支持文档目录")
+	}
+	checker := permission.NewDatabaseChecker(tx)
+	if targets.FolderID != "" {
+		var folder entity.File
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND tenant_id = ? AND type = ?", targets.FolderID, c.TenantID, "folder").First(&folder).Error; err != nil {
+			return fmt.Errorf("目标目录不可用")
+		}
+		if folder.SourceType == "knowledgebase" || strings.EqualFold(folder.Name, "skills") || strings.EqualFold(folder.Name, ".knowledgebase") {
+			return permission.ErrPermissionDenied
+		}
+		if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindFolder, ID: folder.ID}, permission.OperationCreate); err != nil {
+			return err
+		}
+	}
+	var links []entity.Connector2Kb
+	if err := tx.Where("connector_id = ?", c.ID).Find(&links).Error; err != nil {
+		return err
+	}
+	existing := map[string]bool{}
+	for _, link := range links {
+		existing[link.KbID] = true
+	}
+	wanted := map[string]bool{}
+	for _, id := range targets.KBIDs {
+		if id == "" {
+			return fmt.Errorf("知识库 ID 不能为空")
+		}
+		wanted[id] = true
+	}
+	for id := range existing {
+		if !wanted[id] {
+			wanted[id] = false
+		}
+	}
+	for id, keep := range wanted {
+		var kb entity.Knowledgebase
+		if err := tx.Where("id = ? AND tenant_id = ?", id, c.TenantID).First(&kb).Error; err != nil {
+			return fmt.Errorf("目标知识库不可用")
+		}
+		if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: id}, permission.OperationUpdate); err != nil {
+			return err
+		}
+		if keep == existing[id] {
+			continue
+		}
+		if keep {
+			if err := tx.Create(&entity.Connector2Kb{ID: common.GenerateToken(), ConnectorID: c.ID, KbID: id, AutoParse: "1"}).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Where("connector_id = ? AND kb_id = ?", c.ID, id).Delete(&entity.Connector2Kb{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *ConnectorService) saveSource(ctx context.Context, c *entity.Connector, targets *ConnectorTargets, updates map[string]any) error {
+	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if targets != nil {
+			if err := s.connectorDAO.CancelRunningOrScheduledLogs(ctx, tx, c.ID); err != nil {
+				return err
+			}
+			if err := targets.apply(ctx, tx, c); err != nil {
+				return err
+			}
+			updates["reset_at"] = time.Now().UnixMilli()
+			updates["target_folder_id"] = targets.FolderID
+			updates["status"] = string(entity.TaskStatusCancel)
+		}
+		return s.connectorDAO.UpdateByID(ctx, tx, c.ID, updates)
+	})
+}

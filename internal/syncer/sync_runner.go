@@ -403,14 +403,20 @@ func (r *SyncRunner) processDocumentWithRetry(ctx context.Context, taskContext d
 
 // processDocument resolves IDs, skips unchanged fingerprints, fetches blobs, and upserts.
 func (r *SyncRunner) processDocument(ctx context.Context, taskContext dao.SyncTaskContext, sourceType string, session syncerconnector.SyncSession, sourceDocument syncerconnector.SourceDocument) (service.DocumentUpsertResult, error) {
-	resolved, err := r.idResolver.Resolve(ctx, taskContext.Knowledgebase.ID, taskContext.Connector.ID, sourceType, sourceDocument.SourceID)
-	if err != nil {
-		return service.DocumentUpsertResult{}, err
-	}
-	if sourceDocument.Fingerprint != "" && resolved.StoredFingerprint == sourceDocument.Fingerprint {
-		return service.DocumentUpsertResult{DocID: resolved.DocID, Action: service.DocumentActionSkipped}, nil
-	}
+	var resolved service.ResolvedDocumentID
+	if taskContext.Connector.TargetFolderID != "" && taskContext.Task.KbID == "" {
+		resolved.DocID = service.Hash128(taskContext.Connector.TargetFolderID + ":" + taskContext.Connector.ID + ":" + sourceDocument.SourceID)
+	} else {
+		var err error
+		resolved, err = r.idResolver.Resolve(ctx, taskContext.Knowledgebase.ID, taskContext.Connector.ID, sourceType, sourceDocument.SourceID)
+		if err != nil {
+			return service.DocumentUpsertResult{}, err
+		}
+		if sourceDocument.Fingerprint != "" && resolved.StoredFingerprint == sourceDocument.Fingerprint {
+			return service.DocumentUpsertResult{DocID: resolved.DocID, Action: service.DocumentActionSkipped}, nil
+		}
 
+	}
 	if len(sourceDocument.Blob) == 0 && sourceDocument.FetchRef != nil {
 		fetcher, ok := session.(syncerconnector.Fetcher)
 		if !ok {

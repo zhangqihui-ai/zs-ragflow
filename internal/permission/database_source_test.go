@@ -1031,7 +1031,7 @@ func TestDatabaseCheckerAuthorizesConnectorsAndSyncTasks(t *testing.T) {
 	invited := entity.TenantMembershipStatusInvited
 	connectors := []entity.Connector{
 		{ID: "personal-connector", TenantID: "team-member", Name: "Personal", Source: "rest", InputType: "poll", Config: entity.ConnectorConfig{}, Status: "5"},
-		{ID: "team-connector", TenantID: "team-tenant", Name: "Team", Source: "rest", InputType: "poll", Config: entity.ConnectorConfig{}, Status: "5"},
+		{ID: "team-connector", UserID: "team-owner", TenantID: "team-tenant", Name: "Team", Source: "rest", InputType: "poll", Config: entity.ConnectorConfig{}, Status: "5"},
 		{ID: "other-connector", TenantID: "other-tenant", Name: "Other", Source: "rest", InputType: "poll", Config: entity.ConnectorConfig{}, Status: "5"},
 	}
 	for i := range connectors {
@@ -1079,6 +1079,11 @@ func TestDatabaseCheckerAuthorizesConnectorsAndSyncTasks(t *testing.T) {
 	checker := newCommunityDatabaseChecker(db)
 	member := permissionTestIdentity{UserID: "team-member"}
 	teamConnector := ResourceRef{Kind: ResourceKindConnector, ID: "team-connector"}
+	for _, op := range []Operation{OperationRead, OperationUpdate, OperationDelete} {
+		if err := checker.CheckResource(WithIdentity(t.Context(), "team-owner", "team-tenant"), teamConnector, op); err != nil {
+			t.Fatalf("creator %v: %v", op, err)
+		}
+	}
 	for _, operation := range []Operation{OperationRun, OperationUse} {
 		if err := checker.CheckResource(WithIdentity(context.Background(), member.UserID, member.TenantID), teamConnector, operation); err != nil {
 			t.Errorf("team member CheckResource(connector %s) error = %v, want nil", operation, err)

@@ -45,10 +45,20 @@ func NewConnectorDAO() *ConnectorDAO {
 
 // ConnectorListItem connector list item (subset of fields)
 type ConnectorListItem struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Source string `json:"source"`
-	Status string `json:"status"`
+	UserID         string            `json:"-"`
+	CanManage      bool              `gorm:"-" json:"can_manage"`
+	KBNames        map[string]string `gorm:"-" json:"kb_names,omitempty"`
+	ManagedCount   int64             `json:"managed_count"`
+	NextSyncAt     int64             `gorm:"-" json:"next_sync_at,omitempty"`
+	ScheduledAt    int64             `json:"-"`
+	FolderName     string            `json:"folder_name"`
+	RefreshFreq    int64             `json:"refresh_freq"`
+	TargetFolderID string            `json:"target_folder_id"`
+	KBIDs          []string          `gorm:"-" json:"kb_ids"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Source         string            `json:"source"`
+	Status         string            `json:"status"`
 }
 
 // ConnectorDatasetListItem represents a connector linked to a dataset.
@@ -64,7 +74,10 @@ type ConnectorDatasetListItem struct {
 func (dao *ConnectorDAO) ListByTenantID(ctx context.Context, db *gorm.DB, tenantID string) ([]*ConnectorListItem, error) {
 	connectors := make([]*ConnectorListItem, 0)
 	err := db.WithContext(ctx).Model(&entity.Connector{}).
-		Select("id", "name", "source", "status").
+		Select(`connector.id, connector.user_id, connector.name, connector.source, connector.status, connector.refresh_freq, connector.target_folder_id,
+ (SELECT CASE WHEN f.id=f.parent_id THEN '全部文件' ELSE f.name END FROM file f WHERE f.id=connector.target_folder_id AND f.tenant_id=connector.tenant_id) AS folder_name,
+ (SELECT MIN(l.update_time) FROM sync_logs l WHERE l.connector_id=connector.id AND l.task_type='sync' AND l.status='5') AS scheduled_at,
+ (SELECT COUNT(*) FROM file f WHERE f.connector_id=connector.id AND f.tenant_id=connector.tenant_id AND f.parent_id=connector.target_folder_id) AS managed_count`).
 		Where("tenant_id = ?", tenantID).
 		Find(&connectors).Error
 
@@ -72,6 +85,59 @@ func (dao *ConnectorDAO) ListByTenantID(ctx context.Context, db *gorm.DB, tenant
 		return nil, err
 	}
 
+	var sources []string
+	bySource := map[string]*ConnectorListItem{}
+	for _, c := range connectors {
+		if c.TargetFolderID == "" {
+			key := c.Source + "/" + c.ID
+			sources = append(sources, key)
+			bySource[key] = c
+		}
+	}
+	if len(sources) > 0 {
+		var totals []struct {
+			SourceType string
+			Total      int64
+		}
+		if err := db.WithContext(ctx).Model(&entity.Document{}).
+			Select("document.source_type, COUNT(*) AS total").
+			Joins("JOIN knowledgebase ON knowledgebase.id=document.kb_id").
+			Where("knowledgebase.tenant_id = ? AND document.source_type IN ?", tenantID, sources).
+			Group("document.source_type").Scan(&totals).Error; err != nil {
+			return nil, err
+		}
+		for _, total := range totals {
+			if c := bySource[total.SourceType]; c != nil {
+				c.ManagedCount = total.Total
+			}
+		}
+	}
+	if len(connectors) > 0 {
+		var links []struct {
+			ConnectorID string
+			KbID        string
+			Name        string
+		}
+		if err := db.WithContext(ctx).Model(&entity.Connector2Kb{}).Select("connector2kb.connector_id, connector2kb.kb_id, knowledgebase.name").Joins("LEFT JOIN knowledgebase ON knowledgebase.id=connector2kb.kb_id AND knowledgebase.tenant_id=?", tenantID).Joins("JOIN connector ON connector.id = connector2kb.connector_id").Where("connector.tenant_id = ?", tenantID).Find(&links).Error; err != nil {
+			return nil, err
+		}
+		names := map[string]map[string]string{}
+		ids := map[string][]string{}
+		for _, link := range links {
+			if names[link.ConnectorID] == nil {
+				names[link.ConnectorID] = map[string]string{}
+			}
+			names[link.ConnectorID][link.KbID] = link.Name
+			ids[link.ConnectorID] = append(ids[link.ConnectorID], link.KbID)
+		}
+		for _, c := range connectors {
+			c.KBNames = names[c.ID]
+			c.KBIDs = ids[c.ID]
+			if c.ScheduledAt > 0 && c.Status == SyncStatusSchedule {
+				c.NextSyncAt = c.ScheduledAt + c.RefreshFreq*60000
+			}
+		}
+	}
 	return connectors, nil
 }
 
@@ -166,6 +232,9 @@ func (dao *ConnectorDAO) LinkDatasetConnectorsTx(ctx context.Context, tx *gorm.D
 			return nil, err
 		}
 
+		if fullConnector.TargetFolderID != "" {
+			continue
+		}
 		taskID, err := scheduleConnectorTask(ctx, tx, connector.ID, kbID, connectorTaskTypeSync, true)
 		if err != nil {
 			return nil, err
@@ -221,7 +290,12 @@ func (dao *ConnectorDAO) UpdateByID(ctx context.Context, db *gorm.DB, id string,
 
 // DeleteByID delete connector by ID
 func (dao *ConnectorDAO) DeleteByID(ctx context.Context, db *gorm.DB, id string) error {
-	return db.WithContext(ctx).Where("id = ?", id).Delete(&entity.Connector{}).Error
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("connector_id = ?", id).Delete(&entity.Connector2Kb{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", id).Delete(&entity.Connector{}).Error
+	})
 }
 
 // CancelRunningOrScheduledLogs marks active sync logs as canceled for a connector.
@@ -236,7 +310,7 @@ func (dao *ConnectorDAO) ScheduleConnectorTasks(ctx context.Context, db *gorm.DB
 	taskIDs := []string{}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var connector entity.Connector
-		if err := tx.WithContext(ctx).Where("id = ?", connectorID).First(&connector).Error; err != nil {
+		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", connectorID).First(&connector).Error; err != nil {
 			return err
 		}
 
@@ -245,6 +319,9 @@ func (dao *ConnectorDAO) ScheduleConnectorTasks(ctx context.Context, db *gorm.DB
 			return err
 		}
 
+		if connector.TargetFolderID != "" {
+			mappings = []entity.Connector2Kb{{}}
+		}
 		for _, mapping := range mappings {
 			taskID, err := scheduleConnectorTask(ctx, tx, connectorID, mapping.KbID, connectorTaskTypeSync, false)
 			if err != nil {
@@ -395,6 +472,20 @@ func (dao *ConnectorDAO) ResumeFailedSyncTask(ctx context.Context, db *gorm.DB, 
 			return err
 		}
 
+		var current entity.Connector
+		if err := tx.Select("reset_at", "target_folder_id").First(&current, "id = ?", connectorID).Error; err != nil {
+			return err
+		}
+		if current.ResetAt > 0 && (task.CreateTime == nil || *task.CreateTime < current.ResetAt) {
+			return fmt.Errorf("配置已变更，请重新同步")
+		}
+		var active int64
+		if err := tx.Model(&entity.SyncLogs{}).Where("connector_id = ? AND kb_id = ? AND task_type = ? AND status IN ?", connectorID, kbID, connectorTaskTypeSync, []string{SyncStatusSchedule, SyncStatusRunning}).Count(&active).Error; err != nil {
+			return err
+		}
+		if active > 0 {
+			return fmt.Errorf("已有待执行或运行中的任务")
+		}
 		now := time.Now().Local()
 		if err := tx.WithContext(ctx).Model(&entity.SyncLogs{}).
 			Where("id = ? AND status = ?", taskID, string(entity.TaskStatusFail)).
@@ -464,7 +555,15 @@ func scheduleConnectorTask(ctx context.Context, tx *gorm.DB, connectorID, kbID, 
 	var totalDocsIndexed int64
 	if taskType == connectorTaskTypeSync {
 		var latest entity.SyncLogs
-		err := tx.WithContext(ctx).Where("connector_id = ? AND kb_id = ? AND task_type = ? AND status = ?", connectorID, kbID, taskType, string(entity.TaskStatusDone)).
+		history := tx.WithContext(ctx)
+		var c entity.Connector
+		if err := tx.Select("reset_at").Where("id = ?", connectorID).First(&c).Error; err != nil {
+			return "", err
+		}
+		if c.ResetAt > 0 {
+			history = history.Where("create_time >= ?", c.ResetAt)
+		}
+		err := history.Where("connector_id = ? AND kb_id = ? AND task_type = ? AND status = ?", connectorID, kbID, taskType, string(entity.TaskStatusDone)).
 			Order("update_time DESC").
 			First(&latest).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -528,20 +627,24 @@ func syncLogsStatusPriorityOrder() string {
 }
 
 // ListLogsByTaskIDs returns logs only for authorized sync task IDs.
-func (dao *ConnectorDAO) ListLogsByTaskIDs(ctx context.Context, db *gorm.DB, taskIDs []string, datasetID string, offset, limit int) ([]*entity.ConnectorSyncLog, int64, error) {
+func (dao *ConnectorDAO) ListLogsByTaskIDs(ctx context.Context, db *gorm.DB, taskIDs []string, datasetID string, offset, limit int, status string) ([]*entity.ConnectorSyncLog, int64, error) {
 	if len(taskIDs) == 0 {
 		return []*entity.ConnectorSyncLog{}, 0, nil
 	}
-	return dao.listLogs(ctx, db, taskIDs, datasetID, offset, limit)
+	return dao.listLogs(ctx, db, taskIDs, datasetID, offset, limit, status)
 }
 
-func (dao *ConnectorDAO) listLogs(ctx context.Context, db *gorm.DB, taskIDs []string, datasetID string, offset, limit int) ([]*entity.ConnectorSyncLog, int64, error) {
+func (dao *ConnectorDAO) listLogs(ctx context.Context, db *gorm.DB, taskIDs []string, datasetID string, offset, limit int, status string) ([]*entity.ConnectorSyncLog, int64, error) {
 	baseQuery := db.WithContext(ctx).Model(&entity.SyncLogs{}).
 		Joins("JOIN connector ON sync_logs.connector_id = connector.id").
-		Joins("JOIN connector2kb ON sync_logs.connector_id = connector2kb.connector_id AND sync_logs.kb_id = connector2kb.kb_id").
-		Joins("JOIN knowledgebase ON sync_logs.kb_id = knowledgebase.id").
+		Joins("LEFT JOIN connector2kb ON sync_logs.connector_id = connector2kb.connector_id AND sync_logs.kb_id = connector2kb.kb_id").
+		Joins("LEFT JOIN knowledgebase ON sync_logs.kb_id = knowledgebase.id").
+		Where("((sync_logs.kb_id = '' AND connector.target_folder_id <> '') OR (connector2kb.id IS NOT NULL AND knowledgebase.id IS NOT NULL))").
 		Where("sync_logs.id IN ?", taskIDs)
 
+	if status != "" {
+		baseQuery = baseQuery.Where("sync_logs.status = ?", status)
+	}
 	if datasetID != "" {
 		baseQuery = baseQuery.Where("sync_logs.kb_id = ?", datasetID)
 	}
@@ -568,7 +671,7 @@ func (dao *ConnectorDAO) listLogs(ctx context.Context, db *gorm.DB, taskIDs []st
 			"sync_logs.time_started",
 			"connector.refresh_freq AS refresh_freq",
 			"connector.prune_freq AS prune_freq",
-			"knowledgebase.name AS kb_name",
+			"COALESCE(knowledgebase.name, '托管文件') AS kb_name",
 			"sync_logs.status",
 			"sync_logs.update_time",
 		).

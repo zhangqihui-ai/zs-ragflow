@@ -66,7 +66,7 @@ export type Action = keyof typeof Labels;
 export type Operation = { action: Action; rows: Entry[]; queue?: PendingFile[] };
 type Target = Pick<Entry, "id" | "name">;
 
-function Destination({
+export function Destination({
   path,
   setPath,
   rows,
@@ -120,14 +120,16 @@ function Destination({
   );
 }
 
-function Associations({
+export function Associations({
   chosen,
   setChosen,
   replace,
+  sourceTargets,
 }: {
   chosen: Target[];
   setChosen: (rows: Target[]) => void;
   replace: boolean;
+  sourceTargets?: boolean;
 }) {
   const [word, setWord] = useState("");
   const [page, setPage] = useState(1);
@@ -153,9 +155,11 @@ function Associations({
   return (
     <>
       <p>
-        {replace
-          ? "保存后替换当前关联，清空选择将解除全部关联。"
-          : "将为所选文件及目录内的文件追加关联，保留原有关联。"}
+        {sourceTargets
+          ? "仅选目录也可同步。更改目标不会删除之前同步的文件和文档。"
+          : replace
+            ? "保存后替换当前关联，清空选择将解除全部关联。"
+            : "将为所选文件及目录内的文件追加关联，保留原有关联。"}
       </p>
       <input type="search" placeholder="搜索知识库" value={word} onChange={search} />
       <div className="ks-chosen">

@@ -19,6 +19,10 @@ package service
 import (
 	"context"
 	"errors"
+	"ragflow/internal/dao"
+	"ragflow/internal/entity"
+	"ragflow/internal/permission"
+	"ragflow/internal/service/file"
 )
 
 // ErrSyncDocumentDeleterNotConfigured reports a missing production delete service.
@@ -46,6 +50,9 @@ func NewSyncPruneService(deleter SyncDocumentDeleter, store DocumentStore) *Sync
 
 // DeleteStale removes documents missing from the complete source snapshot.
 func (s *SyncPruneService) DeleteStale(ctx context.Context, taskContext SyncTaskContext, retain map[string]struct{}) (int64, error) {
+	if taskContext.Connector.TargetFolderID != "" && taskContext.Task.KbID == "" {
+		return s.pruneFolder(ctx, taskContext, retain)
+	}
 	sourceType := SourceType(taskContext.Connector.Source, taskContext.Connector.ID)
 	existing, err := s.store.ListIDs(ctx, taskContext.Knowledgebase.ID, sourceType)
 	if err != nil {
@@ -80,4 +87,45 @@ func RetainDocumentIDs(kbID, connectorID string, sourceIDs []string) map[string]
 func AddRetainDocumentID(retain map[string]struct{}, kbID, connectorID, sourceID string) {
 	retain[Hash128(connectorID+":"+sourceID)] = struct{}{}
 	retain[Hash128(kbID+":"+connectorID+":"+sourceID)] = struct{}{}
+}
+
+// A manual association makes the file independent of the remote lifecycle.
+func (s *SyncPruneService) pruneFolder(ctx context.Context, task SyncTaskContext, retain map[string]struct{}) (int64, error) {
+	c := task.Connector
+	remover, ok := s.deleter.(file.DocRemover)
+	if !ok {
+		return 0, ErrSyncDocumentDeleterNotConfigured
+	}
+	ctx = permission.WithIdentity(ctx, c.UserID, c.TenantID)
+	db := dao.DB.WithContext(ctx)
+	var ids []string
+	if err := db.Model(&entity.File{}).Where("tenant_id = ? AND connector_id = ? AND parent_id = ? AND type <> ?", c.TenantID, c.ID, c.TargetFolderID, "folder").Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	files := file.NewFileService(remover)
+	var removed int64
+	for _, id := range ids {
+		if _, keep := retain[id]; keep {
+			continue
+		}
+		var foreign int64
+		if err := db.Table("file2document AS link").Joins("LEFT JOIN document AS d ON link.document_id = d.id").Joins("LEFT JOIN connector2kb AS dest ON dest.kb_id = d.kb_id AND dest.connector_id = ?", c.ID).Where("link.file_id = ? AND (dest.id IS NULL OR d.source_type IS NULL OR d.source_type <> ?)", id, SourceType(c.Source, c.ID)).Count(&foreign).Error; err != nil {
+			return removed, err
+		}
+		if foreign > 0 {
+			continue
+		}
+		var active int64
+		if err := db.Model(&entity.SyncLogs{}).Where("id = ? AND connector_id = ? AND status = ?", task.Task.ID, c.ID, dao.SyncStatusRunning).Count(&active).Error; err != nil {
+			return removed, err
+		}
+		if active == 0 {
+			return removed, context.Canceled
+		}
+		if err := files.DeleteFiles(ctx, []string{id}); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }

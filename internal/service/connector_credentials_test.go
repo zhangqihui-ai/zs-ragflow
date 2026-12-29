@@ -36,7 +36,7 @@ func setupConnectorCredentialsServiceDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)
-	if err := db.AutoMigrate(&entity.Connector{}, &entity.SyncLogs{}); err != nil {
+	if err := db.AutoMigrate(&entity.Connector{}, &entity.SyncLogs{}, &entity.Connector2Kb{}); err != nil {
 		t.Fatalf("migrate connector tables: %v", err)
 	}
 	return db
@@ -312,5 +312,53 @@ func TestConnectorServiceTestConnectorRejectsEncryptedCredentialsInput(t *testin
 	var valErr *syncerconnector.ConnectorValidationError
 	if !errors.As(err, &valErr) || valErr.Message != ErrConnectorEncryptedCredentials.Error() {
 		t.Fatalf("error = %v, want *ConnectorValidationError for encrypted input", err)
+	}
+}
+
+func TestManagedConnectorEditAndDelete(t *testing.T) {
+	db := setupConnectorCredentialsServiceDB(t)
+	if err := db.AutoMigrate(&entity.File{}, &entity.Knowledgebase{}, &entity.Document{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := serviceTestContext(t, "tenant-1", "tenant-1")
+	for _, folder := range []entity.File{{ID: "root", ParentID: "root", Type: "folder", TenantID: "tenant-1", CreatedBy: "tenant-1"}, {ID: "foreign", ParentID: "foreign", Type: "folder", TenantID: "other"}} {
+		if err := db.Create(&folder).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewConnectorService()
+	targets := &ConnectorTargets{FolderID: "root"}
+	c, err := svc.CreateConnector(ctx, &CreateConnectorRequest{Name: "source", Source: "rest_api", Config: entity.JSONMap{"url": "https://example.invalid"}, Targets: targets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.UpdateConnector(ctx, c.ID, &UpdateConnectorRequest{Targets: &ConnectorTargets{FolderID: "foreign"}}); err == nil {
+		t.Fatal("accepted foreign folder")
+	}
+	if err := db.Create(&entity.File{ID: "managed", ConnectorID: c.ID, TenantID: "tenant-1", ParentID: "root", Name: "managed.txt", Type: "txt"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	name := "updated"
+	if _, _, err := svc.UpdateConnector(ctx, c.ID, &UpdateConnectorRequest{Name: &name, Targets: targets, Reschedule: true}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := svc.ListConnectors(ctx, "")
+	if err != nil || len(list.Connectors) != 1 {
+		t.Fatalf("list %v %v", list, err)
+	}
+	item := list.Connectors[0]
+	if item.Name != name || item.ManagedCount != 1 || !item.CanManage || item.TargetFolderID != "root" {
+		t.Fatalf("updated %+v", item)
+	}
+	logs, total, _, err := svc.ListLog(ctx, c.ID, 1, 10, dao.SyncStatusSchedule)
+	if err != nil || total != 1 || len(logs) != 1 {
+		t.Fatalf("scheduled logs %v: %v", logs, err)
+	}
+	if ok, _, err := svc.DeleteConnector(ctx, c.ID); err != nil || !ok {
+		t.Fatalf("delete %v", err)
+	}
+	var f entity.File
+	if err := db.First(&f, "id = ?", "managed").Error; err != nil {
+		t.Fatalf("managed file should survive: %v", err)
 	}
 }

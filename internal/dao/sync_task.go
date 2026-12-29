@@ -147,8 +147,9 @@ func (d *SyncTaskDAO) ListScheduledTasks(ctx context.Context, limit int, cursor 
 		Model(&entity.SyncLogs{}).
 		Select("sync_logs.*, connector.refresh_freq AS connector_refresh_freq, connector.prune_freq AS connector_prune_freq, connector.config AS connector_config").
 		Joins("JOIN connector ON sync_logs.connector_id = connector.id").
-		Joins("JOIN connector2kb ON sync_logs.connector_id = connector2kb.connector_id AND sync_logs.kb_id = connector2kb.kb_id").
-		Joins("JOIN knowledgebase ON sync_logs.kb_id = knowledgebase.id").
+		Joins("LEFT JOIN connector2kb ON sync_logs.connector_id = connector2kb.connector_id AND sync_logs.kb_id = connector2kb.kb_id").
+		Joins("LEFT JOIN knowledgebase ON sync_logs.kb_id = knowledgebase.id").
+		Where("((sync_logs.kb_id = '' AND connector.target_folder_id <> '') OR (connector2kb.id IS NOT NULL AND knowledgebase.id IS NOT NULL))").
 		Where("sync_logs.status = ? AND connector.status = ? AND sync_logs.task_type IN ?", SyncStatusSchedule, SyncStatusSchedule, []string{TaskTypeSync, TaskTypePrune})
 	if cursor != nil {
 		query = query.Where("COALESCE(sync_logs.update_time, 0) < ? OR (COALESCE(sync_logs.update_time, 0) = ? AND sync_logs.id < ?)", cursor.UpdateTime, cursor.UpdateTime, cursor.ID)
@@ -178,8 +179,9 @@ func (d *SyncTaskDAO) GetScheduledTask(ctx context.Context, taskID string) (Sche
 		Model(&entity.SyncLogs{}).
 		Select("sync_logs.*, connector.refresh_freq AS connector_refresh_freq, connector.prune_freq AS connector_prune_freq, connector.config AS connector_config").
 		Joins("JOIN connector ON sync_logs.connector_id = connector.id").
-		Joins("JOIN connector2kb ON sync_logs.connector_id = connector2kb.connector_id AND sync_logs.kb_id = connector2kb.kb_id").
-		Joins("JOIN knowledgebase ON sync_logs.kb_id = knowledgebase.id").
+		Joins("LEFT JOIN connector2kb ON sync_logs.connector_id = connector2kb.connector_id AND sync_logs.kb_id = connector2kb.kb_id").
+		Joins("LEFT JOIN knowledgebase ON sync_logs.kb_id = knowledgebase.id").
+		Where("((sync_logs.kb_id = '' AND connector.target_folder_id <> '') OR (connector2kb.id IS NOT NULL AND knowledgebase.id IS NOT NULL))").
 		Where("sync_logs.id = ? AND sync_logs.status = ? AND connector.status = ? AND sync_logs.task_type IN ?", taskID, SyncStatusSchedule, SyncStatusSchedule, []string{TaskTypeSync, TaskTypePrune}).
 		First(&row).Error; err != nil {
 		return ScheduledSyncTask{}, err
@@ -216,7 +218,12 @@ func (d *SyncTaskDAO) ClaimTask(ctx context.Context, taskID string, now time.Tim
 		if tx.Dialector.Name() != "sqlite" {
 			lockQuery = lockQuery.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
-		if err := lockQuery.
+		if task.KbID == "" {
+			var c entity.Connector
+			if err := lockQuery.Where("id = ? AND target_folder_id <> '' AND status <> ?", task.ConnectorID, SyncStatusCancel).First(&c).Error; err != nil {
+				return err
+			}
+		} else if err := lockQuery.
 			Where("connector_id = ? AND kb_id = ?", task.ConnectorID, task.KbID).
 			First(&mapping).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -254,6 +261,9 @@ func (d *SyncTaskDAO) GetTaskContext(ctx context.Context, taskID string) (SyncTa
 	var connector entity.Connector
 	if err := d.db.WithContext(ctx).Where("id = ?", task.ConnectorID).First(&connector).Error; err != nil {
 		return SyncTaskContext{}, err
+	}
+	if task.KbID == "" && connector.TargetFolderID != "" {
+		return SyncTaskContext{Task: task, Connector: connector}, nil
 	}
 	// get relation
 	var connector2Kb entity.Connector2Kb
@@ -294,7 +304,7 @@ func (d *SyncTaskDAO) GetTaskStatus(ctx context.Context, taskID string) (status 
 
 // MarkConnectorRunning marks a connector running.
 func (d *SyncTaskDAO) MarkConnectorRunning(ctx context.Context, connectorID string) error {
-	return d.db.WithContext(ctx).Model(&entity.Connector{}).Where("id = ?", connectorID).Update("status", SyncStatusRunning).Error
+	return d.db.WithContext(ctx).Model(&entity.Connector{}).Where("id = ? AND status <> ?", connectorID, string(entity.TaskStatusCancel)).Update("status", SyncStatusRunning).Error
 }
 
 // RescheduleClaimed puts a claimed task back into schedule state. When
@@ -520,7 +530,12 @@ func createScheduledTask(ctx context.Context, tx *gorm.DB, connectorID, kbID, ta
 	if tx.Dialector.Name() != "sqlite" {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
-	if err := query.
+	if kbID == "" {
+		var connector entity.Connector
+		if err := query.Where("id = ? AND target_folder_id <> ''", connectorID).First(&connector).Error; err != nil {
+			return "", err
+		}
+	} else if err := query.
 		Where("connector_id = ? AND kb_id = ?", connectorID, kbID).
 		First(&lockRow).Error; err != nil {
 		return "", err

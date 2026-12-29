@@ -55,6 +55,9 @@ func (s *DocumentService) Upsert(ctx context.Context, input service.DocumentUpse
 		return service.DocumentUpsertResult{}, fmt.Errorf("document id is empty")
 	}
 
+	if input.TaskContext.Connector.TargetFolderID != "" && input.TaskContext.Task.KbID == "" {
+		return s.upsertManagedSource(ctx, input)
+	}
 	// get base info
 	kb := &input.TaskContext.Knowledgebase
 	tenantID := input.TaskContext.Connector.TenantID

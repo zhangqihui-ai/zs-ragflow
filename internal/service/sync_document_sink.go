@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"ragflow/internal/entity"
 	syncerconnector "ragflow/internal/syncer/connector"
 	"time"
 )
@@ -45,8 +46,9 @@ type DocumentUpsertInput struct {
 
 // DocumentUpsertResult describes one sink write result.
 type DocumentUpsertResult struct {
-	DocID  string
-	Action string
+	Targets []entity.SyncLogTarget
+	DocID   string
+	Action  string
 }
 
 // DocumentSink stores one normalized source document.

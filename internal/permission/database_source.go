@@ -458,7 +458,7 @@ func (s *databaseSource) GetResources(ctx context.Context, refs []ResourceRef) (
 				continue
 			}
 			_, linked := syncTaskMappings[connectorDatasetRef{connectorID: task.ConnectorID, datasetID: task.KbID}]
-			resources = append(resources, syncTaskResource(task, connector, linked))
+			resources = append(resources, syncTaskResource(task, connector, linked || (task.KbID == "" && connector.TargetFolderID != "")))
 		case ResourceKindModelProvider:
 			if provider, ok := modelProvidersByID[ref.ID]; ok {
 				if strings.TrimSpace(provider.UserID) == "" {
@@ -707,7 +707,7 @@ func (s *databaseSource) ListResourceRefs(ctx context.Context, kind ResourceKind
 			return nil, fmt.Errorf("%w: sync tasks require a connector parent scope", ErrInvalidPermission)
 		}
 		if err := s.db.WithContext(ctx).Model(&entity.SyncLogs{}).
-			Where("sync_logs.connector_id = ? AND EXISTS (SELECT 1 FROM connector2kb JOIN knowledgebase ON knowledgebase.id = connector2kb.kb_id WHERE connector2kb.connector_id = sync_logs.connector_id AND connector2kb.kb_id = sync_logs.kb_id)", parent.ID).
+			Where("sync_logs.connector_id = ? AND (sync_logs.kb_id = '' OR EXISTS (SELECT 1 FROM connector2kb JOIN knowledgebase ON knowledgebase.id = connector2kb.kb_id WHERE connector2kb.connector_id = sync_logs.connector_id AND connector2kb.kb_id = sync_logs.kb_id))", parent.ID).
 			Pluck("sync_logs.id", &ids).Error; err != nil {
 			return nil, err
 		}
@@ -1286,6 +1286,8 @@ func connectorResource(connector *entity.Connector) Resource {
 		Ref:               ResourceRef{Kind: ResourceKindConnector, ID: connector.ID},
 		TenantID:          connector.TenantID,
 		OwnerUserID:       connector.TenantID,
+		CreatedBy:         connector.UserID,
+		CreatorOperations: ownerOperations,
 		Visibility:        VisibilityTenant,
 		TenantRequirement: TenantMember,
 		OwnerOperations:   ownerOperations,

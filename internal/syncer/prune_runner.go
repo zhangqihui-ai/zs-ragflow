@@ -78,7 +78,11 @@ func (r *PruneRunner) Run(ctx context.Context, taskContext dao.SyncTaskContext, 
 			return "", nextErr
 		}
 		for _, doc := range batch.Documents {
-			service.AddRetainDocumentID(retain, taskContext.Knowledgebase.ID, taskContext.Connector.ID, doc.SourceID)
+			scope := taskContext.Knowledgebase.ID
+			if scope == "" {
+				scope = taskContext.Connector.TargetFolderID
+			}
+			service.AddRetainDocumentID(retain, scope, taskContext.Connector.ID, doc.SourceID)
 		}
 	}
 

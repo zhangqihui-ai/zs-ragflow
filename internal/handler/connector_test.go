@@ -114,7 +114,7 @@ func (s fakeConnectorService) PollBoxWebOAuthResult(context.Context, *service.Po
 	return &service.PollBoxWebOAuthResultResponse{}, common.CodeSuccess, nil
 }
 
-func (s fakeConnectorService) ListLog(context.Context, string, int, int) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error) {
+func (s fakeConnectorService) ListLog(context.Context, string, int, int, string) ([]*entity.ConnectorSyncLog, int64, common.ErrorCode, error) {
 	if s.err != nil {
 		return nil, 0, s.code, s.err
 	}
