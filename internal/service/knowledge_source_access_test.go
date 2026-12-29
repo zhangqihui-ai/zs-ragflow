@@ -59,4 +59,22 @@ func TestKnowledgeSourceRoleChange(t *testing.T) {
 	if _, err = DatabaseSchema(other, "sql", false); !isAccessDeniedOrHidden(err) {
 		t.Fatalf("cross-workspace catalog: %v", err)
 	}
+
+	// Same-workspace normal/editor collaborator can view and edit workbooks (no longer creator-only).
+	activeStatus := string(entity.StatusValid)
+	editorPwd := "x"
+	if err := db.Create(&entity.User{ID: "editor", Email: "editor@test.local", Nickname: "editor", Password: &editorPwd, Status: &activeStatus}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&entity.UserTenant{ID: "ut-editor", UserID: "editor", TenantID: "team", Role: string(permission.RoleNormal), Status: &activeStatus}).Error; err != nil {
+		t.Fatal(err)
+	}
+	editorCtx := serviceTestContext(t, "editor", "team")
+	editorView, err := loadBook(editorCtx, "book")
+	if err != nil || editorView.ReadOnly {
+		t.Fatalf("editor collaborator should have write access to workspace workbook: view=%+v err=%v", editorView.ReadOnly, err)
+	}
+	if err := permission.NewDatabaseChecker(db).CheckResource(editorCtx, permission.ResourceRef{Kind: permission.ResourceKindFile, ID: "book"}, permission.OperationUpdate); err != nil {
+		t.Fatalf("editor should have OperationUpdate on workspace workbook: %v", err)
+	}
 }

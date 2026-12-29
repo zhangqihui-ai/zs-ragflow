@@ -538,6 +538,63 @@ func TestManagedSourceLifecycle(t *testing.T) {
 	}
 }
 
+func TestManagedSourceSkipsMovedFile(t *testing.T) {
+	s, db, store, in := setupSyncDocumentTest(t, false)
+	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {
+		t.Fatal(err)
+	}
+	c := &in.TaskContext.Connector
+	c.ID = "connector-moved"
+	c.Config = entity.ConnectorConfig{}
+	in.SourceType = service.SourceType("github", c.ID)
+	c.Source = "github"
+	c.TargetFolderID = "folder"
+	in.TaskContext.Knowledgebase = entity.Knowledgebase{}
+	in.TaskContext.Task = entity.SyncLogs{ID: "running", ConnectorID: c.ID, Status: dao.SyncStatusRunning}
+	for _, row := range []any{
+		c,
+		&in.TaskContext.Task,
+		&entity.File{ID: "folder", Name: "folder", ParentID: "folder", CreatedBy: c.UserID, UserID: c.UserID, TenantID: c.TenantID, Type: "folder"},
+		&entity.File{ID: "other-folder", Name: "other", ParentID: "other-folder", CreatedBy: c.UserID, UserID: c.UserID, TenantID: c.TenantID, Type: "folder"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	got, err := s.Upsert(ctx, in)
+	if err != nil || got.Action != service.DocumentActionAdded {
+		t.Fatalf("initial sync %+v: %v", got, err)
+	}
+	var before entity.File
+	if err := db.First(&before, "id = ?", in.DocumentID).Error; err != nil || before.Location == nil {
+		t.Fatalf("load synced file %+v: %v", before, err)
+	}
+	origLoc := *before.Location
+	objCount := len(store.objects)
+	if err := db.Model(&entity.File{}).Where("id = ?", in.DocumentID).Update("parent_id", "other-folder").Error; err != nil {
+		t.Fatal(err)
+	}
+	in.SourceDocument.Blob = []byte("updated after move")
+	got, err = s.Upsert(ctx, in)
+	if err != nil {
+		t.Fatalf("expected moved file sync to skip gracefully, got error: %v", err)
+	}
+	if got.Action != service.DocumentActionSkipped || len(got.Targets) != 1 || got.Targets[0].Action != "retained" {
+		t.Fatalf("unexpected moved file result: %+v", got)
+	}
+	var after entity.File
+	if err := db.First(&after, "id = ?", in.DocumentID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.ParentID != "other-folder" || after.Location == nil || *after.Location != origLoc {
+		t.Fatalf("moved file was modified: %+v", after)
+	}
+	if len(store.objects) != objCount {
+		t.Fatalf("expected no extra blob written, before=%d after=%d", objCount, len(store.objects))
+	}
+}
+
 func TestManagedPruneOnlyOwnFiles(t *testing.T) {
 	s, db, _, in := setupSyncDocumentTest(t, false)
 	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {

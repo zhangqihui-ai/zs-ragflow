@@ -1353,6 +1353,19 @@ func fileResource(kind ResourceKind, file *entity.File, datasetIDs []string, dat
 			Active:            true,
 		}
 	}
+	if file.SourceType == entity.WorkbookSource {
+		return Resource{
+			Ref:               ResourceRef{Kind: kind, ID: file.ID},
+			TenantID:          file.TenantID,
+			CreatedBy:         file.CreatedBy,
+			OwnerUserID:       ownerUserID,
+			Visibility:        VisibilityTenant,
+			TenantRequirement: TenantMember,
+			OwnerOperations:   []Operation{OperationRead, OperationCreate, OperationUpdate, OperationDelete, OperationShare, OperationRun, OperationUse},
+			TenantOperations:  []Operation{OperationRead, OperationUpdate, OperationDelete, OperationUse},
+			Active:            true,
+		}
+	}
 	return Resource{
 		Ref:                 ResourceRef{Kind: kind, ID: file.ID},
 		TenantID:            file.TenantID,

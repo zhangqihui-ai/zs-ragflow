@@ -36,3 +36,48 @@ func TestCatalogMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSyncFieldsIgnoresExcludedAndMissingTables(t *testing.T) {
+	base := []entity.CatalogTable{
+		{Name: "orders", Fields: []entity.CatalogField{{Name: "id", Enabled: true}}},
+		{Name: "audit", Fields: []entity.CatalogField{{Name: "payload", Enabled: false}}},
+		{Name: "dropped", Missing: true, Fields: []entity.CatalogField{{Name: "old", Enabled: false}}},
+	}
+	toggle := func(tableIdx int) []entity.CatalogTable {
+		copyTables := make([]entity.CatalogTable, len(base))
+		for i, tbl := range base {
+			fields := append([]entity.CatalogField(nil), tbl.Fields...)
+			copyTables[i] = tbl
+			copyTables[i].Fields = fields
+		}
+		copyTables[tableIdx].Fields[0].Enabled = !copyTables[tableIdx].Fields[0].Enabled
+		return copyTables
+	}
+
+	cases := []struct {
+		name     string
+		scope    string
+		selected []string
+	}{
+		{name: "selected", scope: "selected", selected: []string{"orders"}},
+		{name: "except", scope: "except", selected: []string{"audit"}},
+		{name: "all", scope: "all"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := syncFields(base, tc.scope, tc.selected)
+			if tc.scope != "all" {
+				if after := syncFields(toggle(1), tc.scope, tc.selected); after != before {
+					t.Fatalf("scope %s: toggling excluded table changed syncFields (%q -> %q)", tc.scope, before, after)
+				}
+			}
+			if after := syncFields(toggle(2), tc.scope, tc.selected); after != before {
+				t.Fatalf("scope %s: toggling missing table changed syncFields (%q -> %q)", tc.scope, before, after)
+			}
+			if after := syncFields(toggle(0), tc.scope, tc.selected); after == before {
+				t.Fatalf("scope %s: toggling included table did not change syncFields", tc.scope)
+			}
+		})
+	}
+}

@@ -36,9 +36,9 @@ type Sheet struct {
 	Fields              []SheetField
 }
 type BookVersion struct {
-	Key, Filename string
-	Number        int
-	Sheets        []Sheet
+	Key, OutputKey, Filename string
+	Number                   int
+	Sheets                   []Sheet
 }
 type SheetRow struct {
 	Line   int
@@ -309,4 +309,128 @@ func (s sheetData) schema(header int, old *Sheet, version bool) (Sheet, []string
 		diff = append(diff, fmt.Sprintf("%d → %d 行，继承 %d 列", old.Rows, t.Rows, inherited))
 	}
 	return t, diff, nil
+}
+
+// projectWorkbook builds a cleaned XLSX or UTF-8 CSV containing only rows after
+// each sheet's configured Header and only columns marked Enabled.
+func projectWorkbook(name string, sheets []sheetData, version BookVersion) ([]byte, error) {
+	if len(sheets) != len(version.Sheets) {
+		return nil, errors.New("工作表结构与原始文件不一致")
+	}
+	hasNonEmpty := false
+	hasEnabled := false
+	for i, s := range sheets {
+		t := version.Sheets[i]
+		if s.Width > 0 || t.Width > 0 {
+			hasNonEmpty = true
+		}
+		for _, f := range t.Fields {
+			if f.Enabled {
+				hasEnabled = true
+				break
+			}
+		}
+	}
+	if hasNonEmpty && !hasEnabled {
+		return nil, errors.New("至少保留一个启用字段")
+	}
+
+	if strings.EqualFold(filepath.Ext(name), ".csv") {
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		if len(sheets) > 0 {
+			s := sheets[0]
+			t := version.Sheets[0]
+			var cols []int
+			var header []string
+			for j, f := range t.Fields {
+				if f.Enabled {
+					cols = append(cols, j)
+					header = append(header, f.Name)
+				}
+			}
+			if len(cols) > 0 {
+				if err := w.Write(header); err != nil {
+					return nil, err
+				}
+				for _, r := range s.Rows {
+					if r.Line <= t.Header || !nonempty(r.Values) {
+						continue
+					}
+					rec := make([]string, len(cols))
+					for k, colIdx := range cols {
+						rec[k] = cell(r.Values, colIdx)
+					}
+					if err := w.Write(rec); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		w.Flush()
+		if err := w.Error(); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+
+	f := excelize.NewFile()
+	defer f.Close()
+	written := 0
+	for i, s := range sheets {
+		t := version.Sheets[i]
+		var cols []int
+		for j, field := range t.Fields {
+			if field.Enabled {
+				cols = append(cols, j)
+			}
+		}
+		if (s.Width > 0 || t.Width > 0) && len(cols) == 0 {
+			continue
+		}
+		sheetName := s.Name
+		if written == 0 {
+			if err := f.SetSheetName("Sheet1", sheetName); err != nil {
+				return nil, err
+			}
+		} else {
+			if _, err := f.NewSheet(sheetName); err != nil {
+				return nil, err
+			}
+		}
+		written++
+		if len(cols) == 0 {
+			continue
+		}
+		for k, colIdx := range cols {
+			pos, err := excelize.CoordinatesToCellName(k+1, 1)
+			if err != nil {
+				return nil, err
+			}
+			if err := f.SetCellStr(sheetName, pos, t.Fields[colIdx].Name); err != nil {
+				return nil, err
+			}
+		}
+		rowNum := 2
+		for _, r := range s.Rows {
+			if r.Line <= t.Header || !nonempty(r.Values) {
+				continue
+			}
+			for k, colIdx := range cols {
+				pos, err := excelize.CoordinatesToCellName(k+1, rowNum)
+				if err != nil {
+					return nil, err
+				}
+				if err := f.SetCellStr(sheetName, pos, cell(r.Values, colIdx)); err != nil {
+					return nil, err
+				}
+			}
+			rowNum++
+		}
+	}
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

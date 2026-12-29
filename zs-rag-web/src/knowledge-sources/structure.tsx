@@ -188,6 +188,8 @@ export function Structure({
   );
 }
 
+const maxPreviewPage = 50;
+
 type Sample = { columns: string[]; rows: (string | null)[][]; more: boolean };
 function Rows({ id, table, version }: { id: string; table: string; version: number }) {
   const [page, go] = useState(1);
@@ -238,11 +240,14 @@ function Rows({ id, table, version }: { id: string; table: string; version: numb
         <button
           type="button"
           value={page + 1}
-          disabled={!q.data?.more || page >= 10000}
+          disabled={!q.data?.more || page >= maxPreviewPage}
           onClick={flip}
         >
           下一页
         </button>
+        {q.data?.more && page >= maxPreviewPage && (
+          <small>最多预览前 {maxPreviewPage} 页，请缩小搜索词</small>
+        )}
       </form>
       {q.isError ? (
         <p role="alert">{sourceError(q.error)}</p>

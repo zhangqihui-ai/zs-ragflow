@@ -84,8 +84,14 @@ func (s *DocumentService) upsertManagedSource(ctx context.Context, in service.Do
 			previous = *f.Location
 		}
 		if f.ParentID != folder.ID {
-			// Explicitly moved files remain available at their previous location.
-			return fmt.Errorf("同步文件已移动，请先将文件移回目标目录")
+			// Explicitly moved files remain available at their previous location without failing future sync runs.
+			result.Action = service.DocumentActionSkipped
+			result.Targets = append(result.Targets, entity.SyncLogTarget{
+				ID:     f.ParentID,
+				Name:   "已移出同步目录",
+				Action: "retained",
+			})
+			return nil
 		}
 		if previous != key {
 			tenant, err := dao.LockActiveWorkspace(ctx, tx, c.TenantID)

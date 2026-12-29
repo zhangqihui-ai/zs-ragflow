@@ -24,9 +24,10 @@ export function SheetPanel({
   const [error, report] = useState("");
   const path = "/" + book.id;
   const request = { Revision: book.revision, Sheet: sheet.Name };
+  const visibleFields = sheet.Fields.filter((f) => f.Enabled);
   const q = useQuery({
     queryKey: ["book-rows", book.id, book.revision, sheet.Name, view, page, word],
-    enabled: writable && view > 0,
+    enabled: writable && (view === 2 || (view === 1 && visibleFields.length > 0)),
     queryFn: ({ signal }) =>
       writeBook<Rows>(
         path,
@@ -237,7 +238,9 @@ export function SheetPanel({
               下一页
             </button>
           </div>
-          {q.isError ? (
+          {view === 1 && !visibleFields.length ? (
+            <p className="ks-empty">请在表结构中启用至少一个字段</p>
+          ) : q.isError ? (
             <p role="alert">{sourceError(q.error)}</p>
           ) : !q.data ? (
             <p>正在加载…</p>
@@ -247,7 +250,7 @@ export function SheetPanel({
                 <thead>
                   <tr>
                     <th>原始行号</th>
-                    {sheet.Fields.map((f, i) => (
+                    {(view === 2 ? sheet.Fields : visibleFields).map((f, i) => (
                       <th key={i}>{view === 2 ? "列 " + (i + 1) : f.Label || f.Name}</th>
                     ))}
                   </tr>
@@ -268,7 +271,7 @@ export function SheetPanel({
                           r.Line
                         )}
                       </td>
-                      {sheet.Fields.map((_, i) => (
+                      {(view === 2 ? sheet.Fields : visibleFields).map((_, i) => (
                         <td key={i}>{r.Values?.[i]}</td>
                       ))}
                     </tr>

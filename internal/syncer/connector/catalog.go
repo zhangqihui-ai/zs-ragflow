@@ -95,8 +95,10 @@ type Sample struct {
 	More    bool     `json:"more"`
 }
 
+const maxPreviewPage = 50
+
 func sampleQuery(t entity.CatalogTable, pg bool, word string, page, size int) (string, []any, []string, error) {
-	if page < 1 || page > 10000 || size < 1 || size > 100 || len(word) > 256 || t.Missing {
+	if page < 1 || page > maxPreviewPage || size < 1 || size > 100 || len(word) > 256 || t.Missing {
 		return "", nil, nil, errors.New("invalid preview range")
 	}
 	quote := func(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }

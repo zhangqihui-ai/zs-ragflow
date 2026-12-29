@@ -15,6 +15,12 @@ func TestCatalogSampleQuery(t *testing.T) {
 		if err != nil || strings.Contains(q, "needle") || len(args) != 1 || strings.Contains(q, "email") || strings.Contains(q, "hidden") || len(names) != 2 || !strings.Contains(q, "LIMIT 11 OFFSET 10") {
 			t.Fatalf("preview %s %v %v", q, args, err)
 		}
+		if _, _, _, err := sampleQuery(table, pg, "", maxPreviewPage, 10); err != nil {
+			t.Fatalf("expected page %d to succeed (pg=%v): %v", maxPreviewPage, pg, err)
+		}
+		if _, _, _, err := sampleQuery(table, pg, "", maxPreviewPage+1, 10); err == nil {
+			t.Fatalf("expected page %d to be rejected (pg=%v)", maxPreviewPage+1, pg)
+		}
 	}
 }
 func TestCatalogMySQLProjection(t *testing.T) {
@@ -48,6 +54,34 @@ func TestCatalogMySQLProjection(t *testing.T) {
 	}
 	if databasePolicy(map[string]any{"table_scope": "selected"}).includes("orders") {
 		t.Fatal("empty selection must stop")
+	}
+}
+
+func TestCatalogPolicyRequiresConfirmedNewTables(t *testing.T) {
+	cat := entity.DatabaseCatalog{
+		Tables: []entity.CatalogTable{
+			{Name: "orders"},
+			{Name: "users"},
+		},
+	}
+	for _, scope := range []string{"all", "except", "selected"} {
+		cfg := map[string]any{"table_scope": scope}
+		if scope == "except" {
+			cfg["tables"] = []string{"users"}
+		} else if scope == "selected" {
+			cfg["tables"] = []string{"orders"}
+		}
+		p := databasePolicy(cfg)
+		p.setCatalog(cat)
+		if p.includes("new_table") {
+			t.Fatalf("scope %q must not include unconfirmed table before schema refresh", scope)
+		}
+		if !p.includes("orders") {
+			t.Fatalf("scope %q should include confirmed orders table", scope)
+		}
+		if scope == "except" && p.includes("users") {
+			t.Fatalf("except scope must exclude users")
+		}
 	}
 }
 

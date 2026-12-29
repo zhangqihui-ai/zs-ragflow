@@ -353,6 +353,13 @@ export function DatabaseEditor({
                         </label>
                       ))}
                     </div>
+                    <small>
+                      {cfg.table_scope === "all"
+                        ? "同步当前已确认的全部表；源库新增表需在「检查结构变更」确认后纳入。"
+                        : cfg.table_scope === "selected"
+                          ? "仅同步已勾选的表；清空后暂停同步，源库新增表不自动纳入。"
+                          : "同步除排除项外已确认的表；源库新增表在「检查结构变更」确认后自动纳入，除非已排除。"}
+                    </small>
                     {cfg.table_scope !== "all" && (
                       <>
                         <div className="ks-tools">

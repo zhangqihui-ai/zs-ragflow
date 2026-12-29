@@ -366,14 +366,14 @@ func SaveDatabaseSchema(ctx context.Context, id string, req CatalogEdit) error {
 	if err != nil {
 		return err
 	}
-	before := syncFields(v.Tables)
+	before := syncFields(v.Tables, v.Scope, v.Selected)
 	if err = editCatalog(&v, req); err != nil {
 		return err
 	}
 	if c.Source == "postgresql" && req.Scope != "all" {
 		return errors.New("PostgreSQL 仅支持 public 范围")
 	}
-	changed := req.Refresh || v.Scope != req.Scope || !equalSet(v.Selected, req.Selected) || before != syncFields(v.Tables) || req.KBIDs != nil
+	changed := req.Refresh || v.Scope != req.Scope || !equalSet(v.Selected, req.Selected) || before != syncFields(v.Tables, req.Scope, req.Selected) || req.KBIDs != nil
 	raw, err := json.Marshal(v.DatabaseCatalog)
 	if err != nil {
 		return err
@@ -410,9 +410,18 @@ func SaveDatabaseSchema(ctx context.Context, id string, req CatalogEdit) error {
 		return nil
 	})
 }
-func syncFields(tables []entity.CatalogTable) string {
+func syncFields(tables []entity.CatalogTable, scope string, selected []string) string {
+	selectedSet := make(map[string]bool, len(selected))
+	for _, name := range selected {
+		selectedSet[name] = true
+	}
 	var out strings.Builder
 	for _, t := range tables {
+		if t.Missing || !entity.IncludesTable(scope, selectedSet, t.Name) {
+			continue
+		}
+		out.WriteString(t.Name)
+		out.WriteByte(0)
 		for _, f := range t.Fields {
 			if f.Enabled {
 				out.WriteByte('1')
@@ -420,6 +429,7 @@ func syncFields(tables []entity.CatalogTable) string {
 				out.WriteByte('0')
 			}
 		}
+		out.WriteByte('\n')
 	}
 	return out.String()
 }

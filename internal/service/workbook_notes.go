@@ -265,7 +265,12 @@ func WorkbookNotes(ctx context.Context, id, kind string, r BookRequest, u Workbo
 				add(noteKey{t.Name, f.Name}, noteTarget{&f.Label, &f.Note, &f.Enabled, typ})
 			}
 		}
-		save = func() error { return b.persist(ctx, false, -1) }
+		save = func() error {
+			if r.Confirm {
+				return b.reprojectAndPersist(ctx)
+			}
+			return b.persist(ctx, false, -1)
+		}
 	}
 	var err error
 	switch r.Action {

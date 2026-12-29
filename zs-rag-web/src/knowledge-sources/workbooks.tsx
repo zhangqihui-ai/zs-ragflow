@@ -9,6 +9,7 @@ import { sourceError } from "./external-api";
 import { Remarks } from "./remarks";
 import { readBook, writeBook, type Summary, type Book, type Sheet } from "./workbook-api";
 import { SheetPanel } from "./sheet-panel";
+import { scopedStorageKey } from "./storage-scope";
 import "./workbooks.css";
 
 function href(id: string, q = "") {
@@ -238,8 +239,9 @@ export function Workbook({ id, viewer }: { id: string; viewer: boolean }) {
       wait(false);
     }
   }
+  const sheetKey = scopedStorageKey("book-sheet", id);
   function select(e: MouseEvent<HTMLButtonElement>) {
-    sessionStorage.setItem("book-sheet:" + id, e.currentTarget.value);
+    sessionStorage.setItem(sheetKey, e.currentTarget.value);
     set({ id, q: params.get("q") ?? "", sheet_id: e.currentTarget.value }, { replace: true });
   }
   if (!b)
@@ -252,9 +254,8 @@ export function Workbook({ id, viewer }: { id: string; viewer: boolean }) {
       </div>
     );
   const sheet =
-    b.Sheets.find(
-      (s) => s.Name === (params.get("sheet_id") || sessionStorage.getItem("book-sheet:" + id)),
-    ) ?? b.Sheets[0];
+    b.Sheets.find((s) => s.Name === (params.get("sheet_id") || sessionStorage.getItem(sheetKey))) ??
+    b.Sheets[0];
   const writable = !viewer && !b.ReadOnly;
   return (
     <div className="library-page ks db-page wb-page">

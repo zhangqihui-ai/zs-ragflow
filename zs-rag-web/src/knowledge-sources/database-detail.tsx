@@ -26,6 +26,7 @@ import {
   type Table,
 } from "./database-model";
 import { Relations } from "./relations";
+import { scopedStorageKey } from "./storage-scope";
 import { Structure } from "./structure";
 
 export function DatabaseCard({ entry }: { entry: SourceEntry }) {
@@ -61,7 +62,7 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
   const kb_ids = entry.kb_ids ?? [];
   const kb_names = entry.kb_names ?? {};
   const path = "/" + id;
-  const key = "db:" + id;
+  const key = scopedStorageKey("db", id);
   const [params] = useSearchParams();
   const viewer = useWorkspaceReadOnly() || !entry.can_manage;
   const tab = (viewer ? ["1"] : ["1", "2"]).includes(params.get("tab") ?? "")
@@ -77,6 +78,10 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
   const [word, search] = useState(() => sessionStorage.getItem(key + ":word") || "");
   const [current, setCurrent] = useState(() => sessionStorage.getItem(key) || "");
   const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    search(sessionStorage.getItem(key + ":word") || "");
+    setCurrent(sessionStorage.getItem(key) || "");
+  }, [key]);
   useEffect(() => {
     void client.invalidateQueries({ queryKey: ["db-catalog", id] });
   }, [client, id, status]);
@@ -437,7 +442,7 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
         <Dialog title="结构变更" close={close} busy={busy}>
           {diff.changes?.length ? (
             <>
-              <p>应用后暂停调度。已有表的新增字段默认关闭并隐藏，失效对象的备注和历史文档保留。</p>
+              <p>应用后暂停调度。新增表确认后按当前选表范围生效；已有表的新增字段默认关闭并隐藏，失效对象的备注和历史文档保留。</p>
               {diff.changes.map((s, i) => (
                 <div key={i}>{s}</div>
               ))}

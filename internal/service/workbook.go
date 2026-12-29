@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
+	"path/filepath"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
@@ -30,6 +31,7 @@ type BookView struct {
 	Undo     bool
 	ReadOnly bool
 	Links    map[string]string
+	bucket   string
 }
 type WorkbookUpload struct {
 	Name string
@@ -37,6 +39,32 @@ type WorkbookUpload struct {
 }
 
 var staleBook = errors.New("版本已变化，请刷新后重新操作")
+
+func workbookBucket(tenantID string) string {
+	return tenantID + "-books"
+}
+
+func (b *BookView) storageBucket() string {
+	if b.bucket != "" {
+		return b.bucket
+	}
+	return workbookBucket(b.TenantID)
+}
+
+func (b *BookView) objectKey(filename string, projected bool) string {
+	key := b.ID + "/" + common.GenerateToken()
+	if projected {
+		key += "-out" + strings.ToLower(filepath.Ext(filename))
+	}
+	return key
+}
+
+func (b *BookView) outputLocation() string {
+	if b.OutputKey != "" {
+		return b.OutputKey
+	}
+	return b.Key
+}
 
 func bookAccess(ctx context.Context) (string, string, bool, error) {
 	tenant, err := requireCurrentTenantID(ctx)
@@ -49,17 +77,23 @@ func bookAccess(ctx context.Context) (string, string, bool, error) {
 }
 func loadBook(ctx context.Context, id string) (BookView, error) {
 	var b BookView
-	tenant, user, viewer, err := bookAccess(ctx)
+	tenant, _, viewer, err := bookAccess(ctx)
 	if err != nil {
 		return b, err
 	}
 	if err = dao.DB.WithContext(ctx).Where("id=? AND tenant_id=?", id, tenant).Take(&b.Workbook).Error; err != nil {
 		return b, permission.ErrResourceNotFound
 	}
-	if err = permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindFile, ID: id}, permission.OperationRead); err != nil {
+	checker := permission.NewDatabaseChecker(dao.DB)
+	ref := permission.ResourceRef{Kind: permission.ResourceKindFile, ID: id}
+	if err = checker.CheckResource(ctx, ref, permission.OperationRead); err != nil {
 		return b, err
 	}
-	b.ReadOnly = viewer || b.Owner != user
+	var fileRow struct{ ParentID string }
+	if err = dao.DB.WithContext(ctx).Model(&entity.File{}).Select("parent_id").Where("id=? AND tenant_id=?", id, tenant).Take(&fileRow).Error; err == nil {
+		b.bucket = fileRow.ParentID
+	}
+	b.ReadOnly = viewer || checker.CheckResource(ctx, ref, permission.OperationUpdate) != nil
 	b.Undo = b.Previous != ""
 	if err = json.Unmarshal([]byte(b.Current), &b.BookVersion); err != nil {
 		return b, err
@@ -106,20 +140,38 @@ func ListBooks(ctx context.Context) (any, error) {
 	}
 	return out, nil
 }
-func (b *BookView) persist(ctx context.Context, create bool, size int64) error {
+func (b *BookView) persist(ctx context.Context, create bool, storedSize int64) error {
 	raw, err := json.Marshal(b.BookVersion)
 	if err != nil {
 		return err
 	}
 	b.Current = string(raw)
+	loc := b.outputLocation()
 	db := dao.DB.WithContext(ctx)
 	return db.Transaction(func(tx *gorm.DB) error {
+		if storedSize >= 0 {
+			tenant, err := dao.LockActiveWorkspace(ctx, tx, b.TenantID)
+			if err != nil {
+				return err
+			}
+			var oldSize int64
+			if !create {
+				var cur entity.File
+				if err := tx.Select("size").Where("id=? AND tenant_id=?", b.ID, b.TenantID).Take(&cur).Error; err != nil {
+					return err
+				}
+				oldSize = cur.Size
+			}
+			if err := dao.CheckWorkspaceStorage(ctx, tx, tenant, storedSize-oldSize); err != nil {
+				return err
+			}
+		}
 		if create {
 			b.Revision = 1
 			if err := tx.Create(&b.Workbook).Error; err != nil {
 				return err
 			}
-			file := entity.File{ID: b.ID, ParentID: b.ID[:26] + "-books", TenantID: b.TenantID, UserID: b.Owner, CreatedBy: b.Owner, Name: b.Filename, Type: string(utility.FilenameType(b.Filename)), SourceType: entity.WorkbookSource, Location: &b.Key, Size: size}
+			file := entity.File{ID: b.ID, ParentID: b.storageBucket(), TenantID: b.TenantID, UserID: b.Owner, CreatedBy: b.Owner, Name: b.Filename, Type: string(utility.FilenameType(b.Filename)), SourceType: entity.WorkbookSource, Location: &loc, Size: storedSize}
 			if err := tx.Create(&file).Error; err != nil {
 				return err
 			}
@@ -132,17 +184,64 @@ func (b *BookView) persist(ctx context.Context, create bool, size int64) error {
 		if result.RowsAffected != 1 {
 			return staleBook
 		}
-		if size >= 0 {
-			return tx.Model(&entity.File{}).Where("id=? AND tenant_id=?", b.ID, b.TenantID).Updates(map[string]any{"location": b.Key, "size": size, "name": b.Filename, "type": string(utility.FilenameType(b.Filename))}).Error
+		if storedSize >= 0 {
+			return tx.Model(&entity.File{}).Where("id=? AND tenant_id=?", b.ID, b.TenantID).Updates(map[string]any{"location": loc, "size": storedSize, "name": b.Filename, "type": string(utility.FilenameType(b.Filename))}).Error
 		}
 		return nil
 	})
 }
+
+func (b *BookView) reprojectAndPersist(ctx context.Context) error {
+	store := storage.GetStorageFactory().GetStorage()
+	bucket := b.storageBucket()
+	rawData, err := store.Get(ctx, bucket, b.Key)
+	if err != nil {
+		return err
+	}
+	sheets, err := parseSheets(ctx, b.Filename, rawData)
+	if err != nil {
+		return err
+	}
+	return b.reprojectWithData(ctx, rawData, sheets)
+}
+
+func (b *BookView) reprojectWithData(ctx context.Context, rawData []byte, sheets []sheetData) error {
+	projected, err := projectWorkbook(b.Filename, sheets, b.BookVersion)
+	if err != nil {
+		return err
+	}
+	store := storage.GetStorageFactory().GetStorage()
+	bucket := b.storageBucket()
+	oldOutKey := b.OutputKey
+	newOutKey := b.objectKey(b.Filename, true)
+	if err = store.Put(ctx, bucket, newOutKey, projected); err != nil {
+		return err
+	}
+	b.OutputKey = newOutKey
+	if err = b.persist(ctx, false, int64(len(rawData))+int64(len(projected))); err != nil {
+		_ = store.Remove(context.WithoutCancel(ctx), bucket, newOutKey)
+		return err
+	}
+	var prev BookVersion
+	if b.Previous != "" {
+		_ = json.Unmarshal([]byte(b.Previous), &prev)
+	}
+	if oldOutKey != "" && oldOutKey != newOutKey && oldOutKey != prev.OutputKey && oldOutKey != prev.Key {
+		_ = store.Remove(context.WithoutCancel(ctx), bucket, oldOutKey)
+	}
+	return nil
+}
+
 func buildVersion(ctx context.Context, u WorkbookUpload, old BookVersion) (BookVersion, []string, error) {
+	v, diff, _, err := buildVersionWithSheets(ctx, u, old)
+	return v, diff, err
+}
+
+func buildVersionWithSheets(ctx context.Context, u WorkbookUpload, old BookVersion) (BookVersion, []string, []sheetData, error) {
 	sheets, err := parseSheets(ctx, u.Name, u.Data)
 	v := BookVersion{Filename: u.Name, Number: old.Number + 1}
 	if err != nil {
-		return v, nil, err
+		return v, nil, nil, err
 	}
 	diff := []string{}
 	before := map[string]*Sheet{}
@@ -162,7 +261,7 @@ func buildVersion(ctx context.Context, u WorkbookUpload, old BookVersion) (BookV
 			t, changes, err = data.schema(-1, prev, true)
 		}
 		if err != nil {
-			return v, nil, err
+			return v, nil, nil, err
 		}
 		if prev == nil {
 			diff = append(diff, fmt.Sprintf("新增表 %s · %d 行 %d 列", t.Name, t.Rows, t.Width))
@@ -178,7 +277,7 @@ func buildVersion(ctx context.Context, u WorkbookUpload, old BookVersion) (BookV
 			diff = append(diff, "移除表 "+s.Name)
 		}
 	}
-	return v, diff, nil
+	return v, diff, sheets, nil
 }
 func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) (any, error) {
 	tenant, user, viewer, err := bookAccess(ctx)
@@ -195,6 +294,7 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 			return nil, err
 		}
 		b.Workbook = entity.Workbook{ID: common.GenerateToken(), Name: u.Name, TenantID: tenant, Owner: user}
+		b.bucket = workbookBucket(tenant)
 	} else {
 		b, err = loadBook(ctx, id)
 		if err != nil {
@@ -211,7 +311,7 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 		}
 	}
 	store := storage.GetStorageFactory().GetStorage()
-	bucket := b.ID[:26] + "-books"
+	bucket := b.storageBucket()
 	var prev BookVersion
 	if b.Previous != "" {
 		if err = json.Unmarshal([]byte(b.Previous), &prev); err != nil {
@@ -223,7 +323,7 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 		if err = common.ValidateNameRunes(u.Name, common.NameLimit255); err != nil {
 			return nil, err
 		}
-		v, diff, err := buildVersion(ctx, u, b.BookVersion)
+		v, diff, sheets, err := buildVersionWithSheets(ctx, u, b.BookVersion)
 		if err != nil {
 			return nil, err
 		}
@@ -234,35 +334,79 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 		if !create && (r.Action != "activate" || r.Signature != sig || !r.Confirm) {
 			return nil, staleBook
 		}
-		v.Key = common.GenerateToken()
+		projected, err := projectWorkbook(u.Name, sheets, v)
+		if err != nil {
+			return nil, err
+		}
+		v.Key = b.objectKey(u.Name, false)
+		v.OutputKey = b.objectKey(u.Name, true)
 		if err = store.Put(ctx, bucket, v.Key, u.Data); err != nil {
+			return nil, err
+		}
+		if err = store.Put(ctx, bucket, v.OutputKey, projected); err != nil {
+			_ = store.Remove(context.WithoutCancel(ctx), bucket, v.Key)
 			return nil, err
 		}
 		b.Previous = b.Current
 		b.BookVersion = v
-		if err = b.persist(ctx, create, int64(len(u.Data))); err != nil {
+		if err = b.persist(ctx, create, int64(len(u.Data))+int64(len(projected))); err != nil {
 			_ = store.Remove(context.WithoutCancel(ctx), bucket, v.Key)
+			_ = store.Remove(context.WithoutCancel(ctx), bucket, v.OutputKey)
 			return nil, err
 		}
-		if prev.Key != "" {
-			_ = store.Remove(context.WithoutCancel(ctx), bucket, prev.Key)
+		for _, oldKey := range []string{prev.Key, prev.OutputKey} {
+			if oldKey != "" && oldKey != v.Key && oldKey != v.OutputKey {
+				_ = store.Remove(context.WithoutCancel(ctx), bucket, oldKey)
+			}
 		}
 		return map[string]string{"id": b.ID}, nil
 	case "undo":
 		if prev.Key == "" || !r.Confirm {
 			return nil, staleBook
 		}
-		data, err := store.Get(ctx, bucket, prev.Key)
+		rawData, err := store.Get(ctx, bucket, prev.Key)
 		if err != nil {
 			return nil, err
 		}
-		discard := b.Key
+		var outSize int64
+		var createdOutKey string
+		if prev.OutputKey != "" {
+			if outData, err := store.Get(ctx, bucket, prev.OutputKey); err == nil {
+				outSize = int64(len(outData))
+			} else {
+				prev.OutputKey = ""
+			}
+		}
+		if prev.OutputKey == "" {
+			sheets, err := parseSheets(ctx, prev.Filename, rawData)
+			if err != nil {
+				return nil, err
+			}
+			projected, err := projectWorkbook(prev.Filename, sheets, prev)
+			if err != nil {
+				return nil, err
+			}
+			prev.OutputKey = b.objectKey(prev.Filename, true)
+			if err = store.Put(ctx, bucket, prev.OutputKey, projected); err != nil {
+				return nil, err
+			}
+			createdOutKey = prev.OutputKey
+			outSize = int64(len(projected))
+		}
+		discardRaw, discardOut := b.Key, b.OutputKey
 		b.BookVersion = prev
 		b.Previous = ""
-		if err = b.persist(ctx, false, int64(len(data))); err != nil {
+		if err = b.persist(ctx, false, int64(len(rawData))+outSize); err != nil {
+			if createdOutKey != "" {
+				_ = store.Remove(context.WithoutCancel(ctx), bucket, createdOutKey)
+			}
 			return nil, err
 		}
-		_ = store.Remove(context.WithoutCancel(ctx), bucket, discard)
+		for _, k := range []string{discardRaw, discardOut} {
+			if k != "" && k != prev.Key && k != prev.OutputKey {
+				_ = store.Remove(context.WithoutCancel(ctx), bucket, k)
+			}
+		}
 		return true, nil
 	case "delete":
 		if len(b.Links) > 0 {
@@ -279,7 +423,7 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 			return tx.Where("id=? AND tenant_id=?", id, tenant).Delete(&entity.File{}).Error
 		})
 		if err == nil {
-			for _, key := range []string{b.Key, prev.Key} {
+			for _, key := range []string{b.Key, b.OutputKey, prev.Key, prev.OutputKey} {
 				if key != "" {
 					_ = store.Remove(context.WithoutCancel(ctx), bucket, key)
 				}
@@ -309,15 +453,34 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 			if r.Action == "rows" {
 				var result = []SheetRow{}
 				total := 0
+				var enabledIdx []int
+				if !r.Confirm {
+					for j, f := range t.Fields {
+						if f.Enabled {
+							enabledIdx = append(enabledIdx, j)
+						}
+					}
+					if len(enabledIdx) == 0 {
+						return map[string]any{"rows": result, "total": 0}, nil
+					}
+				}
 				for _, row := range s.Rows {
 					if !r.Confirm && row.Line <= t.Header {
 						continue
 					}
-					if r.Word != "" && !strings.Contains(strings.ToLower(strings.Join(row.Values, " ")), strings.ToLower(r.Word)) {
+					outRow := row
+					if !r.Confirm {
+						projected := make([]string, len(enabledIdx))
+						for k, idx := range enabledIdx {
+							projected[k] = cell(row.Values, idx)
+						}
+						outRow = SheetRow{Line: row.Line, Values: projected}
+					}
+					if r.Word != "" && !strings.Contains(strings.ToLower(strings.Join(outRow.Values, " ")), strings.ToLower(r.Word)) {
 						continue
 					}
 					if total/20 == max(0, r.Page-1) {
-						result = append(result, row)
+						result = append(result, outRow)
 					}
 					total++
 				}
@@ -341,7 +504,7 @@ func Workbooks(ctx context.Context, id string, r BookRequest, u WorkbookUpload) 
 				return nil, err
 			}
 			b.Sheets[i] = updated
-			return true, b.persist(ctx, false, -1)
+			return true, b.reprojectWithData(ctx, data, sheets)
 		}
 	}
 	return nil, errors.New("工作表或操作无效")
