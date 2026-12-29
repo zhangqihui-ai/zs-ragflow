@@ -232,7 +232,7 @@ func (dao *ConnectorDAO) LinkDatasetConnectorsTx(ctx context.Context, tx *gorm.D
 			return nil, err
 		}
 
-		if fullConnector.TargetFolderID != "" {
+		if fullConnector.TargetFolderID != "" || fullConnector.DatabasePaused() {
 			continue
 		}
 		taskID, err := scheduleConnectorTask(ctx, tx, connector.ID, kbID, connectorTaskTypeSync, true)
@@ -319,6 +319,14 @@ func (dao *ConnectorDAO) ScheduleConnectorTasks(ctx context.Context, db *gorm.DB
 			return err
 		}
 
+		if connector.IsSQLSource() {
+			if len(mappings) == 0 {
+				return fmt.Errorf("请先关联知识库")
+			}
+			if connector.DatabasePaused() {
+				return fmt.Errorf("没有可同步的数据表，请调整选表范围")
+			}
+		}
 		if connector.TargetFolderID != "" {
 			mappings = []entity.Connector2Kb{{}}
 		}
@@ -473,8 +481,17 @@ func (dao *ConnectorDAO) ResumeFailedSyncTask(ctx context.Context, db *gorm.DB, 
 		}
 
 		var current entity.Connector
-		if err := tx.Select("reset_at", "target_folder_id").First(&current, "id = ?", connectorID).Error; err != nil {
+		if err := tx.First(&current, "id = ?", connectorID).Error; err != nil {
 			return err
+		}
+		if current.IsSQLSource() {
+			bound, err := dao.Connector2KBExists(ctx, tx, connectorID, kbID)
+			if err != nil {
+				return err
+			}
+			if !bound || current.DatabasePaused() {
+				return fmt.Errorf("请检查知识库关联和同步范围")
+			}
 		}
 		if current.ResetAt > 0 && (task.CreateTime == nil || *task.CreateTime < current.ResetAt) {
 			return fmt.Errorf("配置已变更，请重新同步")

@@ -52,6 +52,7 @@ const (
 // the stable document id, and the timestamp column drives incremental sync
 // and the document update time.
 type PostgreSQLConnector struct {
+	outputPolicy
 	host            string
 	port            int
 	database        string
@@ -74,6 +75,7 @@ type PostgreSQLConnector struct {
 func NewPostgreSQLConnector(config map[string]any) (*PostgreSQLConnector, error) {
 	credentials, _ := config["credentials"].(map[string]any)
 	connector := &PostgreSQLConnector{
+		outputPolicy:    databasePolicy(config),
 		host:            strings.TrimSpace(stringConfig(config["host"])),
 		port:            configInt(config["port"], 5432),
 		database:        strings.TrimSpace(stringConfig(config["database"])),
@@ -184,7 +186,7 @@ func (c *PostgreSQLConnector) OpenPrune(ctx context.Context, request PruneReques
 	for _, base := range bases {
 		queries = append(queries, c.buildSlimQuery(base.sql))
 	}
-	return &postgresPruneSession{connector: c, db: db, queries: queries, batchSize: c.batchSize}, nil
+	return &postgresPruneSession{bases: bases, connector: c, db: db, queries: queries, batchSize: c.batchSize}, nil
 }
 
 // open builds a PostgreSQL connection from the connector settings. The DSN
@@ -260,6 +262,9 @@ func (c *PostgreSQLConnector) baseQueries(ctx context.Context, db *sql.DB) ([]rd
 	sort.Strings(tables)
 	queries := make([]rdbmsQuery, 0, len(tables))
 	for _, table := range tables {
+		if !c.includes(table) {
+			continue
+		}
 		queries = append(queries, rdbmsQuery{name: table, sql: fmt.Sprintf("SELECT * FROM \"public\".%s", quotePostgresIdentifier(table))})
 	}
 	return queries, nil
@@ -652,7 +657,24 @@ func (s *postgresSyncSession) NextBatch(ctx context.Context) (SyncBatch, error) 
 			// Skip rows that fail to convert (mirrors Python).
 			continue
 		}
-		if doc, ok := s.connector.rowToSourceDocument(row, columns); ok {
+		table := ""
+		if i := s.queryIndex - 1; i >= 0 && i < len(s.queryNames) {
+			table = s.queryNames[i]
+		}
+		projected := *s.connector
+		projected.contentColumns = s.connector.project(table, columns, s.connector.contentColumnsForRow(row, columns))
+		projected.metadataColumns = s.connector.project(table, columns, s.connector.metadataColumns)
+		if len(projected.contentColumns) == 0 {
+			return SyncBatch{}, fmt.Errorf("表 %s 没有可输出的内容列，请检查字段设置", table)
+		}
+		if doc, ok := projected.rowToSourceDocument(row, columns); ok {
+			if doc.Metadata == nil {
+				doc.Metadata = map[string]any{}
+			}
+			if table != "" {
+				doc.Metadata["table"] = table
+			}
+
 			if !s.includeResumed(doc) {
 				continue
 			}
@@ -795,6 +817,7 @@ func isPostgresUnknownColumn(err error) bool {
 }
 
 type postgresPruneSession struct {
+	bases      []rdbmsQuery
 	connector  *PostgreSQLConnector
 	db         *sql.DB
 	queries    []string
@@ -830,7 +853,14 @@ func (s *postgresPruneSession) NextBatch(ctx context.Context) (PruneBatch, error
 		if err != nil {
 			continue
 		}
-		documents = append(documents, SlimDocument{SourceID: s.connector.buildDocumentID(row, columns)})
+		projected := *s.connector
+		if i := s.queryIndex - 1; s.connector.idColumn == "" && i >= 0 && i < len(s.bases) {
+			projected.contentColumns = s.connector.project(s.bases[i].name, columns, s.connector.contentColumnsForRow(row, columns))
+			if len(projected.contentColumns) == 0 {
+				return PruneBatch{}, fmt.Errorf("没有可输出的内容列，已停止清理")
+			}
+		}
+		documents = append(documents, SlimDocument{SourceID: projected.buildDocumentID(row, columns)})
 	}
 	return PruneBatch{Documents: documents}, nil
 }

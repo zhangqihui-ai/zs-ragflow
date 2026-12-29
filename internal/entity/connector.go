@@ -26,8 +26,10 @@ import (
 
 // Connector connector model
 type Connector struct {
-	ResetAt        int64  `gorm:"column:reset_at;default:0" json:"-"`
-	TargetFolderID string `gorm:"column:target_folder_id;size:32;default:'';index" json:"target_folder_id"`
+	CatalogJSON    *string `gorm:"column:catalog_json;type:longtext" json:"-"`
+	CatalogVersion int64   `gorm:"column:catalog_version;default:0;not null" json:"-"`
+	ResetAt        int64   `gorm:"column:reset_at;default:0" json:"-"`
+	TargetFolderID string  `gorm:"column:target_folder_id;size:32;default:'';index" json:"target_folder_id"`
 
 	ID            string          `gorm:"column:id;primaryKey;size:32" json:"id"`
 	UserID        string          `gorm:"column:user_id;size:32;not null;default:'';index" json:"user_id"`
@@ -86,6 +88,7 @@ func (c *ConnectorConfig) GormDataType() string {
 // MarshalJSON formats connector timestamps to match the Python API contract.
 func (c Connector) MarshalJSON() ([]byte, error) {
 	type connectorJSON struct {
+		CatalogVersion int64   `json:"catalog_version"`
 		TargetFolderID string  `json:"target_folder_id,omitempty"`
 		ID             string  `json:"id"`
 		TenantID       string  `json:"tenant_id"`
@@ -105,22 +108,22 @@ func (c Connector) MarshalJSON() ([]byte, error) {
 	}
 
 	return json.Marshal(connectorJSON{
-		TargetFolderID: c.TargetFolderID,
-		ID:             c.ID,
-		TenantID:       c.TenantID,
-		Name:           c.Name,
-		Source:         c.Source,
-		InputType:      c.InputType,
-		Config:         JSONMap(c.Config),
-		RefreshFreq:    c.RefreshFreq,
-		PruneFreq:      c.PruneFreq,
-		TimeoutSecs:    c.TimeoutSecs,
-		IndexingStart:  formatConnectorTime(c.IndexingStart),
-		Status:         c.Status,
-		CreateTime:     c.CreateTime,
-		CreateDate:     formatConnectorTime(c.CreateDate),
-		UpdateTime:     c.UpdateTime,
-		UpdateDate:     formatConnectorTime(c.UpdateDate),
+		TargetFolderID: c.TargetFolderID, CatalogVersion: c.CatalogVersion,
+		ID:            c.ID,
+		TenantID:      c.TenantID,
+		Name:          c.Name,
+		Source:        c.Source,
+		InputType:     c.InputType,
+		Config:        JSONMap(c.Config),
+		RefreshFreq:   c.RefreshFreq,
+		PruneFreq:     c.PruneFreq,
+		TimeoutSecs:   c.TimeoutSecs,
+		IndexingStart: formatConnectorTime(c.IndexingStart),
+		Status:        c.Status,
+		CreateTime:    c.CreateTime,
+		CreateDate:    formatConnectorTime(c.CreateDate),
+		UpdateTime:    c.UpdateTime,
+		UpdateDate:    formatConnectorTime(c.UpdateDate),
 	})
 }
 

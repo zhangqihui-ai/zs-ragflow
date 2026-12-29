@@ -93,6 +93,22 @@ func registerBuiltIn[T Connector](registry *Registry, source string, factory fun
 		if err != nil {
 			return nil, err
 		}
-		return factory(config)
+		driver, err := factory(config)
+		if err != nil {
+			return nil, err
+		}
+		if taskContext.Connector.CatalogJSON != nil && taskContext.Connector.IsSQLSource() {
+			cat, err := taskContext.Connector.DatabaseCatalog()
+			if err != nil {
+				return nil, err
+			}
+			switch v := any(driver).(type) {
+			case *MySQLConnector:
+				v.setCatalog(cat)
+			case *PostgreSQLConnector:
+				v.setCatalog(cat)
+			}
+		}
+		return driver, nil
 	})
 }

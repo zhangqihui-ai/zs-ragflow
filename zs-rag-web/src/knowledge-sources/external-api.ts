@@ -1,7 +1,7 @@
 import { api, readSession } from "../session";
 
 export type SourceDetail = SourceEntry &
-  SourceValues & { timeout_secs: number; prune_freq: number };
+  SourceValues & { catalog_version?: number; timeout_secs: number; prune_freq: number };
 export type SyncLog = {
   id: string;
   kb_id: string;
@@ -22,6 +22,11 @@ export type SyncLog = {
       action: string;
       name: string;
       size_bytes?: number;
+      table?: string;
+      columns?: string;
+      part?: number;
+      row_count?: number;
+      column_count?: number;
       targets?: { id: string; name: string; action: string }[];
     }[];
   };

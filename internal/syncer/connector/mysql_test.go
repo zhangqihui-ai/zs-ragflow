@@ -157,7 +157,7 @@ func TestMySQLConnectorOpenSyncIncrementalWindow(t *testing.T) {
 			"WHERE ragflow_src.updated_at >= '2026-01-01 00:00:00' AND ragflow_src.updated_at <= '2026-01-02 00:00:00' " +
 			"ORDER BY ragflow_src.updated_at ASC, ragflow_src.id ASC"
 		mock.ExpectQuery(regexp.QuoteMeta(expected)).WillReturnRows(
-			sqlmock.NewRows([]string{"updated_at"}).AddRow(mustTime(t, "2026-01-01T12:00:00Z")),
+			sqlmock.NewRows([]string{"title", "updated_at"}).AddRow("report", mustTime(t, "2026-01-01T12:00:00Z")),
 		)
 	})
 
@@ -449,9 +449,9 @@ func TestMySQLConnectorOpenSyncCheckpointEmitted(t *testing.T) {
 			"WHERE ragflow_src.updated_at >= '2026-01-01 00:00:00' AND ragflow_src.updated_at <= '2026-01-02 00:00:00' " +
 			"ORDER BY ragflow_src.updated_at ASC, ragflow_src.id ASC"
 		mock.ExpectQuery(regexp.QuoteMeta(expected)).WillReturnRows(
-			sqlmock.NewRows([]string{"id", "updated_at"}).
-				AddRow(1, mustTime(t, "2026-01-01T12:00:00Z")).
-				AddRow(2, mustTime(t, "2026-01-01T13:00:00Z")),
+			sqlmock.NewRows([]string{"title", "id", "updated_at"}).
+				AddRow("report", 1, mustTime(t, "2026-01-01T12:00:00Z")).
+				AddRow("report", 2, mustTime(t, "2026-01-01T13:00:00Z")),
 		)
 	})
 
@@ -809,10 +809,10 @@ func TestMySQLConnectorOpenSyncIncrementalResumeComposite(t *testing.T) {
 			"WHERE ragflow_src.updated_at >= '2026-01-01 00:00:00' AND ragflow_src.updated_at <= '2026-01-02 00:00:00' " +
 			"ORDER BY ragflow_src.updated_at ASC, ragflow_src.id ASC"
 		mock.ExpectQuery(regexp.QuoteMeta(expected)).WillReturnRows(
-			sqlmock.NewRows([]string{"id", "updated_at"}).
-				AddRow(1, mustTime(t, "2026-01-01T12:00:00Z")).
-				AddRow(2, mustTime(t, "2026-01-01T12:00:00Z")).
-				AddRow(3, mustTime(t, "2026-01-01T13:00:00Z")),
+			sqlmock.NewRows([]string{"title", "id", "updated_at"}).
+				AddRow("report", 1, mustTime(t, "2026-01-01T12:00:00Z")).
+				AddRow("report", 2, mustTime(t, "2026-01-01T12:00:00Z")).
+				AddRow("report", 3, mustTime(t, "2026-01-01T13:00:00Z")),
 		)
 	})
 

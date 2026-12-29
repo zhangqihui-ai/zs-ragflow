@@ -338,6 +338,14 @@ func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConne
 		Status:      connectorStatusUnstarted,
 	}
 
+	if connector.IsSQLSource() {
+		if err := validateDBSettings(connector.Source, req.Config); err != nil {
+			return nil, err
+		}
+		if err := initializeDatabaseCatalog(ctx, connector); err != nil {
+			return nil, err
+		}
+	}
 	var scheduled []string
 	if err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if req.Targets != nil {
@@ -352,7 +360,7 @@ func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConne
 		if err := permission.NewDatabaseChecker(tx).GrantResourceOwner(ctx, permission.ResourceRef{Kind: permission.ResourceKindConnector, ID: connector.ID}); err != nil {
 			return err
 		}
-		if req.Targets != nil {
+		if req.Targets != nil && !connector.IsSQLSource() {
 			var err error
 			scheduled, err = s.connectorDAO.ScheduleConnectorTasks(ctx, tx, connector.ID)
 			return err
@@ -388,6 +396,11 @@ func (s *ConnectorService) GetConnector(ctx context.Context, connectorID string)
 		return nil, ErrConnectorInternal
 	}
 
+	if connector.IsSQLSource() {
+		if _, _, err = databaseAccess(ctx, connectorID, permission.OperationRead); err != nil {
+			return nil, err
+		}
+	}
 	return withDecryptedCredentials(connector)
 }
 
@@ -1076,14 +1089,16 @@ func (s *ConnectorService) DeleteConnector(ctx context.Context, connectorID stri
 }
 
 type UpdateConnectorRequest struct {
-	Targets     *ConnectorTargets `json:"targets,omitempty"`
-	Name        *string           `json:"name,omitempty"`
-	PruneFreq   *int64            `json:"prune_freq,omitempty"`
-	RefreshFreq *int64            `json:"refresh_freq,omitempty"`
-	Config      entity.JSONMap    `json:"config,omitempty"`
-	TimeoutSecs *int64            `json:"timeout_secs,omitempty"`
-	Reschedule  bool              `json:"reschedule,omitempty"`
-	Status      string            `json:"status,omitempty"`
+	ConfirmProjection bool              `json:"confirm_projection"`
+	CatalogVersion    *int64            `json:"catalog_version,omitempty"`
+	Targets           *ConnectorTargets `json:"targets,omitempty"`
+	Name              *string           `json:"name,omitempty"`
+	PruneFreq         *int64            `json:"prune_freq,omitempty"`
+	RefreshFreq       *int64            `json:"refresh_freq,omitempty"`
+	Config            entity.JSONMap    `json:"config,omitempty"`
+	TimeoutSecs       *int64            `json:"timeout_secs,omitempty"`
+	Reschedule        bool              `json:"reschedule,omitempty"`
+	Status            string            `json:"status,omitempty"`
 }
 
 func (s *ConnectorService) UpdateConnector(ctx context.Context, connectorID string, req *UpdateConnectorRequest) (*entity.Connector, common.ErrorCode, error) {
@@ -1109,6 +1124,32 @@ func (s *ConnectorService) UpdateConnector(ctx context.Context, connectorID stri
 		return nil, common.CodeServerError, err
 	}
 
+	if connector.IsSQLSource() {
+		if _, _, err := databaseAccess(ctx, connectorID, permission.OperationUpdate); err != nil {
+			return nil, common.CodeForbidden, err
+		}
+		if req != nil && req.Config != nil {
+			if err := validateDBSettings(connector.Source, req.Config); err != nil {
+				return nil, common.CodeDataError, err
+			}
+			if q, _ := req.Config["query"].(string); strings.TrimSpace(q) != "" && q != connector.Config["query"] && !req.ConfirmProjection {
+				cat, err := connector.DatabaseCatalog()
+				if err != nil {
+					return nil, common.CodeDataError, errOldCatalog
+				}
+				for _, t := range cat.Tables {
+					for _, f := range t.Fields {
+						if !f.Enabled {
+							return nil, common.CodeDataError, errors.New("请先确认自定义 SQL 的结果列")
+						}
+					}
+				}
+			}
+			if req.CatalogVersion != nil && *req.CatalogVersion != connector.CatalogVersion {
+				return nil, common.CodeDataError, errOldCatalog
+			}
+		}
+	}
 	// The response returns the stored credentials. Fail before any write when they
 	// cannot be decrypted; a request with new credentials replaces them instead.
 	if req == nil || req.Config == nil {
@@ -1225,6 +1266,9 @@ func (s *ConnectorService) RebuildConnector(ctx context.Context, connectorID, kb
 		return false, common.CodeServerError, err
 	}
 
+	if connector.DatabasePaused() {
+		return false, common.CodeDataError, errors.New("没有可同步的数据表")
+	}
 	// The caller-supplied kb is targeted by delete + re-sync below, so it must
 	// be accessible to the caller and the connector must be bound to it.
 	if err := permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: kbID}, permission.OperationRun); err != nil {

@@ -1,0 +1,238 @@
+.ks .db-card {
+  display: grid;
+  gap: 12px;
+}
+.ks .ks-card-actions a,
+.db-page button,
+.db-form button {
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  min-height: 32px;
+}
+.ks .ks-card-actions a:hover,
+.db-page aside button[aria-current] {
+  background: var(--ks-hover);
+  color: var(--nav-active-text);
+}
+.db-page {
+  overflow: auto;
+}
+.db-page h2 {
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.db-page small,
+.ks .db-card small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.db-page [role="alert"] {
+  color: var(--danger);
+}
+.db-line,
+.db-ranges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-line > small:first-of-type {
+  margin-right: auto;
+}
+.db-line button:not(.ks-primary),
+.db-page .ks-top > button {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.ks-modal:has(.db-form) {
+  width: min(660px, 94vw);
+}
+.ks-modal .db-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 16px;
+}
+.ks-modal .db-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.db-form :is(input, textarea, select),
+.db-page :is(input, select):not([type="checkbox"]) {
+  padding: 7px 10px;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+}
+.db-form :is(input, textarea, select) {
+  width: 100%;
+}
+.db-pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ks-modal .db-form :is(.db-ranges, .ks-options) label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+}
+.ks-modal .db-form .db-ranges label {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex: 1 1 170px;
+}
+.db-ranges label:has(:checked) {
+  background: var(--ks-hover);
+  color: var(--nav-active-text);
+}
+.ks-modal .db-form input:is([type="radio"], [type="checkbox"]) {
+  flex: none;
+  width: 15px !important;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+}
+.db-form .ks-tools input {
+  flex: 1 1 150px;
+}
+.db-form .ks-options {
+  max-height: 210px;
+  overflow: auto;
+}
+.db-page .ks-scroll {
+  flex: 1;
+  min-height: 145px;
+}
+.db-page td {
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.db-page td:has(input:not([type="checkbox"])) {
+  min-width: 154px;
+  padding: 0 8px;
+}
+.db-page td input:not([type="checkbox"]) {
+  width: 135px;
+}
+.db-split {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  min-height: 295px;
+  flex: 1;
+  gap: 20px;
+}
+.db-split aside,
+.db-structure {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 10px;
+}
+.db-split aside {
+  border-right: 1px solid var(--border);
+  padding-right: 14px;
+}
+.db-split aside > div {
+  flex: 1;
+  overflow: auto;
+}
+.db-split aside button {
+  width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.db-history {
+  overflow: auto;
+}
+.ks-modal:has(.db-diagram) {
+  width: min(1120px, 96vw);
+}
+.ks-modal:has(.db-diagram[data-full="true"]) {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+.db-diagram .db-line {
+  margin: 12px 0;
+}
+.db-canvas {
+  height: 58dvh;
+  overflow: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.db-canvas:active {
+  cursor: grabbing;
+}
+.db-diagram[data-full="true"] .db-canvas {
+  height: calc(100dvh - 200px);
+}
+.db-canvas svg {
+  max-width: none;
+  max-height: none;
+  display: block;
+}
+@media (max-width: 720px) {
+  .db-split,
+  .db-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .db-split {
+    display: flex;
+    flex-direction: column;
+    min-height: auto;
+  }
+  .db-split aside {
+    border: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .db-split aside :is(input, div) {
+    grid-column: 1/-1;
+  }
+  .db-split aside > div {
+    max-height: 110px;
+  }
+  .db-page .ks-scroll {
+    max-height: 60dvh;
+    flex: none;
+  }
+  .db-page .ks-top nav a {
+    padding: 5px;
+  }
+  .db-page .db-structure {
+    min-height: auto;
+  }
+}
+.ks.db-page small,
+.ks .db-card small {
+  background: transparent;
+  padding: 0;
+  line-height: 1.6;
+}
+.db-page .ks-steps button {
+  border-radius: 0;
+}

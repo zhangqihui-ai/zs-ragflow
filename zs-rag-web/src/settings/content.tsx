@@ -149,9 +149,6 @@ const Memories = lazy(() => import("@/pages/memories"));
 const Memory = lazy(() => import("@/pages/memory"));
 const MemoryMessages = lazy(() => import("@/pages/memory/memory-message"));
 const MemorySettings = lazy(() => import("@/pages/memory/memory-setting"));
-const DataSourceDetail = lazy(
-  () => import("@/pages/user-setting/data-source/data-source-detail-page"),
-);
 const ChatChannel = lazy(() => import("@/pages/user-setting/chat-channel"));
 const Mcp = lazy(() => import("@/pages/user-setting/mcp"));
 const Team = lazy(() => import("./enterprise-workspaces"));
@@ -331,7 +328,7 @@ function WorkspaceAccess({ children }: PropsWithChildren) {
         pathname.startsWith("/memory/memory-setting/") ||
         pathname === dataSourceDetail ||
         pathname.startsWith(externalPath) ||
-        pathname.startsWith(databasesPath) ||
+        pathname.startsWith(databasesPath + "/") ||
         pathname === agentTemplatesPath ||
         pathname === compilationEditorPath ||
         (pathname.startsWith(settingsPath + "/") &&
@@ -519,17 +516,6 @@ if (!publicWorkspace && !readSession()) {
                             <Route key={route} path={route} element={<KnowledgeSources />} />
                           ),
                         )}
-                        {[externalPath, databasesPath].map((base) => (
-                          <Route
-                            key={base}
-                            path={base + "/detail"}
-                            element={
-                              <div className="settings-scroll-content">
-                                <DataSourceDetail />
-                              </div>
-                            }
-                          />
-                        ))}
                         <Route
                           path={skillsPath}
                           element={

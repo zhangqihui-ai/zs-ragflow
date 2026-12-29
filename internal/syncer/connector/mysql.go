@@ -54,11 +54,11 @@ const (
 // splitting). Setting sync_mode to "row" preserves the legacy per-row document
 // export mode.
 type MySQLConnector struct {
+	outputPolicy
 	host            string
 	port            int
 	database        string
 	query           string
-	tables          []string
 	contentColumns  []string
 	metadataColumns []string
 	idColumn        string
@@ -81,6 +81,7 @@ func NewMySQLConnector(config map[string]any) (*MySQLConnector, error) {
 	syncMode, syncModeInvalid := parseMySQLSyncMode(config["sync_mode"])
 	maxRowsPerFile, maxRowsValid := parseNonNegativeConfigInt(config["max_rows_per_file"], defaultMySQLMaxRowsPerFile)
 	connector := &MySQLConnector{
+		outputPolicy:    databasePolicy(config),
 		host:            strings.TrimSpace(stringConfig(config["host"])),
 		port:            configInt(config["port"], 3306),
 		database:        strings.TrimSpace(stringConfig(config["database"])),
@@ -101,7 +102,7 @@ func NewMySQLConnector(config map[string]any) (*MySQLConnector, error) {
 		return connector.openPinned(dsn)
 	}
 	connector.query = connector.sanitizeQuery(stringConfig(config["query"]))
-	connector.tables = parseStringList(config["tables"])
+
 	connector.contentColumns = connector.splitColumns(config["content_columns"])
 	connector.metadataColumns = connector.splitColumns(config["metadata_columns"])
 	return connector, nil
@@ -253,42 +254,6 @@ func quoteMySQLTable(table string) string {
 	return "`" + strings.ReplaceAll(table, "`", "``") + "`"
 }
 
-func parseStringList(value any) []string {
-	var raw []string
-	switch typed := value.(type) {
-	case []string:
-		raw = typed
-	case []any:
-		raw = make([]string, 0, len(typed))
-		for _, item := range typed {
-			raw = append(raw, stringConfig(item))
-		}
-	case string:
-		if strings.TrimSpace(typed) != "" {
-			raw = strings.Split(typed, ",")
-		}
-	default:
-		return nil
-	}
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		trimmed := strings.TrimSpace(item)
-		if trimmed == "" {
-			continue
-		}
-		if _, exists := seen[trimmed]; exists {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // OpenSync opens one MySQL sync session.
 func (c *MySQLConnector) OpenSync(ctx context.Context, request SyncRequest) (SyncSession, error) {
 	if c.isTableXLSXMode() {
@@ -344,7 +309,7 @@ func (c *MySQLConnector) OpenPrune(ctx context.Context, request PruneRequest) (P
 	for _, base := range bases {
 		queries = append(queries, c.buildSlimQuery(base.sql))
 	}
-	return &mysqlPruneSession{connector: c, db: db, queries: queries, batchSize: c.batchSize}, nil
+	return &mysqlPruneSession{bases: bases, connector: c, db: db, queries: queries, batchSize: c.batchSize}, nil
 }
 
 // open builds a MySQL connection with Python-compatible settings. The default
@@ -419,19 +384,10 @@ func (c *MySQLConnector) baseQueries(ctx context.Context, db *sql.DB) ([]rdbmsQu
 	if err != nil {
 		return nil, err
 	}
-	var selected map[string]struct{}
-	if len(c.tables) > 0 {
-		selected = make(map[string]struct{}, len(c.tables))
-		for _, table := range c.tables {
-			selected[table] = struct{}{}
-		}
-	}
 	queries := make([]rdbmsQuery, 0, len(tables))
 	for _, table := range tables {
-		if selected != nil {
-			if _, ok := selected[table]; !ok {
-				continue
-			}
+		if !c.includes(table) {
+			continue
 		}
 		queries = append(queries, rdbmsQuery{name: table, sql: fmt.Sprintf("SELECT * FROM %s", quoteMySQLTable(table))})
 	}
@@ -815,7 +771,24 @@ func (s *mysqlSyncSession) NextBatch(ctx context.Context) (SyncBatch, error) {
 			// Skip rows that fail to convert (mirrors Python).
 			continue
 		}
-		if doc, ok := s.connector.rowToSourceDocument(row, columns); ok {
+		table := ""
+		if i := s.queryIndex - 1; i >= 0 && i < len(s.queryNames) {
+			table = s.queryNames[i]
+		}
+		projected := *s.connector
+		projected.contentColumns = s.connector.project(table, columns, s.connector.contentColumnsForRow(row, columns))
+		projected.metadataColumns = s.connector.project(table, columns, s.connector.metadataColumns)
+		if len(projected.contentColumns) == 0 {
+			return SyncBatch{}, fmt.Errorf("表 %s 没有可输出的内容列，请检查字段设置", table)
+		}
+		if doc, ok := projected.rowToSourceDocument(row, columns); ok {
+			if doc.Metadata == nil {
+				doc.Metadata = map[string]any{}
+			}
+			if table != "" {
+				doc.Metadata["table"] = table
+			}
+
 			if !s.includeResumed(doc) {
 				continue
 			}
@@ -957,6 +930,7 @@ func isMySQLUnknownColumn(err error) bool {
 }
 
 type mysqlPruneSession struct {
+	bases      []rdbmsQuery
 	connector  *MySQLConnector
 	db         *sql.DB
 	queries    []string
@@ -992,7 +966,14 @@ func (s *mysqlPruneSession) NextBatch(ctx context.Context) (PruneBatch, error) {
 		if err != nil {
 			continue
 		}
-		documents = append(documents, SlimDocument{SourceID: s.connector.buildDocumentID(row, columns)})
+		projected := *s.connector
+		if i := s.queryIndex - 1; s.connector.idColumn == "" && i >= 0 && i < len(s.bases) {
+			projected.contentColumns = s.connector.project(s.bases[i].name, columns, s.connector.contentColumnsForRow(row, columns))
+			if len(projected.contentColumns) == 0 {
+				return PruneBatch{}, fmt.Errorf("没有可输出的内容列，已停止清理")
+			}
+		}
+		documents = append(documents, SlimDocument{SourceID: projected.buildDocumentID(row, columns)})
 	}
 	return PruneBatch{Documents: documents}, nil
 }
@@ -1099,11 +1080,7 @@ func (c *MySQLConnector) tableExportColumns(columns []string) []string {
 			selected = append(selected, col)
 		}
 	}
-	if len(selected) == 0 {
-		out := make([]string, len(columns))
-		copy(out, columns)
-		return out
-	}
+
 	return selected
 }
 
@@ -1418,7 +1395,10 @@ func (s *mysqlTableSyncSession) readNextValidRow() (map[string]any, bool, error)
 		}
 		if s.columns == nil {
 			s.columns = columns
-			s.exportColumns = s.connector.tableExportColumns(columns)
+			s.exportColumns = s.connector.project(s.currentQuery.name, columns, s.connector.tableExportColumns(columns))
+			if len(s.exportColumns) == 0 {
+				return nil, false, fmt.Errorf("表 %s 没有可导出的字段，请检查字段设置", s.currentQuery.name)
+			}
 		}
 		return row, true, nil
 	}

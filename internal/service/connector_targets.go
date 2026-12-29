@@ -24,10 +24,14 @@ func (targets *ConnectorTargets) apply(ctx context.Context, tx *gorm.DB, c *enti
 	if targets == nil {
 		return nil
 	}
-	if targets.FolderID == "" && len(targets.KBIDs) == 0 {
+	if !c.IsSQLSource() && targets.FolderID == "" && len(targets.KBIDs) == 0 {
 		return fmt.Errorf("请选择目录或知识库")
 	}
 	switch c.Source {
+	case "mysql", "postgresql":
+		if targets.FolderID != "" {
+			return fmt.Errorf("数据库仅支持知识库目标")
+		}
 	case "feishu_wiki", "confluence", "s3", "github", "gitlab", "outlook", "imap", "rest_api":
 	default:
 		return fmt.Errorf("该连接类型不支持文档目录")
@@ -88,6 +92,15 @@ func (targets *ConnectorTargets) apply(ctx context.Context, tx *gorm.DB, c *enti
 }
 
 func (s *ConnectorService) saveSource(ctx context.Context, c *entity.Connector, targets *ConnectorTargets, updates map[string]any) error {
+	if raw, ok := updates["config"].(entity.ConnectorConfig); ok && c.IsSQLSource() {
+		if c.CatalogJSON == nil || fmt.Sprint(raw["host"]) != fmt.Sprint(c.Config["host"]) || fmt.Sprint(raw["port"]) != fmt.Sprint(c.Config["port"]) || fmt.Sprint(raw["database"]) != fmt.Sprint(c.Config["database"]) {
+			next := entity.Connector{Source: c.Source, Config: raw}
+			if err := initializeDatabaseCatalog(ctx, &next); err != nil {
+				return err
+			}
+			updates["catalog_json"] = next.CatalogJSON
+		}
+	}
 	return dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if targets != nil {
 			if err := s.connectorDAO.CancelRunningOrScheduledLogs(ctx, tx, c.ID); err != nil {
@@ -99,6 +112,24 @@ func (s *ConnectorService) saveSource(ctx context.Context, c *entity.Connector, 
 			updates["reset_at"] = time.Now().UnixMilli()
 			updates["target_folder_id"] = targets.FolderID
 			updates["status"] = string(entity.TaskStatusCancel)
+		}
+		if c.IsSQLSource() {
+			if _, ok := updates["config"]; ok {
+				if err := s.connectorDAO.CancelRunningOrScheduledLogs(ctx, tx, c.ID); err != nil {
+					return err
+				}
+				updates["status"] = dao.SyncStatusCancel
+				updates["reset_at"] = time.Now().UnixMilli()
+			}
+			updates["catalog_version"] = c.CatalogVersion + 1
+			result := tx.Model(&entity.Connector{}).Where("id = ? AND catalog_version = ?", c.ID, c.CatalogVersion).Updates(updates)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errOldCatalog
+			}
+			return nil
 		}
 		return s.connectorDAO.UpdateByID(ctx, tx, c.ID, updates)
 	})

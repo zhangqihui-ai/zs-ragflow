@@ -1,3 +1,6 @@
+import { DatabaseDetail } from "./database-detail";
+import { engines, linkDB } from "./database-model";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useListDataSource } from "@/pages/user-setting/data-source/hooks";
 import {
@@ -12,7 +15,7 @@ import {
   Sheet,
   Upload,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { lazy, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useWorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
 import {
@@ -28,6 +31,10 @@ import { FileDialog, type Operation } from "./dialogs";
 import { FileList } from "./file-list";
 import { ancestors, droppedFiles, FileKeys, listFiles, protectedEntry } from "./files-api";
 import "./sources.css";
+import "./database.css";
+const DataSourceDetail = lazy(
+  () => import("@/pages/user-setting/data-source/data-source-detail-page"),
+);
 
 function FileMenu({ open }: { open: (op: Operation) => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -138,13 +145,13 @@ function SourcePage({
   const external = path === externalPath;
   const client = useQueryClient();
   useEffect(() => {
-    if (!external || viewer) return;
+    if ((!external && !database) || viewer) return;
     const timer = setInterval(() => {
       if (!document.hidden) void client.invalidateQueries({ queryKey: ["data-source"] });
     }, 10000);
     return () => clearInterval(timer);
-  }, [client, external, viewer]);
-  const { list, categorizedList, isFetching } = useListDataSource(undefined, !viewer);
+  }, [client, external, database, viewer]);
+  const { list, categorizedList, isFetching } = useListDataSource(undefined, !viewer || database);
   const [op, setOp] = useState<Operation>();
   const [message, report] = useState("");
   const [revision, refresh] = useState(0);
@@ -249,11 +256,30 @@ function SourcePage({
       report("无法读取拖放的文件，请重新选择");
     }
   }
-  if (path === dataSourceDetail) {
+  if (path === dataSourceDetail || path.endsWith("/detail")) {
     const source = list?.find((x) => x.id === params.get("id"))?.source;
     if (!source && isFetching) return <p className="ks-empty">正在定位连接…</p>;
+    if (source && engines.includes(source))
+      return <Navigate replace to={linkDB(params.get("id")!)} />;
+    if (path.endsWith("/detail") && source)
+      return (
+        <div className="settings-scroll-content">
+          <DataSourceDetail />
+        </div>
+      );
     const base = source && Databases.includes(source) ? databasesPath : externalPath;
     return <Navigate replace to={source ? base + "/detail?" + params : base} />;
+  }
+  if (database && params.get("id")) {
+    const entry = list?.find((x) => x.id === params.get("id") && engines.includes(x.source));
+    return entry ? (
+      <DatabaseDetail key={entry.id} entry={entry} />
+    ) : (
+      <p className="ks-empty">
+        {isFetching ? "正在加载…" : "连接不存在或无权访问"}{" "}
+        <Link to={databasesPath}>返回数据库</Link>
+      </p>
+    );
   }
   const count = list?.filter((x) => Databases.includes(x.source)).length;
   const tabs = [
@@ -364,7 +390,9 @@ function SourcePage({
           <p className="ks-empty">{isFetching ? "正在加载连接…" : "连接列表加载失败"}</p>
         ) : (
           <Connections
-            groups={categorizedList.filter((x) => Databases.includes(x.id) === database)}
+            groups={categorizedList.filter((x) =>
+              viewer ? engines.includes(x.id) : Databases.includes(x.id) === database,
+            )}
           />
         ))}
       {path === tablesPath && (

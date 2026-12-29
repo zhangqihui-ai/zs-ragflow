@@ -1,3 +1,6 @@
+import { engines } from "./database-model";
+import { DatabaseEditor } from "./database-editor";
+import { DatabaseCard } from "./database-detail";
 import { SourceEditor } from "./source-editor";
 import { ExternalCard } from "./source-card";
 import { useState, type MouseEvent } from "react";
@@ -42,7 +45,7 @@ export function AddConnection({ database }: { database: boolean }) {
   function choose(e: MouseEvent<HTMLButtonElement>) {
     const id = e.currentTarget.value;
     close();
-    if (!database) {
+    if (!database || engines.includes(id)) {
       setSource(id);
       return;
     }
@@ -70,9 +73,12 @@ export function AddConnection({ database }: { database: boolean }) {
           ))}
         </Dialog>
       )}
-      {source && (
-        <SourceEditor source={source} title={dataSourceInfo[source].name} close={finish} />
-      )}
+      {source &&
+        (engines.includes(source) ? (
+          <DatabaseEditor source={source} close={finish} />
+        ) : (
+          <SourceEditor source={source} title={dataSourceInfo[source].name} close={finish} />
+        ))}
       {addingModalVisible && addSource && (
         <AddDataSourceModal
           visible
@@ -91,16 +97,20 @@ export function Connections({ groups }: { groups: ConnectorGroup[] }) {
     <div className="ks-connections">
       {groups.length ? (
         groups.map((group) =>
-          External.some((cat) => cat.keys.includes(group.id)) ? (
+          engines.includes(group.id) || External.some((cat) => cat.keys.includes(group.id)) ? (
             <section key={group.id} className="ks-provider">
               <h3>
                 {group.icon}
                 {group.name}
                 <small>{group.list.length}</small>
               </h3>
-              {group.list.map((entry) => (
-                <ExternalCard key={entry.id} title={group.name} entry={entry} />
-              ))}
+              {group.list.map((entry) =>
+                engines.includes(group.id) ? (
+                  <DatabaseCard key={entry.id} entry={entry} />
+                ) : (
+                  <ExternalCard key={entry.id} title={group.name} entry={entry} />
+                ),
+              )}
             </section>
           ) : (
             <AddedSourceCard key={group.id} {...group} />

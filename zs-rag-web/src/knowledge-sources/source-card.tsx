@@ -8,7 +8,7 @@ import { FileKeys } from "./files-api";
 import { Link } from "react-router";
 import { filesPath } from "../library-routes";
 
-const states: Record<string, string> = {
+export const states: Record<string, string> = {
   "0": "未启动",
   "1": "同步中",
   "2": "已停止",
@@ -23,7 +23,7 @@ const actions: Record<string, string> = {
   error: "错误",
   retained: "保留已有文档",
 };
-function LogRow({
+export function LogRow({
   log,
   retry,
   busy,
@@ -74,6 +74,13 @@ function LogRow({
         <p key={index}>
           {item.name} · {actions[item.action] ?? item.action}{" "}
           {item.size_bytes ? item.size_bytes + " B" : ""}
+          {item.table && (
+            <span className="block">
+              {item.table} {item.part ? "· 分片 " + item.part : ""}{" "}
+              {item.row_count != null && "· " + item.row_count + " 行"}{" "}
+              {item.column_count != null && "· " + item.column_count + " 列"} {item.columns}
+            </span>
+          )}
           {item.targets?.map((t) => (
             <span key={t.id} className="block">
               {t.name} · {actions[t.action] ?? t.action}
