@@ -1,6 +1,6 @@
 # 知识源 M1 验收记录
 
-使用 Docker Compose 开发环境、9223 前端和 Go 后端。[进入托管文件](http://localhost:9223/knowledge-sources/files) · [开发说明](./development.md)
+使用 Docker Compose 开发环境、9223 前端和 Go 后端。[进入托管文件](http://localhost:9223/knowledge-sources/files) · [V3 HTML 原型](./knowledge-source-preview-v3.html) · [开发说明](./development.md)
 
 ## 建议验收路径
 
