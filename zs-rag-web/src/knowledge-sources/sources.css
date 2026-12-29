@@ -182,12 +182,14 @@
 .ks-bulk strong {
   margin-right: auto;
 }
-.ks .ks-bulk button[value="delete"] {
+.ks :is(.ks-bulk, .ks-actions) button[value="delete"] {
   color: rgb(var(--state-error));
+}
+.ks .ks-bulk button[value="delete"] {
   border: 1px solid currentColor;
   border-radius: 999px;
 }
-.ks .ks-bulk button[value="delete"]:hover {
+.ks :is(.ks-bulk, .ks-actions) button[value="delete"]:hover {
   background: rgb(var(--state-error) / 0.08);
 }
 .ks-scroll {
@@ -490,6 +492,73 @@
 .ks-card-actions button:last-child {
   margin-left: auto;
   color: var(--muted);
+}
+.ks .ks-providers button img.ks-minio-logo {
+  width: 74px;
+  height: auto;
+  flex: none;
+}
+.ks-external-card {
+  grid-template-rows: auto 1fr auto;
+}
+:is(.ks-external-card, .ks-database-card) .ks-card-title {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+.ks-source-name {
+  display: grid;
+  gap: 7px;
+}
+.ks-source-name .ks-minio-logo {
+  width: 52px;
+  height: auto;
+}
+:is(.ks-external-card, .ks-database-card) .ks-card-title strong {
+  min-width: 0;
+  font-weight: 600;
+}
+:is(.ks-external-card, .ks-database-card) .ks-card-title [data-status] {
+  flex: none;
+}
+.ks-external-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  font-size: 13px;
+  margin: 0;
+}
+.ks-external-metrics dt {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.ks-external-metrics dd {
+  min-width: 0;
+  margin: 0;
+}
+.ks-external-metrics dd a:hover {
+  text-decoration: underline;
+}
+.ks-external-next {
+  grid-column: 1 / -1;
+}
+.ks-external-card .ks-card-actions .ks-external-sync {
+  background: var(--ks-hover);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+.ks-external-card .ks-card-actions .ks-external-sync:not(:disabled):hover {
+  color: var(--nav-active-text);
+  border-color: currentColor;
+}
+.ks-external-card .ks-card-actions .ks-external-more {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.ks-external-menu .ks-external-delete {
+  color: rgb(var(--state-error));
 }
 .ks-log {
   padding: 12px 0;

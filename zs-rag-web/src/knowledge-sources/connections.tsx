@@ -4,7 +4,7 @@ import { DatabaseCard } from "./database-detail";
 import { SourceEditor } from "./source-editor";
 import { ExternalCard } from "./source-card";
 import { useState, type MouseEvent } from "react";
-import { HardDrive, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { AddedSourceCard } from "@/pages/user-setting/data-source/component/added-source-card";
 import { useAddDataSource } from "@/pages/user-setting/data-source/hooks";
 import { useDataSourceInfo } from "@/pages/user-setting/data-source/constant";
@@ -16,7 +16,7 @@ export const CustomSources: Record<string, Omit<SourceTemplate, "id">> = {
   minio: {
     name: "MinIO",
     description: "连接自建 MinIO 对象存储服务",
-    icon: <HardDrive size={18} />,
+    icon: <img className="ks-minio-logo" src="/minio-logo.svg" alt="" />,
   },
 };
 const External = [
@@ -26,6 +26,10 @@ const External = [
   { title: "即时通讯 / 邮箱", keys: ["outlook", "imap"] },
   { title: "CRM / 客服 / 网页与接口", keys: ["rest_api"] },
 ];
+
+export function isExternalSource(source: string) {
+  return External.some((category) => category.keys.includes(source));
+}
 
 export function AddConnection({ database }: { database: boolean }) {
   const [visible, setVisible] = useState(false);
@@ -76,7 +80,7 @@ export function AddConnection({ database }: { database: boolean }) {
                 return (
                   <button type="button" key={id} value={id} onClick={choose}>
                     {info.icon}
-                    {info.name}
+                    {id === "minio" ? <span className="sr-only">{info.name}</span> : info.name}
                   </button>
                 );
               })}
@@ -104,24 +108,33 @@ export function AddConnection({ database }: { database: boolean }) {
 }
 
 export function Connections({ groups }: { groups: ConnectorGroup[] }) {
+  const databases = groups.filter((group) => engines.includes(group.id));
+  const otherGroups = groups.filter((group) => !engines.includes(group.id));
   return (
     <div className="ks-connections">
+      {!!databases.length && (
+        <section className="ks-provider" aria-label="数据库连接">
+          {databases.flatMap((group) =>
+            group.list.map((entry) => (
+              <DatabaseCard key={entry.id} entry={entry} engine={group.name} icon={group.icon} />
+            )),
+          )}
+        </section>
+      )}
       {groups.length ? (
-        groups.map((group) =>
-          engines.includes(group.id) || External.some((cat) => cat.keys.includes(group.id)) ? (
-            <section key={group.id} className="ks-provider">
-              <h3>
-                {group.icon}
-                {group.name}
-                <small>{group.list.length}</small>
-              </h3>
-              {group.list.map((entry) =>
-                engines.includes(group.id) ? (
-                  <DatabaseCard key={entry.id} entry={entry} />
-                ) : (
-                  <ExternalCard key={entry.id} title={group.name} entry={entry} />
-                ),
+        otherGroups.map((group) =>
+          isExternalSource(group.id) ? (
+            <section key={group.id} className="ks-provider" aria-label={group.name}>
+              {group.id !== "minio" && (
+                <h3>
+                  {group.icon}
+                  {group.name}
+                  <small>{group.list.length}</small>
+                </h3>
               )}
+              {group.list.map((entry) => (
+                <ExternalCard key={entry.id} title={group.name} entry={entry} />
+              ))}
             </section>
           ) : (
             <AddedSourceCard key={group.id} {...group} />

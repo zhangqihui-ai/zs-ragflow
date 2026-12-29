@@ -1,5 +1,6 @@
 import { BookList, Workbook, ImportBook, useBooks } from "./workbooks";
 import { DatabaseDetail } from "./database-detail";
+import { ExternalLogs } from "./external-logs";
 import { engines, linkDB } from "./database-model";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +28,13 @@ import {
   tablesPath,
 } from "../library-routes";
 import { dataSourceDetail } from "../settings/routes";
-import { AddConnection, Connections, CustomSources, Databases } from "./connections";
+import {
+  AddConnection,
+  Connections,
+  CustomSources,
+  Databases,
+  isExternalSource,
+} from "./connections";
 import { FileDialog, type Operation } from "./dialogs";
 import { FileList } from "./file-list";
 import { ancestors, droppedFiles, FileKeys, listFiles, protectedEntry } from "./files-api";
@@ -280,6 +287,19 @@ function SourcePage({
       <p className="ks-empty">
         {isFetching ? "正在加载…" : "连接不存在或无权访问"}{" "}
         <Link to={databasesPath}>返回数据库</Link>
+      </p>
+    );
+  }
+  if (external && params.get("id")) {
+    const entry = list?.find(
+      (x) => x.id === params.get("id") && isExternalSource(x.source) && x.can_manage !== false,
+    );
+    return !viewer && entry ? (
+      <ExternalLogs key={entry.id} entry={entry} />
+    ) : (
+      <p className="ks-empty">
+        {!viewer && isFetching ? "正在加载…" : "连接不存在或无权访问"}{" "}
+        <Link to={externalPath}>返回外部文档源</Link>
       </p>
     );
   }

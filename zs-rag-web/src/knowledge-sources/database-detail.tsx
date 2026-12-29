@@ -8,14 +8,15 @@ import {
   useRef,
   type ChangeEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, History as HistoryIcon, Table2 } from "lucide-react";
 import { databasesPath } from "../library-routes";
 import { DatabaseEditor } from "./database-editor";
 import { Associations, Dialog } from "./dialogs";
-import { connector, logs, sourceError, type SyncLog } from "./external-api";
-import { LogRow, states } from "./source-card";
+import { connector, sourceError, type SyncLog } from "./external-api";
+import { states, SyncHistory, SyncLogKeys } from "./sync-history";
 import {
   databaseName,
   linkDB,
@@ -29,29 +30,58 @@ import { Relations } from "./relations";
 import { scopedStorageKey } from "./storage-scope";
 import { Structure } from "./structure";
 
-export function DatabaseCard({ entry }: { entry: SourceEntry }) {
+export function DatabaseCard({
+  entry,
+  engine,
+  icon,
+}: {
+  entry: SourceEntry;
+  engine: string;
+  icon: ReactNode;
+}) {
   const { id, name, status, kb_ids } = entry;
   const viewer = useWorkspaceReadOnly() || !entry.can_manage;
   return (
-    <article className="ks-connection">
-      <Link className="db-card" to={linkDB(id)}>
+    <article className="ks-connection ks-database-card">
+      <Link className="db-card" to={linkDB(id)} aria-label={name + " · 数据表"}>
         <div className="ks-card-title">
-          <strong>{name}</strong>
+          <div className="ks-source-name">
+            <div className="ks-database-engine" data-engine={entry.source}>
+              {icon}
+              {engine}
+            </div>
+            <strong className="truncate" title={name}>
+              {name}
+            </strong>
+          </div>
           <span data-status={status}>{states[status] ?? "未启动"}</span>
         </div>
         {viewer ? (
           <small>只读结构</small>
         ) : (
-          <small>
-            {kb_ids?.length ? "已关联 " + kb_ids.length + " 个知识库" : "未关联知识库"}　·　每{" "}
-            {entry.refresh_freq} 分钟同步
-          </small>
+          <dl className="ks-external-metrics">
+            <div>
+              <dt>知识库</dt>
+              <dd>{kb_ids?.length ? "已关联 " + kb_ids.length + " 个" : "未关联"}</dd>
+            </div>
+            <div>
+              <dt>同步周期</dt>
+              <dd>每 {entry.refresh_freq} 分钟</dd>
+            </div>
+          </dl>
         )}
       </Link>
       <div className="ks-card-actions">
-        <Link to={linkDB(id, 1)}>查看表</Link>
-        {!viewer && <Link to={linkDB(id, 2)}>同步日志</Link>}
-        <Link to={linkDB(id)}>数据表 →</Link>
+        <Link className="ks-database-view" to={linkDB(id, 1)}>
+          <Table2 size={14} />
+          查看表
+        </Link>
+        {!viewer && (
+          <Link to={linkDB(id, 2)}>
+            <HistoryIcon size={14} />
+            同步日志
+          </Link>
+        )}
       </div>
     </article>
   );
@@ -133,7 +163,7 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
   function refresh() {
     void client.invalidateQueries({ queryKey: ["data-source"] });
     void client.invalidateQueries({ queryKey: ["db-catalog", id] });
-    void client.invalidateQueries({ queryKey: ["source-logs", id] });
+    void client.invalidateQueries({ queryKey: SyncLogKeys.source(id) });
   }
   async function run(fn: () => Promise<unknown>, removed = false) {
     wait(true);
@@ -279,7 +309,7 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
       </div>
       {!modal && alert}
       {tab === 2 ? (
-        <History id={id} busy={busy || blocked || running} retry={retry} />
+        <SyncHistory id={id} busy={busy || blocked || running} retry={retry} />
       ) : schema.isError ? (
         <p role="alert">
           {sourceError(schema.error)} <button onClick={refresh}>重新加载</button>
@@ -442,7 +472,9 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
         <Dialog title="结构变更" close={close} busy={busy}>
           {diff.changes?.length ? (
             <>
-              <p>应用后暂停调度。新增表确认后按当前选表范围生效；已有表的新增字段默认关闭并隐藏，失效对象的备注和历史文档保留。</p>
+              <p>
+                应用后暂停调度。新增表确认后按当前选表范围生效；已有表的新增字段默认关闭并隐藏，失效对象的备注和历史文档保留。
+              </p>
               {diff.changes.map((s, i) => (
                 <div key={i}>{s}</div>
               ))}
@@ -470,61 +502,6 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
           busy={busy}
           error={error}
         />
-      )}
-    </div>
-  );
-}
-
-function History({
-  id,
-  busy,
-  retry,
-}: {
-  id: string;
-  busy: boolean;
-  retry: (log: SyncLog) => void;
-}) {
-  const [page, go] = useState(1);
-  const [status, set] = useState("");
-  const q = useQuery({
-    queryKey: ["source-logs", id, page, status],
-    queryFn: ({ signal }) => logs(id, page, status, signal),
-    refetchInterval: 5000,
-  });
-  function filter(e: ChangeEvent<HTMLSelectElement>) {
-    set(e.target.value);
-    go(1);
-  }
-  function flip(e: MouseEvent<HTMLButtonElement>) {
-    go(Number(e.currentTarget.value));
-  }
-  return (
-    <div className="db-history">
-      <div className="db-line">
-        <select onChange={filter} value={status}>
-          <option value="">全部状态</option>
-          {Object.entries(states).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-        <button disabled={page === 1} onClick={flip} value={page - 1}>
-          上一页
-        </button>
-        {page}
-        <button disabled={page * 10 >= (q.data?.total ?? 0)} value={page + 1} onClick={flip}>
-          下一页
-        </button>
-      </div>
-      {q.isError ? (
-        sourceError(q.error)
-      ) : !q.data ? (
-        "正在加载…"
-      ) : q.data.logs?.length ? (
-        q.data.logs.map((log) => <LogRow key={log.id} log={log} busy={busy} retry={retry} />)
-      ) : (
-        <p className="ks-empty">暂无同步日志</p>
       )}
     </div>
   );

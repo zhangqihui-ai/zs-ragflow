@@ -2,6 +2,31 @@
   display: grid;
   gap: 12px;
 }
+.ks-database-card {
+  grid-template-rows: 1fr auto;
+}
+.ks-database-engine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ks-database-engine :is(img, svg) {
+  width: var(--ks-engine-icon-size, 16px);
+  height: var(--ks-engine-icon-size, 16px);
+  flex: none;
+}
+.ks-database-engine[data-engine="mysql"] {
+  --ks-engine-icon-size: 26px;
+}
+.ks .ks-card-actions .ks-database-view {
+  background: var(--ks-hover);
+  border: 1px solid var(--border);
+}
+.ks .ks-card-actions .ks-database-view:hover {
+  border-color: currentColor;
+}
 .ks .ks-card-actions a,
 .db-page button,
 .db-form button {
