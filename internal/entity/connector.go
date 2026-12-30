@@ -185,13 +185,15 @@ func (SyncLogs) TableName() string {
 
 // SyncLogTarget records what happened to the link in each destination dataset.
 type SyncLogTarget struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Action string `json:"action"`
+	DocumentID string `json:"document_id,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Action     string `json:"action"`
 }
 
 // SyncLogItem describes one synced document or table recorded in sync_logs.sync_detail.
 type SyncLogItem struct {
+	Error       string          `json:"error,omitempty"`
 	Targets     []SyncLogTarget `json:"targets,omitempty"`
 	Name        string          `json:"name"`
 	Table       string          `json:"table,omitempty"`

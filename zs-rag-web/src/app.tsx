@@ -80,9 +80,9 @@ const groups = [
   {
     label: "知识空间",
     items: [
+      { label: "知识源", icon: FolderOpen, href: filesPath },
       datasets,
       { label: "知识编译", icon: Workflow, href: knowledgeCompilationHref },
-      { label: "知识源", icon: FolderOpen, href: filesPath },
     ],
   },
   {

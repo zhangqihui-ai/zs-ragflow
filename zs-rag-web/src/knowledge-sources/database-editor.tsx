@@ -1,8 +1,9 @@
-import { useEffect, useState, type ChangeEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
+import { RefreshCw, Search, Table2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "./dialogs";
 import { connector, sourceError, type SourceDetail } from "./external-api";
-import { databaseName, selected, type Scope } from "./database-model";
+import { databaseName, type Scope } from "./database-model";
 
 type Config = {
   host: string;
@@ -23,18 +24,17 @@ type Config = {
   table_scope: Scope;
   tables: string[];
 };
-const choices = { all: "同步全部表", selected: "手动选择", except: "排除指定表" };
 const steps = ["连接配置", "同步与选表", "高级设置"];
+const Intervals = [5, 15, 30, 60, 360, 720, 1440];
+const DefaultInterval = 60;
 export function DatabaseEditor({
   source,
   entry,
   close,
-  saved,
 }: {
   source: string;
   entry?: SourceEntry;
   close: () => void;
-  saved?: () => void;
 }) {
   const mysql = source === "mysql";
   const client = useQueryClient();
@@ -57,14 +57,15 @@ export function DatabaseEditor({
     tables: [],
   });
   const [name, setName] = useState(entry?.name ?? "");
-  const [timing, schedule] = useState({ refresh_freq: 60, timeout_secs: 1740 });
+  const [interval, setIntervalChoice] = useState(String(DefaultInterval));
+  const [customMinutes, setCustomMinutes] = useState("");
+  const [timeoutSeconds, setTimeoutSeconds] = useState("1740");
   const [step, go] = useState(0);
   const [tested, test] = useState(false);
   const [busy, wait] = useState(!!entry);
   const [error, report] = useState("");
   const [tables, list] = useState<string[] | null>(null);
   const [word, search] = useState("");
-  const [drafts, draft] = useState<Record<Scope, string[]>>({ all: [], selected: [], except: [] });
   const [original, remember] = useState<SourceDetail>();
   const id = entry?.id;
   useEffect(() => {
@@ -91,8 +92,11 @@ export function DatabaseEditor({
             password: c.credentials?.password ?? "",
           },
         }));
-        draft((prev) => ({ ...prev, [scope]: tables }));
-        schedule({ refresh_freq: d.refresh_freq, timeout_secs: d.timeout_secs });
+        const minutes = d.refresh_freq ?? DefaultInterval;
+        const preset = Intervals.includes(minutes);
+        setIntervalChoice(preset ? String(minutes) : "custom");
+        setCustomMinutes(preset ? "" : String(minutes));
+        setTimeoutSeconds(String(d.timeout_secs ?? 1740));
         remember(d);
       })
       .catch((e) => {
@@ -104,9 +108,36 @@ export function DatabaseEditor({
     return () => controller.abort();
   }, [id]);
   const sql = !!cfg.query.trim();
-  const filtered = tables?.filter((n) => n.toLowerCase().includes(word.toLowerCase())) ?? [];
-  const count = tables?.filter((n) => selected(cfg.table_scope, cfg.tables, n)).length;
-  const missing = cfg.tables.filter((n) => tables && !tables.includes(n));
+  const snapshot = mysql && cfg.sync_mode === "table_xlsx";
+  const custom = interval === "custom";
+  const minutes = Number(custom ? customMinutes : interval);
+  const seconds = Number(timeoutSeconds);
+  function chooseInterval(e: ChangeEvent<HTMLSelectElement>) {
+    setIntervalChoice(e.target.value);
+  }
+  function changeMinutes(e: ChangeEvent<HTMLInputElement>) {
+    setCustomMinutes(e.target.value);
+  }
+  function changeTimeout(e: ChangeEvent<HTMLInputElement>) {
+    setTimeoutSeconds(e.target.value);
+  }
+  const term = word.trim().toLowerCase();
+  const visible = tables?.filter((n) => n.toLowerCase().includes(term)) ?? [];
+  const available = new Set(tables);
+  const configured = new Set(cfg.tables);
+  const checked =
+    cfg.table_scope === "selected"
+      ? configured
+      : new Set(tables?.filter((name) => cfg.table_scope === "all" || !configured.has(name)));
+  const missing = tables ? [...checked].filter((name) => !available.has(name)) : [];
+  const count = checked.size - missing.length;
+  const visibleChecked = visible.filter((n) => checked.has(n)).length;
+  const allBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (allBox.current) {
+      allBox.current.indeterminate = visibleChecked > 0 && visibleChecked < visible.length;
+    }
+  }, [visibleChecked, visible.length, step, cfg.table_scope, sql]);
   function change(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
     const { name: key, value, type } = e.target;
     const v = type === "number" ? Number(value) : value;
@@ -116,21 +147,15 @@ export function DatabaseEditor({
     }
     if (key === "username" || key === "password")
       set({ ...cfg, credentials: { ...cfg.credentials, [key]: value } });
-    else if (key in timing) schedule({ ...timing, [key]: v });
     else set({ ...cfg, [key]: v });
   }
   function input(
-    key: keyof Config | "username" | "password" | keyof typeof timing,
+    key: keyof Config | "username" | "password",
     label: string,
     type = "text",
     min = 1,
   ) {
-    const value =
-      key === "username" || key === "password"
-        ? cfg.credentials[key]
-        : key in timing
-          ? timing[key as keyof typeof timing]
-          : cfg[key as keyof Config];
+    const value = key === "username" || key === "password" ? cfg.credentials[key] : cfg[key];
     return (
       <label>
         {label}
@@ -145,27 +170,25 @@ export function DatabaseEditor({
       </label>
     );
   }
-  function choose(e: ChangeEvent<HTMLInputElement>) {
-    const scope = e.target.value as Scope;
-    draft({ ...drafts, [cfg.table_scope]: cfg.tables });
-    set({ ...cfg, table_scope: scope, tables: drafts[scope] });
+  function selectTables(names: string[], enabled: boolean) {
+    const next = new Set(checked);
+    for (const name of names) {
+      if (enabled) next.add(name);
+      else next.delete(name);
+    }
+    set({ ...cfg, table_scope: "selected", tables: [...next] });
   }
   function toggle(e: ChangeEvent<HTMLInputElement>) {
-    const { value, checked } = e.target;
-    set({
-      ...cfg,
-      tables: checked ? [...cfg.tables, value] : cfg.tables.filter((x) => x !== value),
-    });
+    selectTables([e.target.value], e.target.checked);
   }
-  function remove(e: MouseEvent<HTMLButtonElement>) {
-    const n = e.currentTarget.value;
-    set({ ...cfg, tables: cfg.tables.filter((x) => x !== n) });
+  function toggleVisible(e: ChangeEvent<HTMLInputElement>) {
+    selectTables(visible, e.target.checked);
   }
-  function all() {
-    set({ ...cfg, tables: [...new Set([...cfg.tables, ...filtered])] });
+  function removeMissing() {
+    selectTables(missing, false);
   }
   function clear() {
-    set({ ...cfg, tables: [] });
+    set({ ...cfg, table_scope: "selected", tables: [] });
   }
   function query(e: ChangeEvent<HTMLInputElement>) {
     search(e.target.value);
@@ -208,15 +231,23 @@ export function DatabaseEditor({
       return;
     }
     if (!tested || busy) return;
+    if (!Number.isSafeInteger(minutes) || minutes < 1) {
+      go(2);
+      report("同步间隔请填写至少 1 分钟的整数。");
+      return;
+    }
+    if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 86400) {
+      go(2);
+      report("单次超时请填写 1 至 86400 之间的整数秒数。");
+      return;
+    }
     if (
-      ![cfg.batch_size, cfg.port, timing.refresh_freq, timing.timeout_secs].every(
-        (n) => Number.isInteger(n) && n > 0,
-      ) ||
+      ![cfg.batch_size, cfg.port].every((n) => Number.isInteger(n) && n > 0) ||
       cfg.port > 65535 ||
       cfg.max_rows_per_file < 0 ||
       !Number.isInteger(cfg.max_rows_per_file)
     ) {
-      report("请检查端口、批次、同步时间和行数");
+      report("请检查端口、批次大小和单文件最大行数");
       return;
     }
     if (
@@ -246,12 +277,16 @@ export function DatabaseEditor({
         source,
         name: name.trim(),
         config,
-        ...timing,
+        refresh_freq: minutes,
+        timeout_secs: seconds,
         catalog_version: original?.catalog_version,
         confirm_projection: sql && cfg.query !== original?.config.query,
       });
       void client.invalidateQueries({ queryKey: ["data-source"] });
-      saved?.();
+      if (id) {
+        void client.invalidateQueries({ queryKey: ["db-catalog", id] });
+        void client.invalidateQueries({ queryKey: ["source-logs", id] });
+      }
       close();
     } catch (e) {
       report(sourceError(e));
@@ -259,6 +294,51 @@ export function DatabaseEditor({
       wait(false);
     }
   }
+  const columnSettings = (
+    <>
+      <div className="db-pair">
+        <label>
+          ID 列（可选）
+          <input
+            name="id_column"
+            value={cfg.id_column ?? ""}
+            onChange={change}
+            placeholder="例如 id"
+          />
+          <small>
+            {snapshot
+              ? "按此列排序后导出，建议选择唯一且稳定的列。"
+              : "唯一标识每条记录，便于更新对应的知识库文档。"}
+          </small>
+        </label>
+        {!snapshot && (
+          <label>
+            时间戳列（可选）
+            <input
+              name="timestamp_column"
+              value={cfg.timestamp_column ?? ""}
+              onChange={change}
+              placeholder="例如 updated_at"
+            />
+            <small>按此列筛选新增和更新的记录。留空时每次读取全部记录。</small>
+          </label>
+        )}
+      </div>
+      <label>
+        自定义 SQL（可选）
+        <textarea
+          name="query"
+          rows={3}
+          value={cfg.query}
+          onChange={change}
+          placeholder="仅支持只读查询"
+        />
+        <small>
+          填写后按查询结果同步，忽略选表范围和字段开关。请在查询中明确指定允许同步的列。
+        </small>
+      </label>
+    </>
+  );
   return (
     <Dialog title={(id ? "编辑" : "添加") + " · " + databaseName(source)} close={close} busy={busy}>
       <div className="ks-steps">
@@ -330,99 +410,149 @@ export function DatabaseEditor({
                 {input("file_extension", "扩展名")}
               </div>
             )}
-            {mysql && (
-              <>
-                <div className="ks-top">
-                  <strong>同步表范围</strong>
-                  <button onClick={connect}>刷新表清单</button>
-                </div>
-                {sql ? (
-                  <p>自定义 SQL 优先，选表草稿已保留。</p>
-                ) : (
-                  <>
-                    <div className="db-ranges">
-                      {Object.entries(choices).map(([k, v]) => (
-                        <label key={k}>
+            {mysql &&
+              (sql ? (
+                <p>自定义 SQL 优先，选表草稿已保留。</p>
+              ) : (
+                <section className="db-picker">
+                  <div className="db-picker-title">
+                    <strong aria-live="polite">
+                      选择数据表{tables && "（" + count + " / " + available.size + "）"}
+                    </strong>
+                    <button onClick={connect} title="刷新表清单">
+                      <RefreshCw size={14} /> 刷新
+                    </button>
+                  </div>
+                  <label className="form-field">
+                    <Search size={15} />
+                    <input
+                      type="search"
+                      aria-label="搜索表名"
+                      placeholder="搜索表名"
+                      value={word}
+                      onChange={query}
+                    />
+                  </label>
+                  <div className="db-picker-box">
+                    <div className="db-picker-head">
+                      <label>
+                        <input
+                          ref={allBox}
+                          type="checkbox"
+                          disabled={!visible.length}
+                          checked={visible.length > 0 && visibleChecked === visible.length}
+                          onChange={toggleVisible}
+                        />
+                        {term ? "全选搜索结果（" + visible.length + "）" : "全选"}
+                      </label>
+                      <button onClick={clear} disabled={!checked.size}>
+                        全部清空
+                      </button>
+                    </div>
+                    <div className="db-picker-list">
+                      {visible.map((n) => (
+                        <label key={n}>
                           <input
-                            type="radio"
-                            checked={cfg.table_scope === k}
-                            value={k}
-                            onChange={choose}
+                            type="checkbox"
+                            value={n}
+                            checked={checked.has(n)}
+                            onChange={toggle}
                           />
-                          {v}
+                          <Table2 size={14} />
+                          <span className="truncate" title={n}>
+                            {n}
+                          </span>
                         </label>
                       ))}
+                      {!visible.length && (
+                        <p>{!tables ? "请刷新表清单" : term ? "没有匹配的数据表" : "暂无数据表"}</p>
+                      )}
                     </div>
-                    <small>
-                      {cfg.table_scope === "all"
-                        ? "同步当前已确认的全部表；源库新增表需在「检查结构变更」确认后纳入。"
-                        : cfg.table_scope === "selected"
-                          ? "仅同步已勾选的表；清空后暂停同步，源库新增表不自动纳入。"
-                          : "同步除排除项外已确认的表；源库新增表在「检查结构变更」确认后自动纳入，除非已排除。"}
-                    </small>
-                    {cfg.table_scope !== "all" && (
-                      <>
-                        <div className="ks-tools">
-                          <input
-                            type="search"
-                            placeholder="搜索表名"
-                            value={word}
-                            onChange={query}
-                          />
-                          <button onClick={all}>全选筛选结果</button>
-                          <button onClick={clear}>清空</button>
-                        </div>
-                        <div className="ks-chosen">
-                          {cfg.tables.map((n) => (
-                            <button key={n} value={n} onClick={remove}>
-                              {n} ×
-                            </button>
-                          ))}
-                        </div>
-                        <div className="ks-options">
-                          {filtered.map((n) => (
-                            <label key={n}>
-                              <input
-                                type="checkbox"
-                                value={n}
-                                checked={cfg.tables.includes(n)}
-                                onChange={toggle}
-                              />
-                              {n}
-                            </label>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                    {missing.length > 0 && <p role="alert">失效表　{missing.join("、")}</p>}
-                    <p>
-                      {count === 0
-                        ? "没有有效表，保存后暂停同步"
-                        : count === undefined
-                          ? "请刷新表清单"
-                          : "将同步 " + count + " 张表"}
-                    </p>
-                  </>
-                )}
-              </>
-            )}
+                  </div>
+                  {missing.length > 0 && (
+                    <div className="db-picker-title">
+                      <p role="alert">失效表：{missing.join("、")}</p>
+                      <button onClick={removeMissing}>移除失效表</button>
+                    </div>
+                  )}
+                  {tables && !count && <p>未选择有效表，保存后暂停同步。</p>}
+                </section>
+              ))}
           </>
         )}
         {step === 2 && (
-          <>
+          <section className="db-advanced">
             <div className="db-pair">
-              {input("id_column", "ID 列")}
-              {input("timestamp_column", "时间戳列")}
-              {input("batch_size", "批次大小", "number")}
-              {input("refresh_freq", "同步间隔（分钟）", "number")}
-              {input("timeout_secs", "超时（秒）", "number")}
+              <div className="db-frequency">
+                <label>
+                  同步间隔
+                  <select value={interval} onChange={chooseInterval}>
+                    {Intervals.map((n) => (
+                      <option key={n} value={n}>
+                        {n < 60 ? n + " 分钟" : n / 60 + " 小时"}
+                        {n === DefaultInterval ? "（默认）" : ""}
+                      </option>
+                    ))}
+                    <option value="custom">自定义</option>
+                  </select>
+                </label>
+                {custom && (
+                  <label>
+                    自定义间隔（分钟）
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      placeholder="输入正整数"
+                      value={customMinutes}
+                      onChange={changeMinutes}
+                    />
+                  </label>
+                )}
+                <small>
+                  {snapshot
+                    ? "每次读取完整表快照，间隔越短，源库负载越高。"
+                    : "两次定时同步之间的等待时间，默认 60 分钟。"}
+                </small>
+              </div>
+              <label>
+                单次超时（秒）
+                <input
+                  type="number"
+                  min={1}
+                  max={86400}
+                  step={1}
+                  value={timeoutSeconds}
+                  onChange={changeTimeout}
+                />
+                <small>单次同步的执行时限，超时后中止任务。默认 1740 秒（29 分钟）。</small>
+              </label>
             </div>
-            <label>
-              自定义 SQL
-              <textarea name="query" rows={4} value={cfg.query} onChange={change} />
-            </label>
-            <p>填写后将使用 SQL 结果列，忽略源表范围。请仅使用只读查询。</p>
-          </>
+            {snapshot ? (
+              <details open={!!original?.config.id_column || !!original?.config.query}>
+                <summary>
+                  更多参数 <small>ID 列、自定义 SQL</small>
+                </summary>
+                {columnSettings}
+              </details>
+            ) : (
+              <>
+                <label>
+                  批次大小（行）
+                  <input
+                    type="number"
+                    name="batch_size"
+                    min={1}
+                    step={1}
+                    value={cfg.batch_size || ""}
+                    onChange={change}
+                  />
+                  <small>每批处理的记录数。调大可减少批次数，但会增加内存占用。</small>
+                </label>
+                {columnSettings}
+              </>
+            )}
+          </section>
         )}
       </fieldset>
       {error && <p role="alert">{error}</p>}
@@ -432,7 +562,7 @@ export function DatabaseEditor({
           : "保存后可查看表结构。关联知识库后再手动同步。"}
       </p>
       <footer>
-        <button disabled={busy} value="test" onClick={connect}>
+        <button data-tested={tested} disabled={busy} value="test" onClick={connect}>
           {tested ? "✓ 测试通过" : "测试连接"}
         </button>
         {step > 0 && (

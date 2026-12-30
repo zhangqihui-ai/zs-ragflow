@@ -420,6 +420,13 @@ func (d *SyncTaskDAO) HandleTransientFailure(ctx context.Context, taskID, connec
 	return attempts, failed, err
 }
 
+// SaveFailedSyncDetail captures partial results without advancing the checkpoint.
+func (d *SyncTaskDAO) SaveFailedSyncDetail(ctx context.Context, taskID, detail string) error {
+	return d.db.WithContext(ctx).Model(&entity.SyncLogs{}).
+		Where("id = ? AND status = ?", taskID, SyncStatusRunning).
+		Update("sync_detail", detail).Error
+}
+
 // CompleteSyncTask marks SYNC done and creates the next schedule task.
 func (d *SyncTaskDAO) CompleteSyncTask(ctx context.Context, taskContext SyncTaskContext, pollRangeEnd time.Time, newDocs, totalDocs, errorCount int64, errorMsg, syncDetail string) (string, error) {
 	var nextTaskID string
@@ -434,6 +441,8 @@ func (d *SyncTaskDAO) CompleteSyncTask(ctx context.Context, taskContext SyncTask
 		}
 		if syncDetail != "" {
 			updates["sync_detail"] = syncDetail
+		} else {
+			updates["sync_detail"] = nil
 		}
 		result := tx.Model(&entity.SyncLogs{}).Where("id = ? AND status = ?", taskContext.Task.ID, SyncStatusRunning).Updates(updates)
 		if result.Error != nil {

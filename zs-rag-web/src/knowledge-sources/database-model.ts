@@ -1,6 +1,6 @@
 import { databasesPath } from "../library-routes";
 export const engines = ["mysql", "postgresql"];
-export const tabs = ["数据表", "结构与数据", "同步日志"];
+export const tabs = ["数据表", "结构与数据"];
 export type Scope = "all" | "selected" | "except";
 export type Field = {
   name: string;

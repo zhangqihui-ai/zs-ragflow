@@ -56,8 +56,7 @@
 .db-page [role="alert"] {
   color: var(--danger);
 }
-.db-line,
-.db-ranges {
+.db-line {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -108,21 +107,84 @@
   gap: 12px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.ks-modal .db-form :is(.db-ranges, .ks-options) label {
+.db-advanced,
+.db-frequency {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.db-advanced .db-pair {
+  align-items: start;
+  gap: 16px;
+}
+.db-frequency {
+  gap: 6px;
+}
+.db-advanced small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.db-advanced details {
+  border-block: 1px solid var(--border);
+}
+.db-advanced summary {
+  padding-block: 12px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.db-advanced summary small {
+  margin-left: 6px;
+}
+.db-advanced details > :not(summary) {
+  margin-bottom: 14px;
+}
+.db-advanced textarea {
+  resize: vertical;
+  font-family: monospace;
+}
+.ks-modal .db-form:has(.db-advanced) + p {
+  margin-top: 14px;
+}
+.db-picker {
+  --picker-color: rgb(var(--state-success));
+  --picker-tint: color-mix(in srgb, var(--picker-color) 10%, var(--surface));
+  --picker-text: color-mix(in srgb, var(--picker-color) 62%, var(--ink));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.db-picker-title,
+.db-picker-head {
   display: flex;
-  flex-direction: row;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
 }
-.ks-modal .db-form .db-ranges label {
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  flex: 1 1 170px;
+.db-picker-title strong {
+  font-size: 14px;
+  font-weight: 600;
 }
-.db-ranges label:has(:checked) {
-  background: var(--ks-hover);
-  color: var(--nav-active-text);
+.db-picker-title button,
+.db-picker-head button {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.db-picker-title button,
+.db-picker-head button {
+  min-height: 28px;
+  padding: 4px 7px;
+}
+.ks-modal .db-form .db-picker label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
 }
 .ks-modal .db-form input:is([type="radio"], [type="checkbox"]) {
   flex: none;
@@ -132,12 +194,58 @@
   padding: 0;
   margin: 0;
 }
-.db-form .ks-tools input {
-  flex: 1 1 150px;
+.db-picker input[type="checkbox"] {
+  accent-color: var(--picker-color);
 }
-.db-form .ks-options {
-  max-height: 210px;
+.db-picker > p {
+  margin: 0 0 4px;
+}
+.ks-modal .db-form .db-picker .form-field {
+  padding-block: 0;
+  cursor: text;
+}
+.db-picker .form-field input[type="search"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.db-picker-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.db-picker-head {
+  background: var(--page);
+  padding: 4px 6px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.db-picker-list {
+  max-height: clamp(112px, 90dvh - 420px, 400px);
   overflow: auto;
+  overscroll-behavior: contain;
+}
+.db-picker-list label {
+  padding: 0 12px;
+  min-height: 33px;
+}
+.db-picker-list label svg {
+  flex: none;
+  color: var(--muted);
+}
+.db-picker-list label:has(:checked) {
+  color: var(--picker-text);
+  background: var(--picker-tint);
+  font-weight: 500;
+}
+.db-picker-list label:has(:checked) svg {
+  color: inherit;
+}
+.db-picker-list label:hover {
+  background: color-mix(in srgb, var(--picker-color) 16%, var(--surface));
+}
+.db-picker-list p {
+  text-align: center;
+  padding: 20px;
 }
 .db-page .ks-scroll {
   flex: 1;
@@ -182,8 +290,67 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
+.ks-modal:has(> .db-history) {
+  width: min(920px, 94vw);
+}
+.ks-modal[open]:has(> .db-history) {
+  display: flex;
+  flex-direction: column;
+  height: min(660px, 90dvh);
+}
+.ks-modal:has(> .db-history) > header {
+  flex-wrap: nowrap;
+}
 .db-history {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.db-history > .db-line {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.db-history .db-line button {
+  border: 1px solid var(--border);
+}
+.db-history .db-line button:nth-of-type(2) {
+  margin-left: auto;
+}
+.db-history .ks-log-list {
+  flex: 1;
   overflow: auto;
+  overscroll-behavior: contain;
+  transition: opacity 150ms ease;
+}
+.db-history .ks-log-list[aria-busy="true"] {
+  opacity: 0.65;
+}
+.ks-modal .db-history .dataset-pagination {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.db-history .dataset-pagination > span:first-child {
+  margin-right: auto;
+}
+.db-history .dataset-pagination form {
+  flex: none;
+  gap: 8px;
+}
+.ks-modal .db-history .dataset-pagination input[type="number"] {
+  width: auto;
+  min-width: 40px;
+  max-width: 9ch;
+  flex: none;
+}
+.db-history .dataset-pagination button {
+  padding: 0;
+  min-height: 32px;
+  justify-content: center;
 }
 .ks-modal:has(.db-diagram) {
   width: min(1120px, 96vw);
@@ -260,4 +427,215 @@
 }
 .db-page .ks-steps button {
   border-radius: 0;
+}
+.db-detail .db-utilities,
+.db-browser :is(header, footer),
+.db-view-tools,
+.db-views {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.db-utilities {
+  margin-left: auto;
+  color: var(--muted);
+}
+.db-detail {
+  --db-accent: color-mix(in srgb, rgb(var(--state-success)) 70%, var(--ink));
+  --db-selected: rgb(var(--state-success) / 0.1);
+}
+@media (min-width: 721px) {
+  .db-browser {
+    grid-template-columns: clamp(210px, 18vw, 264px) minmax(0, 1fr);
+  }
+}
+.db-browser aside > :is(header, label, footer) {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+}
+.db-browser aside footer {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  gap: 2px;
+}
+.db-browser aside footer button {
+  width: auto;
+  padding-inline: 6px;
+  color: var(--muted);
+}
+.db-browser .db-table-list button {
+  flex-wrap: nowrap;
+  gap: 9px;
+  margin-bottom: 2px;
+}
+.db-browser .db-table-list button[aria-current] {
+  background: var(--db-selected);
+  color: var(--db-accent);
+  font-weight: 500;
+}
+.db-table-tools {
+  gap: 14px;
+}
+.db-table-tools .form-field {
+  width: min(100%, 320px);
+}
+:is(.db-browser, .db-table-tools) .form-field {
+  padding-block: 0;
+  min-width: 0;
+}
+:is(.db-browser, .db-table-tools) .form-field input[type="search"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.db-browser .form-field button {
+  padding: 4px;
+  min-height: 0;
+}
+.db-browser .db-table-heading {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.db-table-heading strong {
+  font-size: 16px;
+  max-width: 100%;
+}
+.db-table-heading button {
+  color: var(--muted);
+}
+.db-table-heading .ks-primary {
+  color: var(--creation-on-primary);
+}
+.db-detail .db-sync-state {
+  padding: 0 4px;
+  margin-left: -4px;
+}
+.db-switch {
+  width: 30px;
+  height: 16px;
+  flex: none;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--muted);
+}
+.db-switch::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.db-detail .db-table-toggle[aria-checked="true"] {
+  background: var(--db-selected);
+  color: var(--db-accent);
+  opacity: 1;
+}
+[role="switch"][aria-checked="true"] .db-switch {
+  background: rgb(var(--state-success));
+}
+[role="switch"][aria-checked="true"] .db-switch::before {
+  transform: translateX(14px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .db-switch {
+    transition: background-color 150ms ease;
+  }
+  .db-switch::before {
+    transition: transform 150ms ease;
+  }
+}
+.db-table-description {
+  margin-top: -7px;
+  overflow-wrap: anywhere;
+  max-height: 4.8em;
+  overflow: auto;
+}
+.db-view-tools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.db-view-tools .form-field {
+  width: min(100%, 240px);
+}
+.db-views {
+  padding: 3px;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.db-views button {
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.db-views button[aria-pressed="true"] {
+  background: var(--db-selected);
+  color: var(--db-accent);
+  font-weight: 600;
+}
+.db-fields {
+  min-width: 760px;
+}
+.db-fields td {
+  height: 44px;
+}
+.db-fields td:nth-child(2) small,
+.db-fields td:nth-last-child(-n + 2) {
+  white-space: nowrap;
+}
+.db-key {
+  font-size: 12px;
+  color: var(--db-accent);
+  padding: 2px 4px;
+  background: var(--db-selected);
+  border-radius: 4px;
+}
+.db-preview-pages {
+  justify-content: flex-end;
+  order: 1;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.ks-detail-navigation {
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  min-width: 0;
+  gap: 10px;
+  line-height: 20px;
+}
+.ks .ks-detail-navigation a {
+  flex: none;
+  gap: 5px;
+  padding: 6px 8px;
+  margin-left: -8px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.ks-detail-navigation a:hover {
+  color: var(--nav-active-text);
+  background: var(--ks-hover);
+}
+.db-page .ks-detail-navigation h2 {
+  min-width: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+  font-size: 15px;
+  font-weight: 600;
+}
+.ks-detail-navigation span {
+  max-width: 40%;
+  flex: none;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--ks-hover);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }

@@ -2,6 +2,7 @@ package file
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -25,7 +26,7 @@ func DeploymentUploadMaxBytes() int64 {
 }
 
 // UploadFile uploads files to a folder
-func (s *FileService) UploadFile(ctx context.Context, parentID string, files []*multipart.FileHeader, maxBytes int64) ([]map[string]interface{}, error) {
+func (s *FileService) UploadFile(ctx context.Context, parentID string, files []*multipart.FileHeader, maxBytes int64, link func(context.Context, *entity.File) error) ([]map[string]interface{}, error) {
 	userID := permission.UserIDFromContext(ctx)
 	if userID == "" {
 		return nil, permission.ErrUnauthenticated
@@ -91,38 +92,31 @@ func (s *FileService) UploadFile(ctx context.Context, parentID string, files []*
 			return nil, fmt.Errorf("file %s exceeds deployment upload limit of %d bytes", filename, maxBytes)
 		}
 
-		fileType := utility.FilenameType(filename)
-
 		fileObjNames := s.parseFilePath(filename)
-
-		var idList []string
-		idList, err = s.fileDAO.GetIDListByID(ctx, dao.DB, parentID, fileObjNames, 1, []string{parentID})
-		if err != nil {
-			return nil, fmt.Errorf("failed to get file ID list: %w", err)
+		if len(fileObjNames) == 0 {
+			return nil, fmt.Errorf("invalid upload path")
 		}
-
-		var lastFolder *entity.File
-		if len(fileObjNames) != len(idList)-1 {
-			lastID := idList[len(idList)-1]
-			lastFolder, err = s.fileDAO.GetByID(ctx, dao.DB, lastID)
-			if err != nil {
-				return nil, fmt.Errorf("folder not found")
+		lastFolder := parentFolder
+		for i, name := range fileObjNames[:len(fileObjNames)-1] {
+			child, err := s.fileDAO.GetByParentIDAndName(ctx, dao.DB, lastFolder.ID, name)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				lastFolder, err = s.createFolderRecursive(ctx, lastFolder, fileObjNames, i, tenantID)
+				if err != nil {
+					return nil, fmt.Errorf("failed to create folder: %w", err)
+				}
+				break
 			}
-			var createdFolder *entity.File
-			createdFolder, err = s.createFolderRecursive(ctx, lastFolder, fileObjNames, len(idList), tenantID)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create folder: %w", err)
+			if err != nil || child.Type != FileTypeFolder || child.TenantID != tenantID || child.SourceType == FileSourceDataset {
+				return nil, permission.ErrResourceNotFound
 			}
-			lastFolder = createdFolder
-		} else {
-			lastID := idList[len(idList)-2]
-			lastFolder, err = s.fileDAO.GetByID(ctx, dao.DB, lastID)
-			if err != nil {
-				return nil, fmt.Errorf("folder not found")
+			if err := checkFileAccess(ctx, child, permission.OperationCreate); err != nil {
+				return nil, err
 			}
+			lastFolder = child
 		}
 
 		baseName := fileObjNames[len(fileObjNames)-1]
+		fileType := utility.FilenameType(baseName)
 		uniqueName, err := s.getUniqueFilename(ctx, baseName, lastFolder.ID, tenantID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get unique filename: %w", err)
@@ -176,6 +170,9 @@ func (s *FileService) UploadFile(ctx context.Context, parentID string, files []*
 			return nil, fmt.Errorf("failed to insert file record: %w", err)
 		}
 
+		if err := link(ctx, fileRecord); err != nil {
+			return nil, fmt.Errorf("文件 %s 已上传，知识库关联或解析提交失败: %w", uniqueName, err)
+		}
 		result = append(result, s.toFileResponse(fileRecord))
 	}
 

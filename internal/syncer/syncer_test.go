@@ -1330,6 +1330,9 @@ func TestBatchFailureDoesNotAdvanceWaterline(t *testing.T) {
 	if task.ErrorCount != 3 {
 		t.Fatalf("error_count = %d, want 3", task.ErrorCount)
 	}
+	if task.SyncDetail == nil || !strings.Contains(*task.SyncDetail, `"name":"bad"`) || !strings.Contains(*task.SyncDetail, `"error":"boom"`) {
+		t.Fatalf("missing failed file detail: %v", task.SyncDetail)
+	}
 	if !strings.Contains(task.ErrorMsg, "failed after 2 retries") || !strings.Contains(task.ErrorMsg, "boom") {
 		t.Fatalf("error_msg = %q", task.ErrorMsg)
 	}

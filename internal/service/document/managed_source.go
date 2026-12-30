@@ -182,7 +182,21 @@ func (s *DocumentService) upsertManagedSource(ctx context.Context, in service.Do
 		if err = tx.Where("connector_id = ?", c.ID).Find(&links).Error; err != nil {
 			return err
 		}
+		bindings, err := dao.NewFileDAO().FolderDatasets(ctx, tx, c.TenantID, targetParentID)
+		if err != nil {
+			return err
+		}
+		inherited := make(map[string]bool, len(bindings))
+		for _, kb := range bindings {
+			inherited[kb.ID] = true
+			links = append(links, entity.Connector2Kb{KbID: kb.ID, AutoParse: "1"})
+		}
+		seen := make(map[string]bool)
 		for _, link := range links {
+			if seen[link.KbID] {
+				continue
+			}
+			seen[link.KbID] = true
 			var kb entity.Knowledgebase
 			if err := tx.Where("id = ? AND tenant_id = ?", link.KbID, c.TenantID).First(&kb).Error; err != nil {
 				return err
@@ -196,13 +210,16 @@ func (s *DocumentService) upsertManagedSource(ctx context.Context, in service.Do
 			if err != nil && !insert {
 				return err
 			}
-			target := entity.SyncLogTarget{ID: kb.ID, Name: kb.Name, Action: service.DocumentActionSkipped}
-			if !insert && doc.SourceType != in.SourceType {
+			target := entity.SyncLogTarget{ID: kb.ID, Name: kb.Name, DocumentID: doc.ID, Action: service.DocumentActionSkipped}
+			localBinding := inherited[kb.ID] && doc.SourceType == "local"
+			if !insert && doc.SourceType != in.SourceType && !localBinding {
 				target.Action = "retained"
 				result.Targets = append(result.Targets, target)
 				continue
 			}
-			if !insert && doc.ContentHash != nil && *doc.ContentHash == digest {
+			// Files linked before folder bindings share the content-addressed object
+			// with the document but have no document fingerprint.
+			if !insert && ((localBinding && doc.Location != nil && *doc.Location == key) || (doc.ContentHash != nil && *doc.ContentHash == digest)) {
 				result.Targets = append(result.Targets, target)
 				continue
 			}
@@ -223,14 +240,16 @@ func (s *DocumentService) upsertManagedSource(ctx context.Context, in service.Do
 					return err
 				}
 			} else {
-				if err := tx.Model(&doc).Updates(map[string]any{"location": key, "size": f.Size, "content_hash": ""}).Error; err != nil {
+				if err := tx.Model(&doc).Updates(map[string]any{"location": key, "size": f.Size, "content_hash": "", "source_type": in.SourceType}).Error; err != nil {
 					return err
 				}
+				doc.SourceType = in.SourceType
 				doc.Location = &key
 				doc.Size = f.Size
 			}
+			target.DocumentID = doc.ID
 			result.Targets = append(result.Targets, target)
-			work = append(work, managedParse{doc, kb, !insert, link.AutoParse != "0"})
+			work = append(work, managedParse{doc, kb, !insert, inherited[kb.ID] || link.AutoParse != "0"})
 		}
 		return nil
 	})
@@ -238,7 +257,7 @@ func (s *DocumentService) upsertManagedSource(ctx context.Context, in service.Do
 		if staged {
 			_ = store.Remove(context.WithoutCancel(ctx), targetParentID, key)
 		}
-		return result, err
+		return service.DocumentUpsertResult{}, err
 	}
 	if staged && previous != "" {
 		_ = store.Remove(ctx, targetParentID, previous)

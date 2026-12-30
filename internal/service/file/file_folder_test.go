@@ -423,7 +423,7 @@ func TestFileService_UploadRejectsInaccessibleParent(t *testing.T) {
 		t.Fatalf("seed foreign folder: %v", err)
 	}
 
-	_, err := testFileService().UploadFile(fileTestContext(t, "user-1", "user-1"), foreignFolder.ID, nil, 1024)
+	_, err := testFileService().UploadFile(fileTestContext(t, "user-1", "user-1"), foreignFolder.ID, nil, 1024, nil)
 	if !errors.Is(err, permission.ErrResourceNotFound) {
 		t.Fatalf("UploadFile error = %v, want resource not found", err)
 	}
@@ -444,7 +444,7 @@ func TestFileService_UploadRejectsOverlongNameBeforePut(t *testing.T) {
 
 	filename := strings.Repeat("a", 256) + ".txt"
 	fh := makeUploadInfoHeader(t, filename, []byte("x"))
-	_, err := testFileService().UploadFile(fileTestContext(t, "tenant-1", "tenant-1"), parent.ID, []*multipart.FileHeader{fh}, 1024)
+	_, err := testFileService().UploadFile(fileTestContext(t, "tenant-1", "tenant-1"), parent.ID, []*multipart.FileHeader{fh}, 1024, nil)
 	if err == nil || !strings.Contains(err.Error(), "name length") {
 		t.Fatalf("UploadFile err = %v, want name length error", err)
 	}

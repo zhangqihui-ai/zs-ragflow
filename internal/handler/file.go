@@ -294,7 +294,7 @@ func (h *FileHandler) UploadFile(c *gin.Context) {
 			operationLog.Resources[fileHeader.Filename] = fileHeader.Size
 		}
 
-		result, err := h.fileService.UploadFile(ctx, parentID, files, uploadLimit)
+		result, err := h.fileService.UploadFile(ctx, parentID, files, uploadLimit, h.file2DocumentService.LinkUploadedFile)
 		if err != nil {
 			if respondPermissionErrorIf(c, err, true) {
 				return

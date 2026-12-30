@@ -24,6 +24,7 @@ import (
 	"math/rand"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
+	"ragflow/internal/entity"
 	"ragflow/internal/service"
 	syncerconnector "ragflow/internal/syncer/connector"
 	"time"
@@ -253,6 +254,11 @@ func (r *SyncRunner) collectResults(ctx context.Context, taskID string, resultCh
 		}
 	}
 	if firstErr != nil {
+		if detail := stats.EncodeDetailJSON(); detail != "" && r.taskDAO != nil {
+			if err := r.taskDAO.SaveFailedSyncDetail(ctx, taskID, detail); err != nil {
+				common.Warn("failed to save partial sync detail", zap.Error(err))
+			}
+		}
 		return firstErr
 	}
 	return nil
@@ -352,13 +358,25 @@ func (r *SyncRunner) processDocuments(ctx context.Context, taskContext dao.SyncT
 		}
 		result, err := r.processDocumentWithRetry(ctx, taskContext, sourceType, session, sourceDocument)
 		if err != nil {
+			result.Error = syncTaskErrorMessage(err)
+			if result.Action == "" || len(result.Targets) == 0 {
+				result.Action = "error"
+			}
+		}
+		if taskContext.Task.KbID != "" {
+			result.Targets = []entity.SyncLogTarget{{
+				ID: taskContext.Task.KbID, Name: taskContext.Knowledgebase.Name,
+				DocumentID: result.DocID, Action: result.Action,
+			}}
+		}
+		stats.RecordDocument(sourceDocument, result)
+		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
 		stats.AddResult(result)
-		stats.RecordDocument(sourceDocument, result)
 	}
 	return stats, firstErr
 }
@@ -377,7 +395,7 @@ func (r *SyncRunner) processDocumentWithRetry(ctx context.Context, taskContext d
 
 		lastErr = err
 		if !service.IsRetryable(err) || attempt == r.config.ItemRetryCount {
-			break
+			return result, err
 		}
 
 		shift := attempt - 1

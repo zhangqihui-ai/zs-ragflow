@@ -1,24 +1,22 @@
-.wb-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: 14px;
-  overflow: auto;
+.wb-card {
+  position: relative;
 }
-.ks .wb-list a {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px;
-  gap: 14px;
-  overflow-wrap: anywhere;
+.wb-card .ks-database-engine {
+  --ks-engine-icon-size: 26px;
 }
-.wb-list a:hover {
+.wb-card .ks-database-engine svg {
+  color: rgb(var(--state-success));
+  background: rgb(var(--state-success) / 0.12);
+  padding: 3px;
+  border-radius: 6px;
+}
+.wb-card .ks-database-view::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.wb-card:is(:hover, :focus-within) {
   border-color: var(--nav-active-text);
-}
-.wb-list p {
-  font-size: 13px;
-  color: var(--muted);
-  margin-top: 6px;
 }
 .ks .wb-search {
   background: var(--surface);

@@ -7,6 +7,34 @@ import (
 	"ragflow/internal/permission"
 )
 
+func TestConnectorTargetsRemoveMissingDataset(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.Connector{}, &entity.Connector2Kb{}, &entity.SyncLogs{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := permission.WithIdentity(t.Context(), "u1", "t1")
+	c := &entity.Connector{ID: "db", TenantID: "t1", UserID: "u1", Source: "mysql", Config: entity.ConnectorConfig{}}
+	if err := db.Create(c).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"db", "other"} {
+		if err := db.Create(&entity.Connector2Kb{ID: id, ConnectorID: id, KbID: "missing"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (&ConnectorTargets{}).apply(ctx, db, c); err != nil {
+		t.Fatal(err)
+	}
+	var links []entity.Connector2Kb
+	if err := db.Find(&links).Error; err != nil || len(links) != 1 || links[0].ConnectorID != "other" {
+		t.Fatalf("unexpected remaining links: %v, %v", links, err)
+	}
+	if err := (&ConnectorTargets{KBIDs: []string{"missing"}}).apply(ctx, db, c); err == nil {
+		t.Fatal("accepted a missing dataset")
+	}
+}
+
 func TestConnectorTargetsAutoFolder(t *testing.T) {
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)

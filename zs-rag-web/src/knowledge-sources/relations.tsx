@@ -17,7 +17,7 @@ export function Relations({
   edit: boolean;
   diagram: boolean;
   close: () => void;
-  save: (cat: Catalog) => Promise<void>;
+  save: (cat: Catalog) => Promise<boolean>;
   busy: boolean;
   error: string;
 }) {

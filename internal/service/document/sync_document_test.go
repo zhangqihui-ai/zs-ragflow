@@ -3,6 +3,7 @@ package document
 import (
 	"context"
 	"errors"
+	"mime/multipart"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
 	"ragflow/internal/service"
+	"ragflow/internal/service/file"
 	"ragflow/internal/storage"
 	syncerconnector "ragflow/internal/syncer/connector"
 
@@ -472,6 +474,89 @@ func TestSyncDocumentParseContextUsesConnectorIdentity(t *testing.T) {
 	}
 }
 
+func TestFolderBindingManualUpload(t *testing.T) {
+	s, db, _, in := setupSyncDocumentTest(t, false)
+	c := in.TaskContext.Connector
+	ctx := permission.WithIdentity(t.Context(), c.UserID, c.TenantID)
+	publisher := &recordingTaskPublisher{}
+	s.ingestionTaskSvc.SetTaskPublisher(publisher)
+	linker := NewFile2DocumentService()
+	linker.documentSvc = s
+	root := entity.File{ID: "root", ParentID: "root", Name: "root", Type: "folder", TenantID: c.TenantID, CreatedBy: c.UserID, UserID: c.UserID}
+	if err := db.Create(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := &LinkToDatasetsRequest{FileIDs: []string{root.ID}, KbIDs: []string{"kb-sync"}}
+	if err := linker.LinkToDatasets(ctx, req, "add"); err != nil {
+		t.Fatal(err)
+	}
+	header := makeTestFileHeader(t, "file", "note.txt", []byte("hello"))
+	header.Filename = "sub/note.txt"
+	uploaded, err := file.NewFileService(s).UploadFile(ctx, root.ID, []*multipart.FileHeader{header}, 1024, linker.LinkUploadedFile)
+	if err != nil || len(uploaded) != 1 || uploaded[0]["parent_id"] == root.ID || len(publisher.messages) != 1 {
+		t.Fatalf("upload %+v, tasks %d: %v", uploaded, len(publisher.messages), err)
+	}
+	if err := linker.LinkToDatasets(ctx, req, "add"); err != nil || len(publisher.messages) != 1 {
+		t.Fatalf("duplicate bind, tasks %d: %v", len(publisher.messages), err)
+	}
+}
+
+func TestManagedSourceFolderInheritance(t *testing.T) {
+	s, db, _, in := setupSyncDocumentTest(t, false)
+	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {
+		t.Fatal(err)
+	}
+	publisher := &recordingTaskPublisher{}
+	s.ingestionTaskSvc.SetTaskPublisher(publisher)
+	c := &in.TaskContext.Connector
+	c.ID, c.Source, c.TargetFolderID = "connector", "minio", "root"
+	c.Config = entity.ConnectorConfig{}
+	in.SourceType = service.SourceType(c.Source, c.ID)
+	in.TaskContext.Knowledgebase = entity.Knowledgebase{}
+	in.TaskContext.Task = entity.SyncLogs{ID: "running", ConnectorID: c.ID, Status: dao.SyncStatusRunning}
+	in.SourceDocument.SemanticIdentifier = "docs / nested / guide.txt"
+	for _, row := range []any{c, &in.TaskContext.Task, &entity.File{ID: "root", Name: "root", ParentID: "root", CreatedBy: c.UserID, UserID: c.UserID, TenantID: c.TenantID, Type: "folder"}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := permission.WithIdentity(t.Context(), c.UserID, c.TenantID)
+	linker := NewFile2DocumentService()
+	linker.documentSvc = s
+	req := &LinkToDatasetsRequest{FileIDs: []string{"root"}, KbIDs: []string{"kb-sync"}}
+	bind := func() {
+		t.Helper()
+		if err := linker.LinkToDatasets(ctx, req, "add"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind()
+	syncFile := func(action string, tasks int) string {
+		t.Helper()
+		got, err := s.Upsert(ctx, in)
+		if err != nil || len(got.Targets) != 1 || got.Targets[0].Action != action || len(publisher.messages) != tasks {
+			t.Fatalf("sync %+v tasks %d: %v", got, len(publisher.messages), err)
+		}
+		return got.Targets[0].DocumentID
+	}
+	id := syncFile(service.DocumentActionAdded, 1)
+	bind()
+	if err := db.Create(&entity.Connector2Kb{ID: "also-direct", KbID: "kb-sync", ConnectorID: c.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	syncFile(service.DocumentActionSkipped, 1)
+	// Previously linked files use local storage and do not carry a fingerprint.
+	if err := db.Model(&entity.Document{}).Where("id = ?", id).Updates(map[string]any{"source_type": "local", "content_hash": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	syncFile(service.DocumentActionSkipped, 1)
+	in.SourceDocument.Blob = []byte("new version")
+	if syncFile(service.DocumentActionUpdated, 2) != id {
+		t.Fatal("changed file created a second document")
+	}
+	syncFile(service.DocumentActionSkipped, 2)
+}
+
 func TestManagedSourceLifecycle(t *testing.T) {
 	s, db, store, in := setupSyncDocumentTest(t, false)
 	if err := db.AutoMigrate(&entity.SyncLogs{}, &entity.Connector{}, &entity.Connector2Kb{}); err != nil {
@@ -516,6 +601,12 @@ func TestManagedSourceLifecycle(t *testing.T) {
 		}
 		if len(got.Targets) != 2 || got.Targets[0].ID == got.Targets[1].ID || got.Targets[0].Action != want || got.Targets[1].Action != want {
 			t.Fatalf("target log: %+v", got.Targets)
+		}
+		for _, target := range got.Targets {
+			var doc entity.Document
+			if err := db.Take(&doc, "id = ? AND kb_id = ?", target.DocumentID, target.ID).Error; err != nil {
+				t.Fatalf("missing target document for %+v: %v", target, err)
+			}
 		}
 	}
 	var n int64

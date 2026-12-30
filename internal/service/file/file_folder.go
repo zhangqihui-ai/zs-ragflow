@@ -234,6 +234,11 @@ func (s *FileService) listFiles(ctx context.Context, tenantID, pfID string, page
 			isProtected := file.SourceType == FileSourceDataset || strings.EqualFold(file.Name, ".knowledgebase") || strings.EqualFold(file.Name, SkillsFolderName)
 			if !isProtected {
 				merged := make(map[string]string)
+				if bindings, err := s.fileDAO.FolderDatasets(ctx, dao.DB, file.TenantID, file.ID); err == nil {
+					for _, kb := range bindings {
+						merged[kb.ID] = kb.Name
+					}
+				}
 				if descendants, err := s.fileDAO.ListDescendants(ctx, dao.DB, file.ID); err == nil {
 					var leafIDs []string
 					for _, d := range descendants {

@@ -302,8 +302,13 @@ func (dao *FileDAO) HasChildFolder(ctx context.Context, db *gorm.DB, folderID st
 func (dao *FileDAO) GetAllParentFolders(ctx context.Context, db *gorm.DB, startID string) ([]*entity.File, error) {
 	var parentFolders []*entity.File
 	currentID := startID
+	seen := make(map[string]bool)
 
 	for currentID != "" {
+		if seen[currentID] {
+			return nil, fmt.Errorf("folder cycle at %s", currentID)
+		}
+		seen[currentID] = true
 		var file entity.File
 		err := db.WithContext(ctx).Where("id = ?", currentID).First(&file).Error
 		if err != nil {
@@ -320,6 +325,27 @@ func (dao *FileDAO) GetAllParentFolders(ctx context.Context, db *gorm.DB, startI
 	}
 
 	return parentFolders, nil
+}
+
+// FolderDatasets resolves direct and inherited bindings against active datasets.
+func (d *FileDAO) FolderDatasets(ctx context.Context, db *gorm.DB, tenantID, folderID string) ([]entity.Knowledgebase, error) {
+	path, err := d.GetAllParentFolders(ctx, db, folderID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, folder := range path {
+		if folder.TenantID != tenantID || folder.Type != "folder" {
+			return nil, gorm.ErrRecordNotFound
+		}
+		ids = append(ids, folder.FolderKBIDs...)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var datasets []entity.Knowledgebase
+	err = db.WithContext(ctx).Where("tenant_id = ? AND status = ? AND id IN ?", tenantID, entity.StatusValid, ids).Find(&datasets).Error
+	return datasets, err
 }
 
 // Create creates a new file
@@ -390,19 +416,6 @@ func (dao *FileDAO) GetByParentIDAndName(ctx context.Context, db *gorm.DB, paren
 		return nil, err
 	}
 	return &file, nil
-}
-
-// GetIDListByID recursively gets list of file IDs by traversing folder structure
-func (dao *FileDAO) GetIDListByID(ctx context.Context, db *gorm.DB, id string, names []string, count int, res []string) ([]string, error) {
-	if count < len(names) {
-		file, err := dao.GetByParentIDAndName(ctx, db, id, names[count])
-		if err != nil {
-			return res, nil
-		}
-		res = append(res, file.ID)
-		return dao.GetIDListByID(ctx, db, file.ID, names, count+1, res)
-	}
-	return res, nil
 }
 
 // CreateFolder creates a folder in the database

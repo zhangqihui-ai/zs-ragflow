@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -121,7 +122,15 @@ func (targets *ConnectorTargets) apply(ctx context.Context, tx *gorm.DB, c *enti
 	}
 	for id, keep := range wanted {
 		var kb entity.Knowledgebase
-		if err := tx.Where("id = ? AND tenant_id = ?", id, c.TenantID).First(&kb).Error; err != nil {
+		err := tx.Where("id = ? AND tenant_id = ?", id, c.TenantID).First(&kb).Error
+		// Only an existing link on this connector may be removed without a target.
+		if errors.Is(err, gorm.ErrRecordNotFound) && existing[id] && !keep {
+			if err := tx.Where("connector_id = ? AND kb_id = ?", c.ID, id).Delete(&entity.Connector2Kb{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("目标知识库不可用")
 		}
 		if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: id}, permission.OperationUpdate); err != nil {

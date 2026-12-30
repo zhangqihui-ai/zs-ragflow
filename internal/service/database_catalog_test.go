@@ -5,6 +5,30 @@ import (
 	"testing"
 )
 
+func TestCatalogPreviewVersion(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.Connector{}, &entity.SyncLogs{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := serviceTestContext(t, "author", "team")
+	raw := `{"tables":[],"relations":[]}`
+	c := entity.Connector{ID: "sql", Name: "orders", UserID: "author", TenantID: "team", Source: "mysql", Config: entity.ConnectorConfig{}, CatalogJSON: &raw, CatalogVersion: 3}
+	if err := db.Create(&c).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DatabaseRows(ctx, c.ID, "orders", "", 1, 20, 2); err != ErrPreviewVersion {
+		t.Fatalf("stale preview: %v", err)
+	}
+	view, err := DatabaseSchema(ctx, c.ID, false)
+	if err != nil || view.Version != 3 {
+		t.Fatalf("current version %d: %v", view.Version, err)
+	}
+	if _, err := DatabaseRows(ctx, c.ID, "orders", "", 1, 20, view.Version); err == nil || err == ErrPreviewVersion {
+		t.Fatalf("expected missing table, got %v", err)
+	}
+}
+
 func TestCatalogMerge(t *testing.T) {
 	old := entity.DatabaseCatalog{Version: 3, Tables: []entity.CatalogTable{
 		{Name: "orders", Note: "订单", Fields: []entity.CatalogField{{Name: "id", Type: "int", Preview: "mask", Note: "编号"}}},

@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useState, type MouseEvent, type ChangeEvent } from "react";
-import { ArrowLeft, Sheet as SheetIcon, Upload } from "lucide-react";
+import { Sheet as SheetIcon, Table2, Upload } from "lucide-react";
+import { DetailNavigation } from "./detail-navigation";
 import { tablesPath } from "../library-routes";
 import { Associations, Dialog } from "./dialogs";
 import { linkFiles } from "./files-api";
@@ -52,18 +53,46 @@ export function BookList({ query }: { query: ReturnType<typeof useBooks> }) {
           导入工作表，设置表头、字段和备注。
         </div>
       ) : (
-        <div className="wb-list">
-          {books.map((b) => (
-            <Link key={b.id} to={href(b.id, word)}>
-              <SheetIcon size={24} />
-              <div>
-                <strong>{b.name}</strong>
-                <p>
-                  V{b.number}　·　{b.count} 个工作表　·　{b.rows} 行数据
-                </p>
-              </div>
-            </Link>
-          ))}
+        <div className="ks-connections">
+          <section className="ks-provider" aria-label="工作簿">
+            {books.map((b) => (
+              <article key={b.id} className="ks-connection ks-database-card wb-card">
+                <div className="db-card">
+                  <div className="ks-card-title">
+                    <div className="ks-source-name">
+                      <div className="ks-database-engine">
+                        <SheetIcon aria-hidden="true" />
+                        {/\.csv$/i.test(b.name) ? "CSV" : "Excel"}
+                      </div>
+                      <strong className="truncate">{b.name}</strong>
+                    </div>
+                    <span>V{b.number}</span>
+                  </div>
+                  <dl className="ks-external-metrics">
+                    <div>
+                      <dt>工作表</dt>
+                      <dd>{b.count} 个</dd>
+                    </div>
+                    <div>
+                      <dt>数据行数</dt>
+                      <dd>{b.rows.toLocaleString("zh-CN")} 行</dd>
+                    </div>
+                  </dl>
+                </div>
+                <div className="ks-card-actions">
+                  <Link
+                    className="ks-database-view"
+                    to={href(b.id, word)}
+                    title={b.name}
+                    aria-label={"查看表 · " + b.name}
+                  >
+                    <Table2 size={14} />
+                    查看表
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </section>
         </div>
       )}
     </>
@@ -260,14 +289,12 @@ export function Workbook({ id, viewer }: { id: string; viewer: boolean }) {
   return (
     <div className="library-page ks db-page wb-page">
       <div className="ks-top">
-        <div className="db-line">
-          <Link to={tablesPath + "?" + new URLSearchParams({ q: params.get("q") ?? "" })}>
-            <ArrowLeft size={16} />
-            表格
-          </Link>
-          <h2>{b.name}</h2>
-          <small>V{b.Number}</small>
-        </div>
+        <DetailNavigation
+          to={tablesPath + "?" + new URLSearchParams({ q: params.get("q") ?? "" })}
+          label="表格"
+          name={b.name}
+          badge={"V" + b.Number}
+        />
         {writable && (
           <div className="db-line">
             <button onClick={show} value="bind">

@@ -32,6 +32,25 @@ func setupFreqValidationConnector(t *testing.T) {
 	}
 }
 
+func TestCreateConnectorRefreshMinutes(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		freq   *int64
+		want   int64
+	}{
+		{"mysql", nil, 60},
+		{"postgresql", nil, 60},
+		{"mysql", int64Ptr(5), 5},
+		{"postgresql", int64Ptr(45), 45},
+		{"minio", nil, defaultConnectorFreq},
+	} {
+		req := CreateConnectorRequest{Source: tc.source, RefreshFreq: tc.freq}
+		if got := req.refreshMinutes(); got != tc.want {
+			t.Errorf("%s refresh minutes = %d, want %d", tc.source, got, tc.want)
+		}
+	}
+}
+
 func TestCreateConnectorRejectsNonPositiveFreq(t *testing.T) {
 	setupFreqValidationConnector(t)
 	svc := NewConnectorService()

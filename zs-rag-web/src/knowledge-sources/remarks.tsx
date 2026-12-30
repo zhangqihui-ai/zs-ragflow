@@ -11,17 +11,7 @@ type Preview = {
   Signature: string;
   File: string;
 };
-export function Remarks({
-  id,
-  name,
-  database,
-  refresh,
-}: {
-  id: string;
-  name: string;
-  database?: boolean;
-  refresh: () => void;
-}) {
+export function Remarks({ id, name, refresh }: { id: string; name: string; refresh: () => void }) {
   const [visible, open] = useState(false);
   const [file, choose] = useState<File>();
   const [enabled, include] = useState(false);
@@ -51,7 +41,7 @@ export function Remarks({
     report("");
     try {
       const result = await writeBook<Preview>(
-        "/" + id + "/notes/" + (database ? "database" : "book"),
+        "/" + id + "/notes/book",
         { Action, Confirm: enabled, Revision: preview?.Version, Signature: preview?.Signature },
         download ? undefined : file,
       );
@@ -97,7 +87,6 @@ export function Remarks({
                 同时导入字段启用状态
               </label>
             </div>
-            {enabled && database && <p>字段启停发生变化后需要手动恢复同步。</p>}
             {preview && (
               <div className="wb-preview">
                 <strong>

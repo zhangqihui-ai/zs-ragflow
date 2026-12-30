@@ -2,6 +2,7 @@ import { api, readSession } from "../session";
 
 export type SourceDetail = SourceEntry &
   SourceValues & { catalog_version?: number; timeout_secs: number; prune_freq: number };
+export type SyncTarget = { id: string; name: string; action: string; document_id?: string };
 export type SyncLog = {
   id: string;
   kb_id: string;
@@ -23,14 +24,48 @@ export type SyncLog = {
       name: string;
       size_bytes?: number;
       table?: string;
+      database?: string;
       columns?: string;
       part?: number;
       row_count?: number;
       column_count?: number;
-      targets?: { id: string; name: string; action: string }[];
+      error?: string;
+      targets?: SyncTarget[];
     }[];
   };
 };
+export type SyncItem = NonNullable<NonNullable<SyncLog["sync_detail"]>["items"]>[number];
+
+export type ParsedDocument = {
+  id: string;
+  ingestion_status: string;
+  progress_msg?: string;
+  latest_ingestion_event?: { message: string };
+};
+
+function documentsPath(kb: string) {
+  return "/api/v1/datasets/" + encodeURIComponent(kb) + "/documents";
+}
+
+export async function syncDocuments(kb: string, ids: string[], signal: AbortSignal) {
+  const params = new URLSearchParams({ page: "1", page_size: String(ids.length) });
+  for (const id of ids) params.append("ids", id);
+  const { docs } = await api<{ docs: ParsedDocument[] }>(
+    documentsPath(kb) + "?" + params,
+    { signal },
+    readSession(),
+  );
+  return new Map(docs.map((doc) => [doc.id, doc]));
+}
+
+export async function parseSyncDocument(kb: string, id: string) {
+  const result = await api<{ success_count: number }>(
+    documentsPath(kb) + "/parse",
+    { method: "POST", body: JSON.stringify({ document_ids: [id] }) },
+    readSession(),
+  );
+  if (result.success_count !== 1) throw new Error("解析任务未提交，请检查文档状态后重试");
+}
 export function connector<T>(path: string, method = "GET", body?: object, signal?: AbortSignal) {
   return api<T>(
     "/api/v1/connectors" + path,

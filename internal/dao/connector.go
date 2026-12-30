@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -43,22 +44,30 @@ func NewConnectorDAO() *ConnectorDAO {
 	return &ConnectorDAO{}
 }
 
+// ConnectorLinkedKB represents a knowledge base linked to a connector either
+// directly via connector2kb or via file2document on its synced files.
+type ConnectorLinkedKB struct {
+	KBID   string `json:"kb_id"`
+	KBName string `json:"kb_name"`
+}
+
 // ConnectorListItem connector list item (subset of fields)
 type ConnectorListItem struct {
-	UserID         string            `json:"-"`
-	CanManage      bool              `gorm:"-" json:"can_manage"`
-	KBNames        map[string]string `gorm:"-" json:"kb_names,omitempty"`
-	ManagedCount   int64             `json:"managed_count"`
-	NextSyncAt     int64             `gorm:"-" json:"next_sync_at,omitempty"`
-	ScheduledAt    int64             `json:"-"`
-	FolderName     string            `json:"folder_name"`
-	RefreshFreq    int64             `json:"refresh_freq"`
-	TargetFolderID string            `json:"target_folder_id"`
-	KBIDs          []string          `gorm:"-" json:"kb_ids"`
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Source         string            `json:"source"`
-	Status         string            `json:"status"`
+	UserID         string              `json:"-"`
+	CanManage      bool                `gorm:"-" json:"can_manage"`
+	KBNames        map[string]string   `gorm:"-" json:"kb_names,omitempty"`
+	LinkedKBs      []ConnectorLinkedKB `gorm:"-" json:"linked_kbs,omitempty"`
+	ManagedCount   int64               `json:"managed_count"`
+	NextSyncAt     int64               `gorm:"-" json:"next_sync_at,omitempty"`
+	ScheduledAt    int64               `json:"-"`
+	FolderName     string              `json:"folder_name"`
+	RefreshFreq    int64               `json:"refresh_freq"`
+	TargetFolderID string              `json:"target_folder_id"`
+	KBIDs          []string            `gorm:"-" json:"kb_ids"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	Source         string              `json:"source"`
+	Status         string              `json:"status"`
 }
 
 // ConnectorDatasetListItem represents a connector linked to a dataset.
@@ -76,8 +85,7 @@ func (dao *ConnectorDAO) ListByTenantID(ctx context.Context, db *gorm.DB, tenant
 	err := db.WithContext(ctx).Model(&entity.Connector{}).
 		Select(`connector.id, connector.user_id, connector.name, connector.source, connector.status, connector.refresh_freq, connector.target_folder_id,
  (SELECT CASE WHEN f.id=f.parent_id THEN '全部文件' ELSE f.name END FROM file f WHERE f.id=connector.target_folder_id AND f.tenant_id=connector.tenant_id) AS folder_name,
- (SELECT MIN(l.update_time) FROM sync_logs l WHERE l.connector_id=connector.id AND l.task_type='sync' AND l.status='5') AS scheduled_at,
- (SELECT COUNT(*) FROM file f WHERE f.connector_id=connector.id AND f.tenant_id=connector.tenant_id AND f.parent_id=connector.target_folder_id) AS managed_count`).
+ (SELECT MIN(l.update_time) FROM sync_logs l WHERE l.connector_id=connector.id AND l.task_type='sync' AND l.status='5') AS scheduled_at`).
 		Where("tenant_id = ?", tenantID).
 		Find(&connectors).Error
 
@@ -87,11 +95,16 @@ func (dao *ConnectorDAO) ListByTenantID(ctx context.Context, db *gorm.DB, tenant
 
 	var sources []string
 	bySource := map[string]*ConnectorListItem{}
+	var folderConnectorIDs []string
+	byID := map[string]*ConnectorListItem{}
 	for _, c := range connectors {
 		if c.TargetFolderID == "" {
 			key := c.Source + "/" + c.ID
 			sources = append(sources, key)
 			bySource[key] = c
+		} else {
+			folderConnectorIDs = append(folderConnectorIDs, c.ID)
+			byID[c.ID] = c
 		}
 	}
 	if len(sources) > 0 {
@@ -113,6 +126,92 @@ func (dao *ConnectorDAO) ListByTenantID(ctx context.Context, db *gorm.DB, tenant
 		}
 	}
 	if len(connectors) > 0 {
+		linkedByConnector := map[string]map[string]string{}
+		mergeLinkedKB := func(connectorID, kbID, kbName string) {
+			if connectorID == "" || kbID == "" || kbName == "" {
+				return
+			}
+			if linkedByConnector[connectorID] == nil {
+				linkedByConnector[connectorID] = map[string]string{}
+			}
+			linkedByConnector[connectorID][kbID] = kbName
+		}
+
+		if len(folderConnectorIDs) > 0 && db.Migrator().HasTable(&entity.File{}) {
+			type syncedFileRow struct {
+				ID          string
+				ParentID    string
+				Type        string
+				ConnectorID string
+			}
+			var syncedFiles []syncedFileRow
+			if err := db.WithContext(ctx).Model(&entity.File{}).
+				Select("id, parent_id, type, connector_id").
+				Where("tenant_id = ? AND connector_id IN ?", tenantID, folderConnectorIDs).
+				Find(&syncedFiles).Error; err != nil {
+				return nil, err
+			}
+			filesByConnector := map[string][]syncedFileRow{}
+			parentByConnector := map[string]map[string]string{}
+			for _, f := range syncedFiles {
+				filesByConnector[f.ConnectorID] = append(filesByConnector[f.ConnectorID], f)
+				if parentByConnector[f.ConnectorID] == nil {
+					parentByConnector[f.ConnectorID] = map[string]string{}
+				}
+				parentByConnector[f.ConnectorID][f.ID] = f.ParentID
+			}
+			var allActiveFileIDs []string
+			fileToConnector := map[string]string{}
+			for _, cid := range folderConnectorIDs {
+				c := byID[cid]
+				if c == nil {
+					continue
+				}
+				parents := parentByConnector[cid]
+				var activeCount int64
+				for _, f := range filesByConnector[cid] {
+					if f.Type == "folder" {
+						continue
+					}
+					if isFileUnderTargetFolder(f.ParentID, c.TargetFolderID, parents) {
+						activeCount++
+						allActiveFileIDs = append(allActiveFileIDs, f.ID)
+						fileToConnector[f.ID] = cid
+					}
+				}
+				c.ManagedCount = activeCount
+			}
+			if len(allActiveFileIDs) > 0 &&
+				db.Migrator().HasTable(&entity.File2Document{}) &&
+				db.Migrator().HasTable(&entity.Document{}) &&
+				db.Migrator().HasTable(&entity.Knowledgebase{}) {
+				const batchSize = 500
+				type docLinkRow struct {
+					FileID string
+					KBID   string
+					KBName string
+				}
+				for start := 0; start < len(allActiveFileIDs); start += batchSize {
+					end := start + batchSize
+					if end > len(allActiveFileIDs) {
+						end = len(allActiveFileIDs)
+					}
+					var docLinks []docLinkRow
+					if err := db.WithContext(ctx).Table("file2document").
+						Select("DISTINCT file2document.file_id AS file_id, knowledgebase.id AS kb_id, knowledgebase.name AS kb_name").
+						Joins("JOIN document ON document.id = file2document.document_id").
+						Joins("JOIN knowledgebase ON knowledgebase.id = document.kb_id AND knowledgebase.tenant_id = ?", tenantID).
+						Where("file2document.file_id IN ?", allActiveFileIDs[start:end]).
+						Scan(&docLinks).Error; err != nil {
+						return nil, err
+					}
+					for _, dl := range docLinks {
+						mergeLinkedKB(fileToConnector[dl.FileID], dl.KBID, dl.KBName)
+					}
+				}
+			}
+		}
+
 		var links []struct {
 			ConnectorID string
 			KbID        string
@@ -129,16 +228,53 @@ func (dao *ConnectorDAO) ListByTenantID(ctx context.Context, db *gorm.DB, tenant
 			}
 			names[link.ConnectorID][link.KbID] = link.Name
 			ids[link.ConnectorID] = append(ids[link.ConnectorID], link.KbID)
+			mergeLinkedKB(link.ConnectorID, link.KbID, link.Name)
 		}
 		for _, c := range connectors {
 			c.KBNames = names[c.ID]
 			c.KBIDs = ids[c.ID]
+			if linked := linkedByConnector[c.ID]; len(linked) > 0 {
+				items := make([]ConnectorLinkedKB, 0, len(linked))
+				for kbID, kbName := range linked {
+					items = append(items, ConnectorLinkedKB{KBID: kbID, KBName: kbName})
+				}
+				sort.Slice(items, func(i, j int) bool {
+					if items[i].KBName != items[j].KBName {
+						return items[i].KBName < items[j].KBName
+					}
+					return items[i].KBID < items[j].KBID
+				})
+				c.LinkedKBs = items
+			}
 			if c.ScheduledAt > 0 && c.Status == SyncStatusSchedule {
 				c.NextSyncAt = c.ScheduledAt + c.RefreshFreq*60000
 			}
 		}
 	}
 	return connectors, nil
+}
+
+func isFileUnderTargetFolder(parentID, targetFolderID string, parents map[string]string) bool {
+	if targetFolderID == "" {
+		return false
+	}
+	visited := make(map[string]struct{})
+	cur := parentID
+	for cur != "" {
+		if cur == targetFolderID {
+			return true
+		}
+		if _, seen := visited[cur]; seen {
+			return false
+		}
+		visited[cur] = struct{}{}
+		next, ok := parents[cur]
+		if !ok || next == cur {
+			return false
+		}
+		cur = next
+	}
+	return false
 }
 
 // ListByDatasetID lists connectors linked to a dataset.

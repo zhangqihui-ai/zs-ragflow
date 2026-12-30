@@ -19,6 +19,7 @@ import (
 )
 
 var errOldCatalog = errors.New("结构或配置已变更，请重新加载后再保存")
+var ErrPreviewVersion = errors.New("表结构或配置已更新，请重新获取预览")
 
 type CatalogView struct {
 	entity.DatabaseCatalog
@@ -179,7 +180,7 @@ func catalogEndpoints(cat entity.DatabaseCatalog) map[[2]string]bool {
 func inspectDatabase(ctx context.Context, c *entity.Connector, refresh bool) (CatalogView, error) {
 	cat, err := c.DatabaseCatalog()
 	if err != nil {
-		return CatalogView{}, errOldCatalog
+		return CatalogView{}, errors.New("无法读取已保存的表结构")
 	}
 	view := CatalogView{DatabaseCatalog: cat, Selected: []string{}, Last: map[string]string{}}
 	scope, names := entity.DatabaseSelection(c.Config)
@@ -243,7 +244,7 @@ func DatabaseRows(ctx context.Context, id, table, word string, page, size int, v
 		return driver.Sample{}, err
 	}
 	if version != c.CatalogVersion {
-		return driver.Sample{}, errOldCatalog
+		return driver.Sample{}, ErrPreviewVersion
 	}
 	v, err := inspectDatabase(ctx, c, false)
 	if err != nil {

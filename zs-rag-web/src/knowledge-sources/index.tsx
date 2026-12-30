@@ -1,6 +1,6 @@
 import { BookList, Workbook, ImportBook, useBooks } from "./workbooks";
 import { DatabaseDetail } from "./database-detail";
-import { ExternalLogs } from "./external-logs";
+import { SyncLogDialog } from "./sync-log-dialog";
 import { engines, linkDB } from "./database-model";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +17,15 @@ import {
   Sheet,
   Upload,
 } from "lucide-react";
-import { lazy, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  Fragment,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useWorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
 import {
@@ -279,7 +287,21 @@ function SourcePage({
     const base = source && Databases.includes(source) ? databasesPath : externalPath;
     return <Navigate replace to={source ? base + "/detail?" + params : base} />;
   }
-  if (database && params.get("id")) {
+  const logRequested = !!params.get("id") && (external || (database && params.get("tab") === "2"));
+  const logEntry =
+    logRequested &&
+    !viewer &&
+    list?.find(
+      (x) =>
+        x.id === params.get("id") &&
+        (database
+          ? engines.includes(x.source) && x.can_manage
+          : isExternalSource(x.source) && x.can_manage !== false),
+    );
+  function closeLogs() {
+    setParams({}, { replace: true });
+  }
+  if (database && params.get("id") && !logRequested) {
     const entry = list?.find((x) => x.id === params.get("id") && engines.includes(x.source));
     return entry ? (
       <DatabaseDetail key={entry.id} entry={entry} />
@@ -287,19 +309,6 @@ function SourcePage({
       <p className="ks-empty">
         {isFetching ? "正在加载…" : "连接不存在或无权访问"}{" "}
         <Link to={databasesPath}>返回数据库</Link>
-      </p>
-    );
-  }
-  if (external && params.get("id")) {
-    const entry = list?.find(
-      (x) => x.id === params.get("id") && isExternalSource(x.source) && x.can_manage !== false,
-    );
-    return !viewer && entry ? (
-      <ExternalLogs key={entry.id} entry={entry} />
-    ) : (
-      <p className="ks-empty">
-        {!viewer && isFetching ? "正在加载…" : "连接不存在或无权访问"}{" "}
-        <Link to={externalPath}>返回外部文档源</Link>
       </p>
     );
   }
@@ -354,32 +363,36 @@ function SourcePage({
             )}
           </nav>
           {isFiles && (
-            <>
-              {crumbs.data && crumbs.data.length > 1 && (
-                <div className="ks-crumb">
-                  {crumbs.data.slice(1).map((x) => (
-                    <Link
-                      key={x.id}
-                      title={x.name}
-                      to={filesPath + "?folderId=" + encodeURIComponent(x.id)}
-                    >
-                      <ChevronRight size={14} />
-                      <span>{x.name}</span>
-                    </Link>
-                  ))}
-                </div>
-              )}
-              <label className="form-field ks-search">
-                <Search size={15} />
-                <input
-                  type="search"
-                  placeholder="搜索文件或文件夹"
-                  value={input}
-                  onChange={change}
-                />
-              </label>
-            </>
+            <label className="form-field ks-search">
+              <Search size={15} />
+              <input type="search" placeholder="搜索文件或文件夹" value={input} onChange={change} />
+            </label>
           )}
+        </div>
+      )}
+      {isFiles && crumbs.data && crumbs.data.length > 1 && (
+        <div className="ks-crumb ks-path-bar" role="navigation" aria-label="目录路径">
+          <Link className="ks-crumb-root" to={filesPath} title="返回全部文件根目录">
+            <FolderOpen size={16} />
+            <span>root</span>
+          </Link>
+          {crumbs.data.slice(1).map((x, idx, arr) => {
+            const isLast = idx === arr.length - 1;
+            return (
+              <Fragment key={x.id}>
+                <ChevronRight size={14} className="ks-crumb-sep" />
+                {isLast ? (
+                  <span className="ks-crumb-current" title={x.name} aria-current="page">
+                    {x.name}
+                  </span>
+                ) : (
+                  <Link title={x.name} to={filesPath + "?folderId=" + encodeURIComponent(x.id)}>
+                    <span>{x.name}</span>
+                  </Link>
+                )}
+              </Fragment>
+            );
+          })}
         </div>
       )}
       {message && (
@@ -426,6 +439,16 @@ function SourcePage({
             )}
           />
         ))}
+      {logEntry ? (
+        <SyncLogDialog key={logEntry.id} entry={logEntry} close={closeLogs} />
+      ) : (
+        logRequested &&
+        !isFetching && (
+          <button className="ks-status" onClick={closeLogs}>
+            连接不存在或无权访问 ×
+          </button>
+        )
+      )}
       {path === tablesPath && <BookList query={books} />}
     </div>
   );

@@ -13,6 +13,7 @@ type SourceEntry = {
   target_folder_id: string;
   kb_ids?: string[];
   kb_names?: Record<string, string>;
+  linked_kbs?: { kb_id: string; kb_name: string }[];
   can_manage?: boolean;
   folder_name?: string;
   managed_count?: number;

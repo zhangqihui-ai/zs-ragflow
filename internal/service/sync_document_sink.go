@@ -46,6 +46,7 @@ type DocumentUpsertInput struct {
 
 // DocumentUpsertResult describes one sink write result.
 type DocumentUpsertResult struct {
+	Error   string
 	Targets []entity.SyncLogTarget
 	DocID   string
 	Action  string

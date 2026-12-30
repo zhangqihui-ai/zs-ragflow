@@ -1,6 +1,6 @@
 import { FileIcon } from "@/components/icon-font";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Upload, X } from "lucide-react";
+import { BookOpen, ChevronRight, Plus, Search, Upload, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -126,11 +126,15 @@ export function Associations({
   setChosen,
   replace,
   sourceTargets,
+  connection,
+  fileLinks = [],
 }: {
   chosen: Target[];
   setChosen: (rows: Target[]) => void;
   replace: boolean;
   sourceTargets?: boolean;
+  connection?: boolean;
+  fileLinks?: Target[];
 }) {
   const [word, setWord] = useState("");
   const [page, setPage] = useState(1);
@@ -144,6 +148,7 @@ export function Associations({
   }
   function toggle(e: ChangeEvent<HTMLInputElement>) {
     const id = e.target.value;
+    if (linkedFiles.has(id)) return;
     setChosen(
       e.target.checked
         ? [...chosen, query.data!.rows.find((x) => x.id === id)!]
@@ -153,24 +158,67 @@ export function Associations({
   function remove(e: MouseEvent<HTMLButtonElement>) {
     setChosen(chosen.filter((x) => x.id !== e.currentTarget.value));
   }
+  function addTarget(e: MouseEvent<HTMLButtonElement>) {
+    const target = fileLinks.find((x) => x.id === e.currentTarget.value);
+    if (target) setChosen([...chosen, target]);
+  }
+  const selectedCount = chosen.length + fileLinks.length;
+  const linkedFiles = new Set(fileLinks.map((item) => item.id));
   return (
     <>
-      <p>
-        {sourceTargets
-          ? "仅选目录也可同步。更改目标不会删除之前同步的文件和文档。"
-          : replace
-            ? "保存后替换当前关联，清空选择将解除全部关联。"
-            : "将为所选文件及目录内的文件追加关联，保留原有关联。"}
-      </p>
-      <input type="search" placeholder="搜索知识库" value={word} onChange={search} />
-      <div className="ks-chosen">
-        {chosen.map((x) => (
-          <button type="button" key={x.id} value={x.id} onClick={remove}>
-            {x.name}
-            <X size={13} />
-          </button>
-        ))}
-      </div>
+      {connection ? (
+        <div className="ks-association-title">
+          已选知识库 <span>{selectedCount}</span>
+        </div>
+      ) : (
+        <p>
+          {sourceTargets
+            ? "仅选目录也可同步。更改目标不会删除之前同步的文件和文档。"
+            : replace
+              ? "保存后替换当前关联，清空选择将解除全部关联。"
+              : "保留原有关联。目录及子目录会持续关联所选知识库，自动解析新增和变更的文件。"}
+        </p>
+      )}
+      {!!selectedCount && (
+        <div className="ks-chosen">
+          {chosen.map((x) => (
+            <button
+              type="button"
+              key={x.id}
+              value={x.id}
+              onClick={remove}
+              title={"移除关联：" + x.name}
+            >
+              <span className="truncate">{x.name}</span>
+              <X size={13} />
+            </button>
+          ))}
+          {fileLinks.map((x) => (
+            <button
+              type="button"
+              key={x.id}
+              value={x.id}
+              onClick={addTarget}
+              aria-label={"设为直接同步目标：" + x.name}
+              title={"设为直接同步目标：" + x.name}
+            >
+              <span className="truncate">{x.name}</span>
+              <small>文件关联</small>
+              <Plus size={13} />
+            </button>
+          ))}
+        </div>
+      )}
+      <label className="form-field">
+        <Search size={15} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="搜索知识库"
+          placeholder="搜索知识库"
+          value={word}
+          onChange={search}
+        />
+      </label>
       <div className="ks-options">
         {query.isLoading
           ? "正在加载…"
@@ -183,10 +231,15 @@ export function Associations({
                     <input
                       type="checkbox"
                       value={x.id}
-                      checked={chosen.some((y) => y.id === x.id)}
+                      checked={linkedFiles.has(x.id) || chosen.some((y) => y.id === x.id)}
+                      aria-disabled={linkedFiles.has(x.id) || undefined}
                       onChange={toggle}
                     />
-                    {x.name}
+                    {connection && <BookOpen size={15} />}
+                    <span className="truncate" title={x.name}>
+                      {x.name}
+                    </span>
+                    {linkedFiles.has(x.id) && <small>文件关联</small>}
                   </label>
                 ))}
       </div>
@@ -309,6 +362,9 @@ export function FileDialog({
     } finally {
       setBusy(false);
       void client.invalidateQueries({ queryKey: FileKeys.all });
+      if (action === "link" || action === "delete" || action === "move") {
+        void client.invalidateQueries({ queryKey: ["data-source"] });
+      }
     }
   }
   return (

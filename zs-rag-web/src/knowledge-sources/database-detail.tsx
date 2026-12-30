@@ -1,4 +1,3 @@
-import { Remarks } from "./remarks";
 import { useWorkspaceReadOnly } from "../../../web/src/hooks/use-workspace-read-only";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,15 +7,15 @@ import {
   useRef,
   type ChangeEvent,
   type MouseEvent,
-  type ReactNode,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ArrowLeft, History as HistoryIcon, Table2 } from "lucide-react";
+import { History as HistoryIcon, Network, RefreshCw, Search, Table2, Workflow } from "lucide-react";
+import { DetailNavigation } from "./detail-navigation";
 import { databasesPath } from "../library-routes";
-import { DatabaseEditor } from "./database-editor";
-import { Associations, Dialog } from "./dialogs";
-import { connector, sourceError, type SyncLog } from "./external-api";
-import { states, SyncHistory, SyncLogKeys } from "./sync-history";
+import { Dialog } from "./dialogs";
+import { connector, sourceError } from "./external-api";
+import { states, SyncLogKeys } from "./sync-history";
+import { SyncLogDialog } from "./sync-log-dialog";
 import {
   databaseName,
   linkDB,
@@ -30,81 +29,21 @@ import { Relations } from "./relations";
 import { scopedStorageKey } from "./storage-scope";
 import { Structure } from "./structure";
 
-export function DatabaseCard({
-  entry,
-  engine,
-  icon,
-}: {
-  entry: SourceEntry;
-  engine: string;
-  icon: ReactNode;
-}) {
-  const { id, name, status, kb_ids } = entry;
-  const viewer = useWorkspaceReadOnly() || !entry.can_manage;
-  return (
-    <article className="ks-connection ks-database-card">
-      <Link className="db-card" to={linkDB(id)} aria-label={name + " · 数据表"}>
-        <div className="ks-card-title">
-          <div className="ks-source-name">
-            <div className="ks-database-engine" data-engine={entry.source}>
-              {icon}
-              {engine}
-            </div>
-            <strong className="truncate" title={name}>
-              {name}
-            </strong>
-          </div>
-          <span data-status={status}>{states[status] ?? "未启动"}</span>
-        </div>
-        {viewer ? (
-          <small>只读结构</small>
-        ) : (
-          <dl className="ks-external-metrics">
-            <div>
-              <dt>知识库</dt>
-              <dd>{kb_ids?.length ? "已关联 " + kb_ids.length + " 个" : "未关联"}</dd>
-            </div>
-            <div>
-              <dt>同步周期</dt>
-              <dd>每 {entry.refresh_freq} 分钟</dd>
-            </div>
-          </dl>
-        )}
-      </Link>
-      <div className="ks-card-actions">
-        <Link className="ks-database-view" to={linkDB(id, 1)}>
-          <Table2 size={14} />
-          查看表
-        </Link>
-        {!viewer && (
-          <Link to={linkDB(id, 2)}>
-            <HistoryIcon size={14} />
-            同步日志
-          </Link>
-        )}
-      </div>
-    </article>
-  );
-}
-
 export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
   const { id, source, name, status } = entry;
   const kb_ids = entry.kb_ids ?? [];
-  const kb_names = entry.kb_names ?? {};
   const path = "/" + id;
   const key = scopedStorageKey("db", id);
   const [params] = useSearchParams();
   const viewer = useWorkspaceReadOnly() || !entry.can_manage;
-  const tab = (viewer ? ["1"] : ["1", "2"]).includes(params.get("tab") ?? "")
-    ? Number(params.get("tab"))
-    : 0;
+  const tab = params.get("tab") === "1" ? 1 : 0;
   const navigate = useNavigate();
   const client = useQueryClient();
   const [modal, open] = useState("");
   const [diff, preview] = useState<Catalog>();
   const [busy, wait] = useState(false);
+  const [pendingSelection, setPendingSelection] = useState<Pick<Catalog, "scope" | "selected">>();
   const [error, report] = useState("");
-  const [chosen, pick] = useState<{ id: string; name: string }[]>([]);
   const [word, search] = useState(() => sessionStorage.getItem(key + ":word") || "");
   const [current, setCurrent] = useState(() => sessionStorage.getItem(key) || "");
   const list = useRef<HTMLDivElement>(null);
@@ -113,10 +52,10 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
     setCurrent(sessionStorage.getItem(key) || "");
   }, [key]);
   useEffect(() => {
-    void client.invalidateQueries({ queryKey: ["db-catalog", id] });
+    void client.invalidateQueries({ queryKey: SyncLogKeys.catalog(id) }, { cancelRefetch: false });
   }, [client, id, status]);
   const schema = useQuery({
-    queryKey: ["db-catalog", id],
+    queryKey: SyncLogKeys.catalog(id),
     queryFn: ({ signal }) => connector<Catalog>(path + "/catalog", "GET", undefined, signal),
     retry: false,
     gcTime: 0,
@@ -127,8 +66,17 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
   const available = cat?.tables.filter((t) => !t.missing) ?? [];
   const table = cat?.tables.find((t) => t.name === current) ?? available[0] ?? cat?.tables[0];
   const filtered = cat?.tables.filter((t) => matches(t, word)) ?? [];
-  const active = (t: Table) => !!cat && !t.missing && selected(cat.scope, cat.selected, t.name);
+  const selection = pendingSelection ?? cat;
+  const active = (t: Table) =>
+    !!selection && !t.missing && selected(selection.scope, selection.selected, t.name);
   const count = available.filter(active).length;
+  const searching = !!word.trim();
+  const hint =
+    !viewer && !kb_ids.length
+      ? "请返回数据库卡片，点击「知识库」旁的链接图标完成关联"
+      : !viewer && !count && !cat?.query
+        ? "没有启用的数据表，同步已暂停"
+        : "";
   const running = status === "1" || status === "5";
   const blocked = !manage || !kb_ids.length || !cat || (!cat.query && !count);
   const selectable = manage && source === "mysql" && !cat?.query;
@@ -158,67 +106,36 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
   function show(e: MouseEvent<HTMLButtonElement>) {
     report("");
     open(e.currentTarget.value);
-    pick(kb_ids.map((id) => ({ id, name: kb_names[id] || id })));
   }
-  function refresh() {
+  async function refresh() {
+    // Finish reading the committed version and signature before unlocking the next edit.
+    await schema.refetch({ cancelRefetch: true });
     void client.invalidateQueries({ queryKey: ["data-source"] });
-    void client.invalidateQueries({ queryKey: ["db-catalog", id] });
     void client.invalidateQueries({ queryKey: SyncLogKeys.source(id) });
   }
-  async function run(fn: () => Promise<unknown>, removed = false) {
+  async function run(fn: () => Promise<unknown>) {
     wait(true);
     report("");
     try {
       await fn();
       close();
-      if (removed) {
-        void client.invalidateQueries({ queryKey: ["data-source"] });
-        navigate(databasesPath, { replace: true });
-      } else refresh();
+      await refresh();
+      return true;
     } catch (e) {
       report(sourceError(e));
+      return false;
     } finally {
       wait(false);
     }
   }
-  function save(next: Catalog, refresh = false, targets?: string[]) {
-    return run(() => connector(path + "/catalog", "PATCH", { ...next, refresh, kb_ids: targets }));
-  }
-  function bind() {
-    if (cat)
-      void save(
-        cat,
-        false,
-        chosen.map((x) => x.id),
-      );
+  function save(next: Catalog, refresh = false) {
+    return run(() => connector(path + "/catalog", "PATCH", { ...next, refresh }));
   }
   function apply() {
     if (diff) void save(diff, true);
   }
   function toggle() {
     void run(() => connector(path, "PATCH", { status: running ? "cancel" : "schedule" }));
-  }
-  function rebuild(e: MouseEvent<HTMLButtonElement>) {
-    const kb_id = e.currentTarget.value;
-    if (
-      !kb_ids.includes(kb_id) ||
-      !window.confirm(
-        "全量重建将删除此连接在「" +
-          (kb_names[kb_id] || kb_id) +
-          "」中的历史文档和同步日志，并从头同步。确认继续？",
-      )
-    )
-      return;
-    void run(() => connector(path + "/rebuild", "POST", { kb_id }));
-  }
-  function retry(log: SyncLog) {
-    void run(() =>
-      connector(path + "/resume-failed-sync", "POST", { kb_id: log.kb_id, task_id: log.id }),
-    );
-  }
-  function remove() {
-    if (window.confirm("删除连接「" + name + "」并解除关联？"))
-      void run(() => connector(path, "DELETE"), true);
   }
   async function check() {
     wait(true);
@@ -232,51 +149,36 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
       wait(false);
     }
   }
-  function change(e: MouseEvent<HTMLButtonElement>) {
-    if (!cat) return;
+  async function change(e: MouseEvent<HTMLButtonElement>) {
+    if (!cat || busy || !selectable) return;
     const { value, name } = e.currentTarget;
     const enable = value === "on";
-    const rows = filtered.filter(
-      (t) => !t.missing && active(t) !== enable && (!name || name === t.name),
-    );
-    if (
-      !rows.length ||
-      !window.confirm(
-        (enable ? "启用" : "停用") + " " + rows.length + " 张表，保存后需手动恢复同步，是否继续？",
-      )
-    )
-      return;
+    const row = cat.tables.find((t) => t.name === name);
+    if (!row || row.missing || active(row) === enable) return;
     const scope = cat.scope === "all" ? "except" : cat.scope;
     const names = new Set(cat.scope === "all" ? [] : cat.selected);
-    for (const t of rows) {
-      if (enable === (scope === "selected")) names.add(t.name);
-      else names.delete(t.name);
+    if (enable === (scope === "selected")) names.add(name);
+    else names.delete(name);
+    const next: Pick<Catalog, "scope" | "selected"> = { scope, selected: [...names] };
+    setPendingSelection(next);
+    try {
+      await save({ ...cat, ...next });
+    } finally {
+      setPendingSelection(undefined);
     }
-    void save({ ...cat, scope, selected: [...names] });
   }
   const alert = error && <p role="alert">{error}</p>;
   return (
-    <div className="library-page ks db-page">
+    <div className="library-page ks db-page db-detail">
       <div className="db-line">
-        <Link to={databasesPath}>
-          <ArrowLeft size={16} />
-          数据库
-        </Link>
-        <h2>{name}</h2>
-        <small>
-          {databaseName(source)} · {states[status] ?? "未启动"}
-        </small>
+        <DetailNavigation
+          to={databasesPath}
+          label="数据库"
+          name={name}
+          badge={databaseName(source) + " · " + (states[status] ?? "未启动")}
+        />
         {manage && (
-          <>
-            <button value="config" disabled={busy} onClick={show}>
-              编辑配置
-            </button>
-            <button value="bind" disabled={!cat || busy} onClick={show}>
-              关联知识库 ({kb_ids.length})
-            </button>
-            <button onClick={remove} disabled={busy}>
-              删除连接
-            </button>
+          <div className="db-line">
             <button
               className="ks-primary"
               disabled={busy || (!running && blocked)}
@@ -284,33 +186,31 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
             >
               {running ? "停止同步" : "立即同步"}
             </button>
-          </>
+            <button disabled={busy} onClick={check}>
+              <RefreshCw size={14} /> 检查结构变更
+            </button>
+          </div>
         )}
       </div>
       <div className="ks-top">
         <nav>
-          {(viewer ? tabs.slice(0, 2) : tabs).map((label, i) => (
+          {tabs.map((label, i) => (
             <Link key={label} aria-current={tab === i ? "page" : undefined} to={linkDB(id, i)}>
               {label}
             </Link>
           ))}
         </nav>
-        {manage && tab === 2 && kb_ids.length > 0 && (
-          <button value="rebuild" disabled={busy || blocked || running} onClick={show}>
-            全量重建
-          </button>
-        )}{" "}
-        {manage && tab !== 2 && <Remarks database id={id} name={name} refresh={refresh} />}
-        {manage && tab !== 2 && (
-          <button disabled={busy} onClick={check}>
-            检查结构变更
-          </button>
+        {!viewer && (
+          <div className="db-utilities">
+            <button value="logs" onClick={show}>
+              <HistoryIcon size={14} />
+              同步日志
+            </button>
+          </div>
         )}
       </div>
       {!modal && alert}
-      {tab === 2 ? (
-        <SyncHistory id={id} busy={busy || blocked || running} retry={retry} />
-      ) : schema.isError ? (
+      {schema.isError ? (
         <p role="alert">
           {sourceError(schema.error)} <button onClick={refresh}>重新加载</button>
         </p>
@@ -318,95 +218,105 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
         <p>正在读取结构…</p>
       ) : (
         <>
-          <div className="db-line">
-            <small>
-              {cat.query
-                ? "自定义 SQL 优先，选表与字段同步开关已停用"
-                : available.length + " 张表 · 已启用 " + count + " 张"}
-              {viewer
-                ? ""
-                : !kb_ids.length
-                  ? "　请先关联知识库再同步"
-                  : !count && !cat.query
-                    ? "　没有有效表，同步已暂停"
-                    : ""}
-            </small>
-          </div>
+          {(tab === 0 || cat.query || hint) && (
+            <div className="db-line db-table-tools">
+              {tab === 0 && (
+                <>
+                  <label className="form-field">
+                    <Search size={15} aria-hidden="true" />
+                    <input
+                      type="search"
+                      aria-label="搜索表名、中文名或备注"
+                      placeholder="搜索表名、中文名或备注"
+                      value={word}
+                      onChange={filter}
+                    />
+                  </label>
+                  <small role="status">
+                    {searching ? "匹配" : "共"} {filtered.length} 张表
+                    {!cat.query &&
+                      (searching
+                        ? " · 其中已启用 " + filtered.filter(active).length + " 张"
+                        : " · 已启用 " + count + " 张")}
+                  </small>
+                </>
+              )}
+              {cat.query && <small>自定义 SQL 优先，选表与字段同步开关已停用</small>}
+              {hint && <small>{hint}</small>}
+            </div>
+          )}
           {tab === 0 ? (
-            <>
-              <div className="db-line">
-                <input
-                  type="search"
-                  placeholder="搜索表名、中文名或备注"
-                  value={word}
-                  onChange={filter}
-                />
-                <small>{filtered.length} 项</small>
-                {selectable && (
-                  <>
-                    <button
-                      disabled={busy || !filtered.some((t) => !t.missing && !active(t))}
-                      value="on"
-                      onClick={change}
-                    >
-                      启用筛选结果
-                    </button>
-                    <button disabled={busy || !filtered.some(active)} value="off" onClick={change}>
-                      停用筛选结果
-                    </button>
-                  </>
-                )}
-              </div>
-              <div className="ks-scroll" ref={list} onScroll={scroll}>
-                <table>
-                  <thead>
-                    <tr>
-                      {["表名", "中文名", "备注", "字段数", "行数", "同步", "最近成功"].map((s) => (
-                        <th key={s}>{s}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map((t) => (
-                      <tr key={t.name}>
-                        <td>
-                          <button value={t.name} onClick={select}>
-                            {t.name}
-                          </button>
-                        </td>
-                        <td>{t.label || "—"}</td>
-                        <td>{t.note || t.comment || "—"}</td>
-                        <td>{t.fields.filter((f) => !f.missing).length}</td>
-                        <td>{t.rows == null ? "未知" : "约 " + t.rows}</td>
-                        <td>
-                          {t.missing ? (
-                            "已失效"
-                          ) : cat.query ? (
-                            "SQL"
-                          ) : (
-                            <button
-                              disabled={busy || !selectable}
-                              name={t.name}
-                              value={active(t) ? "off" : "on"}
-                              onClick={change}
-                            >
-                              {active(t) ? "已启用" : "已停用"}
-                            </button>
-                          )}
-                        </td>
-                        <td>{cat.last[t.name] || "—"}</td>
-                      </tr>
+            <div className="ks-scroll" ref={list} onScroll={scroll}>
+              <table>
+                <thead>
+                  <tr>
+                    {["表名", "中文名", "备注", "字段数", "行数", "同步", "最近成功"].map((s) => (
+                      <th key={s}>{s}</th>
                     ))}
-                  </tbody>
-                </table>
-                {!filtered.length && <p className="ks-empty">没有匹配的数据表</p>}
-              </div>
-            </>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((t) => (
+                    <tr key={t.name}>
+                      <td>
+                        <button value={t.name} onClick={select}>
+                          {t.name}
+                        </button>
+                      </td>
+                      <td>{t.label || "—"}</td>
+                      <td>{t.note || t.comment || "—"}</td>
+                      <td>{t.fields.filter((f) => !f.missing).length}</td>
+                      <td>{t.rows == null ? "未知" : "约 " + t.rows}</td>
+                      <td>
+                        {t.missing ? (
+                          "已失效"
+                        ) : cat.query ? (
+                          "SQL"
+                        ) : (
+                          <button
+                            className="db-sync-state"
+                            role="switch"
+                            aria-checked={active(t)}
+                            aria-label={t.name + " 同步"}
+                            title={active(t) ? "停用同步" : "启用同步"}
+                            disabled={busy || !selectable}
+                            name={t.name}
+                            value={active(t) ? "off" : "on"}
+                            onClick={change}
+                          >
+                            <span className="db-switch" />
+                          </button>
+                        )}
+                      </td>
+                      <td>{cat.last[t.name] || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!filtered.length && <p className="ks-empty">没有匹配的数据表</p>}
+            </div>
           ) : (
-            <div className="db-split">
+            <div className="db-split db-browser">
               <aside>
-                <input type="search" placeholder="搜索表名或备注" value={word} onChange={filter} />
-                <div>
+                <header>
+                  <strong>数据表</strong>
+                  <small>
+                    {cat.query
+                      ? available.length + " 张"
+                      : "已启用 " + count + " / " + available.length}
+                  </small>
+                </header>
+                <label className="form-field">
+                  <Search size={14} />
+                  <input
+                    type="search"
+                    aria-label="搜索表名或备注"
+                    placeholder="搜索表名或备注"
+                    value={word}
+                    onChange={filter}
+                  />
+                </label>
+                <div className="db-table-list">
                   {filtered.map((t) => (
                     <button
                       key={t.name}
@@ -414,21 +324,31 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
                       value={t.name}
                       aria-current={t === table ? "true" : undefined}
                     >
-                      {t.name} {t.missing ? "失效" : t.label}
+                      <Table2 size={14} />
+                      <span className="truncate" title={t.name + " " + t.label}>
+                        {t.name} {t.label}
+                      </span>
+                      {t.missing && <small>失效</small>}
                     </button>
                   ))}
+                  {!filtered.length && <p className="ks-empty">没有匹配的数据表</p>}
                 </div>
-                <button value="relations" onClick={show}>
-                  表关系 ({cat.relations.length})
-                </button>
-                <button value="er" onClick={show}>
-                  ER 图
-                </button>
+                <footer>
+                  <button value="relations" onClick={show}>
+                    <Network size={14} /> 表关系 ({cat.relations.length})
+                  </button>
+                  <button value="er" onClick={show}>
+                    <Workflow size={14} /> ER 图
+                  </button>
+                </footer>
               </aside>
               {table ? (
                 <Structure
-                  key={table.name + ":" + cat.version}
+                  key={table.name}
                   table={table}
+                  active={active(table)}
+                  selectable={selectable}
+                  toggle={change}
                   cat={cat}
                   id={id}
                   edit={manage}
@@ -442,32 +362,7 @@ export function DatabaseDetail({ entry }: { entry: SourceEntry }) {
           )}
         </>
       )}
-      {modal === "config" && (
-        <DatabaseEditor entry={entry} source={source} close={close} saved={refresh} />
-      )}
-      {modal === "rebuild" && manage && (
-        <Dialog title="选择要重建的知识库" close={close} busy={busy}>
-          <p>仅重建所选知识库，删除该连接在此库中的旧文档和日志后重新同步。</p>
-          {kb_ids.map((id) => (
-            <button key={id} value={id} disabled={busy || blocked || running} onClick={rebuild}>
-              {kb_names[id] || id}
-            </button>
-          ))}
-          {alert}
-        </Dialog>
-      )}{" "}
-      {modal === "bind" && (
-        <Dialog title="关联知识库" close={close} busy={busy}>
-          <Associations chosen={chosen} setChosen={pick} replace />
-          <p>保存后暂停调度，清空关联后无法启动同步。</p>
-          {alert}
-          <footer>
-            <button className="ks-primary" disabled={busy} onClick={bind}>
-              保存关联
-            </button>
-          </footer>
-        </Dialog>
-      )}
+      {modal === "logs" && !viewer && <SyncLogDialog entry={entry} close={close} />}
       {modal === "check" && diff && (
         <Dialog title="结构变更" close={close} busy={busy}>
           {diff.changes?.length ? (

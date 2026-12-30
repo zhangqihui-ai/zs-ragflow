@@ -1,11 +1,13 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
+	"errors"
 	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
 	"ragflow/internal/common"
 	"ragflow/internal/service"
-	"strconv"
 )
 
 func (h *ConnectorHandler) DatabaseCatalog(c *gin.Context) {
@@ -49,6 +51,10 @@ func (h *ConnectorHandler) DatabaseRows(c *gin.Context) {
 		return
 	}
 	out, err := service.DatabaseRows(c.Request.Context(), c.Param("connector_id"), c.Query("table"), c.Query("word"), page, size, version)
+	if errors.Is(err, service.ErrPreviewVersion) {
+		common.Respond(c, http.StatusConflict, common.CodeConflict, nil, err.Error())
+		return
+	}
 	if err != nil {
 		common.RespondError(c, common.CodeDataError, err.Error())
 		return

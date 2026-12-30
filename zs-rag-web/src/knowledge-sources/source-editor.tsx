@@ -336,7 +336,10 @@ export function SourceEditor({ source, title, entry, close }: Props) {
       }
       const useAutoFolder = useFolder && autoFolder && (!id || path.length <= 1);
       const folder_id = useFolder && !useAutoFolder ? path.at(-1)?.id : "";
-      if ((useFolder && !useAutoFolder && !folder_id) || (!useAutoFolder && !folder_id && !chosen.length))
+      if (
+        (useFolder && !useAutoFolder && !folder_id) ||
+        (!useAutoFolder && !folder_id && !chosen.length)
+      )
         throw Error("请选择有效的目录或知识库");
       if (Object.values(settings).some((x) => !Number.isSafeInteger(x) || x < 1))
         throw Error("同步参数需要填写正整数");
@@ -461,7 +464,7 @@ export function SourceEditor({ source, title, entry, close }: Props) {
         </div>
         {error && <p role="alert">{error}</p>}
         <div className="ks ks-editor-actions">
-          <button disabled={busy || !defaults} value="test" onClick={submit}>
+          <button data-tested={!!tested} disabled={busy || !defaults} value="test" onClick={submit}>
             {tested ? "✓ 测试通过" : "测试连接"}
           </button>
           {step > 0 && (

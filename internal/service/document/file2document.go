@@ -76,12 +76,28 @@ type LinkToDatasetsRequest struct {
 	KbIDs   []string `json:"kb_ids"`
 }
 
-// LinkToDatasets validates inputs, expands folders, checks permissions, and
-// schedules convertFiles in a goroutine — mirroring Python convert().
-//
-// On validation failure it returns a sentinel error (see ErrLink* above) so the
-// handler can map it to a Python-compatible response without leaking internals.
+// LinkToDatasets persists folder bindings and links existing files.
 func (s *File2DocumentService) LinkToDatasets(ctx context.Context, req *LinkToDatasetsRequest, mode string) error {
+	return s.linkToDatasets(ctx, req, mode, false)
+}
+
+// LinkUploadedFile applies the bindings of the actual destination, including nested uploads.
+func (s *File2DocumentService) LinkUploadedFile(ctx context.Context, file *entity.File) error {
+	kbs, err := s.fileDAO.FolderDatasets(ctx, dao.DB, file.TenantID, file.ParentID)
+	if err != nil {
+		return ErrLinkInternal
+	}
+	if len(kbs) == 0 {
+		return nil
+	}
+	req := &LinkToDatasetsRequest{FileIDs: []string{file.ID}}
+	for _, kb := range kbs {
+		req.KbIDs = append(req.KbIDs, kb.ID)
+	}
+	return s.linkToDatasets(ctx, req, "add", true)
+}
+
+func (s *File2DocumentService) linkToDatasets(ctx context.Context, req *LinkToDatasetsRequest, mode string, parseNew bool) error {
 	// ── 1. Validate files exist ───────────────────────────────────────────────
 	files, err := s.fileDAO.GetByIDs(ctx, dao.DB, req.FileIDs)
 	if err != nil {
@@ -134,13 +150,21 @@ func (s *File2DocumentService) LinkToDatasets(ctx context.Context, req *LinkToDa
 	// same leaf file more than once; dedupe so each file is converted exactly
 	// once.
 	expanded := make([]string, 0, len(req.FileIDs))
+	var folders []string
 	for _, id := range req.FileIDs {
 		file := filesSet[id]
 		if file.Type == "folder" {
-			if err := checkFileRead(file); err != nil {
+			if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindFolder, ID: id}, permission.OperationUpdate); err != nil {
 				_, permissionErr := permissionresponse.Normalize(err)
 				return permissionErr
 			}
+			for _, kb := range kbMap {
+				if kb.TenantID != file.TenantID {
+					return permission.ErrPermissionDenied
+				}
+			}
+			folders = append(folders, id)
+			parseNew = true
 			inner, err := s.getAllInnermostFileIDs(ctx, id)
 			if err != nil {
 				common.Warn("LinkToDatasets: folder expansion failed", zap.String("fileID", id), zap.Error(err))
@@ -167,16 +191,21 @@ func (s *File2DocumentService) LinkToDatasets(ctx context.Context, req *LinkToDa
 
 	// ── 5. Validate KB permissions ────────────────────────────────────────────
 	for _, kb := range kbMap {
-		if err := permission.NewDatabaseChecker(dao.DB).CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: kb.ID}, permission.OperationUpdate); err != nil {
+		if parseNew {
+			if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: kb.ID}, permission.OperationRun); err != nil {
+				return err
+			}
+		}
+		if err := checker.CheckResource(ctx, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: kb.ID}, permission.OperationUpdate); err != nil {
 			_, permissionErr := permissionresponse.Normalize(err)
 			return permissionErr
 		}
 	}
 
-	return s.convertFiles(ctx, allFileIDs, req.KbIDs, mode, kbMap)
+	return s.convertFiles(ctx, allFileIDs, folders, req.KbIDs, mode, kbMap, parseNew)
 }
 
-func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs []string, mode string, kbMap map[string]*entity.Knowledgebase) error {
+func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, folders, kbIDs []string, mode string, kbMap map[string]*entity.Knowledgebase, parseNew bool) error {
 	userID := permission.UserIDFromContext(ctx)
 	kbIDs = dedupeStrings(kbIDs)
 	tenantIDs := make([]string, 0, len(kbIDs))
@@ -186,6 +215,7 @@ func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs 
 	tenantIDs = dedupeStrings(tenantIDs)
 	sort.Strings(tenantIDs)
 	var remove []string
+	var pending []*entity.Document
 	err := dao.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tenants := make(map[string]*entity.Tenant, len(tenantIDs))
 		for _, id := range tenantIDs {
@@ -194,6 +224,19 @@ func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs 
 				return err
 			}
 			tenants[id] = tenant
+		}
+		for _, id := range dedupeStrings(folders) {
+			folder, err := s.fileDAO.GetByID(ctx, tx, id)
+			if err != nil || folder.Type != "folder" {
+				return ErrLinkFileNotFound
+			}
+			if mode == "replace" {
+				folder.FolderKBIDs = nil
+			}
+			folder.FolderKBIDs = dedupeStrings(append(folder.FolderKBIDs, kbIDs...))
+			if err := tx.Model(folder).Select("FolderKBIDs").Updates(folder).Error; err != nil {
+				return err
+			}
 		}
 		for _, fileID := range fileIDs {
 			file, err := s.fileDAO.GetByID(ctx, tx, fileID)
@@ -250,6 +293,9 @@ func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs 
 				if err := s.documentSvc.insertDocument(ctx, tx, doc); err != nil {
 					return err
 				}
+				if parseNew {
+					pending = append(pending, doc)
+				}
 				if err := s.file2DocumentDAO.Create(ctx, tx, &entity.File2Document{
 					ID: common.GenerateUUID(), FileID: &fileID, DocumentID: &doc.ID,
 				}); err != nil {
@@ -280,7 +326,14 @@ func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs 
 			return ErrLinkInternal
 		}
 	}
-	return nil
+	var parseErr error
+	for _, doc := range pending {
+		if err := s.documentSvc.StartParseDocuments(ctx, doc, kbMap[doc.KbID], StartParseOptions{}); err != nil {
+			common.Warn("Folder document enqueue failed", zap.String("document_id", doc.ID), zap.Error(err))
+			parseErr = ErrLinkInternal
+		}
+	}
+	return parseErr
 }
 
 // getAllInnermostFileIDs recursively collects all non-folder file IDs under a folder.

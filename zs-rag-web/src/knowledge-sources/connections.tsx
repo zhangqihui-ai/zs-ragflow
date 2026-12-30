@@ -1,8 +1,7 @@
 import { engines } from "./database-model";
 import { DatabaseEditor } from "./database-editor";
-import { DatabaseCard } from "./database-detail";
 import { SourceEditor } from "./source-editor";
-import { ExternalCard } from "./source-card";
+import { ConnectionCard } from "./source-card";
 import { useState, type MouseEvent } from "react";
 import { Plus } from "lucide-react";
 import { AddedSourceCard } from "@/pages/user-setting/data-source/component/added-source-card";
@@ -108,38 +107,21 @@ export function AddConnection({ database }: { database: boolean }) {
 }
 
 export function Connections({ groups }: { groups: ConnectorGroup[] }) {
-  const databases = groups.filter((group) => engines.includes(group.id));
-  const otherGroups = groups.filter((group) => !engines.includes(group.id));
+  const cards = groups.filter((group) => engines.includes(group.id) || isExternalSource(group.id));
+  const otherGroups = groups.filter((group) => !cards.includes(group));
   return (
     <div className="ks-connections">
-      {!!databases.length && (
-        <section className="ks-provider" aria-label="数据库连接">
-          {databases.flatMap((group) =>
+      {!!cards.length && (
+        <section className="ks-provider" aria-label="数据源连接">
+          {cards.flatMap((group) =>
             group.list.map((entry) => (
-              <DatabaseCard key={entry.id} entry={entry} engine={group.name} icon={group.icon} />
+              <ConnectionCard key={entry.id} entry={entry} title={group.name} icon={group.icon} />
             )),
           )}
         </section>
       )}
       {groups.length ? (
-        otherGroups.map((group) =>
-          isExternalSource(group.id) ? (
-            <section key={group.id} className="ks-provider" aria-label={group.name}>
-              {group.id !== "minio" && (
-                <h3>
-                  {group.icon}
-                  {group.name}
-                  <small>{group.list.length}</small>
-                </h3>
-              )}
-              {group.list.map((entry) => (
-                <ExternalCard key={entry.id} title={group.name} entry={entry} />
-              ))}
-            </section>
-          ) : (
-            <AddedSourceCard key={group.id} {...group} />
-          ),
-        )
+        otherGroups.map((group) => <AddedSourceCard key={group.id} {...group} />)
       ) : (
         <p className="ks-empty">暂无已配置的连接</p>
       )}

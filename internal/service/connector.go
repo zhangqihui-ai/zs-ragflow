@@ -282,6 +282,16 @@ func (s *ConnectorService) cancelConnectorTasks(ctx context.Context, connectorID
 	return s.connectorDAO.UpdateByID(ctx, dao.DB, connectorID, map[string]interface{}{"status": string(entity.TaskStatusCancel)})
 }
 
+func (req *CreateConnectorRequest) refreshMinutes() int64 {
+	if req.RefreshFreq != nil {
+		return *req.RefreshFreq
+	}
+	if (entity.Connector{Source: req.Source}).IsSQLSource() {
+		return 60
+	}
+	return defaultConnectorFreq
+}
+
 // CreateConnector creates a connector owned by the current user.
 func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConnectorRequest) (*entity.Connector, error) {
 	userID := permission.UserIDFromContext(ctx)
@@ -309,11 +319,6 @@ func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConne
 	if common.HasEncryptedConnectorCredentials(req.Config) {
 		return nil, ErrConnectorEncryptedCredentials
 	}
-	refreshFreq := int64(defaultConnectorFreq)
-	if req.RefreshFreq != nil {
-		refreshFreq = *req.RefreshFreq
-	}
-
 	pruneFreq := int64(defaultConnectorFreq)
 	if req.PruneFreq != nil {
 		pruneFreq = *req.PruneFreq
@@ -332,7 +337,7 @@ func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConne
 		Source:      req.Source,
 		InputType:   connectorInputTypePoll,
 		Config:      entity.ConnectorConfig(req.Config),
-		RefreshFreq: refreshFreq,
+		RefreshFreq: req.refreshMinutes(),
 		PruneFreq:   pruneFreq,
 		TimeoutSecs: timeoutSecs,
 		Status:      connectorStatusUnstarted,
@@ -445,6 +450,7 @@ func (s *ConnectorService) ListConnectors(ctx context.Context, requestedTenantID
 		if !c.CanManage {
 			c.KBIDs = nil
 			c.KBNames = nil
+			c.LinkedKBs = nil
 			c.FolderName = ""
 			c.TargetFolderID = ""
 		}
